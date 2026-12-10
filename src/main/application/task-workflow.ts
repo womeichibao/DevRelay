@@ -1,5 +1,5 @@
 import {
-  activityReason, type ProjectActivity, type SimulationInput, type TaskCard, type TaskDraft, type TaskRef,
+  activityReason, type DispatchConfirmation, type ProjectActivity, type SimulationInput, type TaskCard, type TaskDraft, type TaskRef,
 } from '../../shared/task'
 import type { SimulatedEngine } from '../adapters/simulated-engine'
 import type { Projects } from '../storage/projects'
@@ -11,6 +11,13 @@ function ensureEditable(card: TaskCard): void {
   if (card.status !== 'pending' && card.status !== 'held') {
     throw new UserError('只可操作待确认或已挂起的任务卡。')
   }
+}
+
+export interface ActiveDispatch {
+  id: string
+  startedAt: string
+  title: string
+  roleName: string
 }
 
 export class TaskWorkflow {
@@ -88,11 +95,18 @@ export class TaskWorkflow {
     this.changed(input.projectId)
   }
 
-  async confirm(input: TaskRef): Promise<void> {
+  async confirm(input: DispatchConfirmation): Promise<void> {
     const project = this.projects.get(input.projectId)
     const version = await readVersion(project.directory)
     const dispatch = this.tasks.transaction(() => {
+      if (this.tasks.hasConfirmation(input)) return undefined
       const task = this.tasks.get(input)
+      const existingAttempt = this.tasks.existingAttempt(input)
+      if (existingAttempt) {
+        this.tasks.rememberConfirmation(input, existingAttempt)
+        return undefined
+      }
+
       ensureEditable(task)
       const role = this.projects.roles(input.projectId).find((item) => item.chatId === task.targetChatId)
       if (!role) throw new UserError('接收角色已变更，请重新选择。')
@@ -100,25 +114,34 @@ export class TaskWorkflow {
       const reason = this.currentHoldReason(input.projectId) || (version ? '' : '无法读取项目 Git 状态')
       if (reason) {
         this.tasks.hold(input.taskId, reason)
+        this.tasks.rememberConfirmation(input, null)
         return undefined
       }
 
-      const attemptId = this.tasks.start(input, version?.head ?? null)
+      const startedAt = new Date().toISOString()
+      const id = this.tasks.start(input, version?.head ?? null, startedAt)
+      this.tasks.rememberConfirmation(input, id)
       this.tasks.holdPending(input.projectId, `${role.name}正在执行`)
-      return { attemptId, task, roleName: role.name }
+      return { id, startedAt, title: task.title, roleName: role.name }
     })
 
-    if (dispatch) {
-      this.engine.start(dispatch.task, dispatch.roleName, (result) => {
-        try {
-          const projectId = this.tasks.finish(dispatch.attemptId, result)
-          if (projectId) this.changed(projectId)
-        } catch (error) {
-          console.error('模拟引擎回传失败', error)
-        }
-      })
-    }
+    if (dispatch) this.schedule(dispatch)
     this.changed(input.projectId)
+  }
+
+  restoreActiveDispatches(): void {
+    for (const dispatch of this.tasks.activeDispatches()) this.schedule(dispatch)
+  }
+
+  private schedule(dispatch: ActiveDispatch): void {
+    this.engine.schedule(dispatch, (result) => {
+      try {
+        const projectId = this.tasks.finish(dispatch.id, result)
+        if (projectId) this.changed(projectId)
+      } catch (error) {
+        console.error('模拟引擎回传失败', error)
+      }
+    })
   }
 
   private currentHoldReason(projectId: string): string {

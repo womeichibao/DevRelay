@@ -1,5 +1,5 @@
 import type { NewRole, Project, ProjectSnapshot } from './project'
-import type { SimulationInput, TaskDraft, TaskRef } from './task'
+import type { DispatchConfirmation, SimulationInput, TaskDraft, TaskRef } from './task'
 
 export interface DevRelayApi {
   listProjects(): Promise<Project[]>
@@ -10,7 +10,7 @@ export interface DevRelayApi {
   saveDraft(input: TaskDraft): Promise<string>
   holdTask(input: TaskRef): Promise<void>
   cancelTask(input: TaskRef): Promise<void>
-  confirmDispatch(input: TaskRef): Promise<void>
+  confirmDispatch(input: DispatchConfirmation): Promise<void>
   onProjectChanged(listener: (projectId: string) => void): () => void
 }
 

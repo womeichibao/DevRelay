@@ -39,6 +39,10 @@ export interface TaskRef {
   revision: number
 }
 
+export interface DispatchConfirmation extends TaskRef {
+  actionId: string
+}
+
 export interface TaskDraft {
   projectId: string
   sourceChatId: string

@@ -75,6 +75,21 @@ const migrations = [
     recorded_at TEXT NOT NULL
   ) STRICT;
   `,
+  `
+  DROP INDEX dispatch_task_revision;
+  CREATE UNIQUE INDEX dispatch_task_revision ON dispatch_attempts(task_id, revision);
+  CREATE TABLE dispatch_confirmations (
+    project_id TEXT NOT NULL,
+    action_id TEXT NOT NULL,
+    task_id TEXT NOT NULL,
+    revision INTEGER NOT NULL,
+    attempt_id TEXT,
+    PRIMARY KEY (project_id, action_id),
+    FOREIGN KEY (project_id, task_id) REFERENCES task_cards(project_id, id),
+    FOREIGN KEY (task_id, revision) REFERENCES task_revisions(task_id, revision),
+    FOREIGN KEY (project_id, attempt_id) REFERENCES dispatch_attempts(project_id, id)
+  ) STRICT;
+  `,
 ]
 
 export function inTransaction<T>(db: DatabaseSync, work: () => T): T {

@@ -48,6 +48,7 @@ void app.whenReady().then(() => {
     engine.stop()
     db.close()
   })
+  workflow.restoreActiveDispatches()
   registerIpc(documentPath, projects, workflow, () => window)
   openWindow()
   app.on('activate', () => {

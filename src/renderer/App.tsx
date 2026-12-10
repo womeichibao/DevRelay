@@ -77,7 +77,12 @@ export function App() {
     setTaskPending(true)
     setTaskError('')
     try {
-      await api[action]({ projectId: id, taskId: card.id, revision: card.revision })
+      const reference = { projectId: id, taskId: card.id, revision: card.revision }
+      if (action === 'confirmDispatch') {
+        await api.confirmDispatch({ ...reference, actionId: crypto.randomUUID() })
+      } else {
+        await api[action](reference)
+      }
     } catch (error) {
       if (id === projectId() && card.id === taskId()) setTaskError(errorText(error))
     } finally {

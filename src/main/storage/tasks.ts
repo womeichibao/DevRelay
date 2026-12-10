@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
-import type { TaskCard, TaskDraft, TaskRef, TaskResult } from '../../shared/task'
+import type { DispatchConfirmation, TaskCard, TaskDraft, TaskRef, TaskResult } from '../../shared/task'
 import { UserError } from '../application/input'
+import type { ActiveDispatch } from '../application/task-workflow'
 import { inTransaction } from './database'
 
 type CardRow = Omit<TaskCard, 'result'> & {
@@ -90,12 +91,48 @@ export class Tasks {
     `).get(projectId)?.target_chat_id as string | undefined
   }
 
-  start(input: TaskRef, confirmedHead: string | null): string {
+  hasConfirmation(input: DispatchConfirmation): boolean {
+    const original = this.db.prepare(`
+      SELECT task_id AS taskId, revision FROM dispatch_confirmations WHERE project_id = ? AND action_id = ?
+    `).get(input.projectId, input.actionId)
+    if (!original) return false
+    if (original.taskId !== input.taskId || original.revision !== input.revision) {
+      throw new UserError('该确认操作已绑定其他任务卡或版本。')
+    }
+    return true
+  }
+
+  rememberConfirmation(input: DispatchConfirmation, attemptId: string | null): void {
+    this.db.prepare(`
+      INSERT INTO dispatch_confirmations (project_id, action_id, task_id, revision, attempt_id)
+      VALUES (?, ?, ?, ?, ?)
+    `).run(input.projectId, input.actionId, input.taskId, input.revision, attemptId)
+  }
+
+  existingAttempt(input: TaskRef): string | undefined {
+    const row = this.db.prepare(`
+      SELECT id FROM dispatch_attempts WHERE project_id = ? AND task_id = ? AND revision = ?
+    `).get(input.projectId, input.taskId, input.revision)
+    return row?.id as string | undefined
+  }
+
+  activeDispatches(): ActiveDispatch[] {
+    return this.db.prepare(`
+      SELECT attempt.id, attempt.started_at AS startedAt, revision.title, roles.name AS roleName
+      FROM project_leases AS lease
+      JOIN dispatch_attempts AS attempt ON attempt.id = lease.attempt_id
+      JOIN task_revisions AS revision ON revision.task_id = attempt.task_id AND revision.revision = attempt.revision
+      JOIN chats ON chats.id = revision.target_chat_id
+      JOIN roles ON roles.id = chats.role_id
+    `).all() as unknown as ActiveDispatch[]
+  }
+
+  start(input: TaskRef, confirmedHead: string | null, startedAt: string): string {
     const attemptId = randomUUID()
     this.db.prepare(`
       INSERT INTO dispatch_attempts (id, project_id, task_id, revision, confirmed_head, started_at)
       VALUES (?, ?, ?, ?, ?, ?)
-    `).run(attemptId, input.projectId, input.taskId, input.revision, confirmedHead, new Date().toISOString())
+    `).run(attemptId, input.projectId, input.taskId, input.revision, confirmedHead, startedAt)
     this.db.prepare('INSERT INTO project_leases (project_id, attempt_id) VALUES (?, ?)').run(input.projectId, attemptId)
     this.db.prepare("UPDATE task_cards SET status = 'running', hold_reason = NULL WHERE id = ?").run(input.taskId)
     return attemptId

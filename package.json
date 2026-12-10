@@ -9,7 +9,8 @@
   "scripts": {
     "start": "npm run build && electron .",
     "build": "tsc -p tsconfig.main.json && vite build",
-    "check": "tsc --noEmit && tsc -p tsconfig.main.json --noEmit"
+    "check": "tsc --noEmit && tsc -p tsconfig.main.json --noEmit",
+    "test": "tsc -p tsconfig.main.json && node --experimental-sqlite --test"
   },
   "dependencies": {
     "solid-js": "^1.9.20"

@@ -94,5 +94,11 @@ export function registerIpc(
   })
   handle('task:hold', (input) => workflow.hold(taskRef(fields(input))))
   handle('task:cancel', (input) => workflow.cancel(taskRef(fields(input))))
-  handle('task:confirm', (input) => workflow.confirm(taskRef(fields(input))))
+  handle('task:confirm', (input) => {
+    const request = fields(input)
+    return workflow.confirm({
+      ...taskRef(request),
+      actionId: requiredText(request.actionId, '确认操作标识', 100),
+    })
+  })
 }
