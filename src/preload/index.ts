@@ -12,6 +12,16 @@ const api: DevRelayApi = {
   addProject: () => invoke('project:add'),
   getProject: (projectId) => invoke('project:snapshot', projectId),
   addRole: (input) => invoke('role:add', input),
+  setSimulation: (input) => invoke('simulation:set', input),
+  saveDraft: (input) => invoke('task:save-draft', input),
+  holdTask: (input) => invoke('task:hold', input),
+  cancelTask: (input) => invoke('task:cancel', input),
+  confirmDispatch: (input) => invoke('task:confirm', input),
+  onProjectChanged: (listener) => {
+    const handler = (_event: Electron.IpcRendererEvent, projectId: string) => listener(projectId)
+    ipcRenderer.on('project:changed', handler)
+    return () => { ipcRenderer.removeListener('project:changed', handler) }
+  },
 }
 
 contextBridge.exposeInMainWorld('devRelay', api)

@@ -1,9 +1,12 @@
 import { app, BrowserWindow } from 'electron'
 import { mkdirSync } from 'node:fs'
 import path from 'node:path'
+import { SimulatedEngine } from './adapters/simulated-engine'
+import { TaskWorkflow } from './application/task-workflow'
 import { registerIpc } from './ipc'
 import { openDatabase } from './storage/database'
 import { Projects } from './storage/projects'
+import { Tasks } from './storage/tasks'
 
 let window: BrowserWindow | null = null
 const documentPath = path.join(__dirname, '../../renderer/index.html')
@@ -36,8 +39,16 @@ void app.whenReady().then(() => {
   const userData = app.getPath('userData')
   mkdirSync(userData, { recursive: true })
   const db = openDatabase(path.join(userData, 'devrelay.sqlite'))
-  app.once('will-quit', () => db.close())
-  registerIpc(documentPath, new Projects(db), () => window)
+  const projects = new Projects(db)
+  const engine = new SimulatedEngine()
+  const workflow = new TaskWorkflow(projects, new Tasks(db), engine, (projectId) => {
+    window?.webContents.send('project:changed', projectId)
+  })
+  app.once('will-quit', () => {
+    engine.stop()
+    db.close()
+  })
+  registerIpc(documentPath, projects, workflow, () => window)
   openWindow()
   app.on('activate', () => {
     if (!window) openWindow()

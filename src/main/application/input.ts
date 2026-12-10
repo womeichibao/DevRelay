@@ -15,3 +15,10 @@ export function requiredText(value: unknown, label: string, maxLength: number): 
   }
   return text
 }
+
+export function revisionNumber(value: unknown): number {
+  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 1) {
+    throw new UserError('任务卡版本有误。')
+  }
+  return value
+}

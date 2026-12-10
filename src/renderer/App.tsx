@@ -1,11 +1,17 @@
-import { createResource, createSignal, For, Show } from 'solid-js'
+import { createResource, createSignal, For, onCleanup, Show } from 'solid-js'
+import { activityReason, type TaskCard } from '../shared/task'
 import { Avatar } from './Avatar'
+import { DraftDialog, errorText, SimulationDialog } from './task-dialogs'
+import { TaskDetails, TaskMessage } from './tasks'
 
 const api = window.devRelay
 
-function errorText(error: unknown) {
-  return error instanceof Error ? error.message : '操作失败，请重试。'
-}
+const projectStates = {
+  idle: '项目空闲',
+  busy: '项目忙碌',
+  waiting: '等待输入',
+  unknown: '状态待确认',
+} as const
 
 export function App() {
   const [projectId, setProjectId] = createSignal('')
@@ -16,6 +22,11 @@ export function App() {
   const [addingProject, setAddingProject] = createSignal(false)
   const [savingRole, setSavingRole] = createSignal(false)
   const [roleError, setRoleError] = createSignal('')
+  const [taskId, setTaskId] = createSignal('')
+  const [taskError, setTaskError] = createSignal('')
+  const [taskPending, setTaskPending] = createSignal(false)
+  const [draft, setDraft] = createSignal<{ card: TaskCard | null }>()
+  const [simulationOpen, setSimulationOpen] = createSignal(false)
   let roleDialog!: HTMLDialogElement
 
   const [projects, { mutate: setProjects }] = createResource(async () => {
@@ -26,6 +37,9 @@ export function App() {
     return list
   })
   const [snapshot, { refetch }] = createResource(projectId, (id) => api.getProject(id))
+  onCleanup(api.onProjectChanged((id) => {
+    if (id === projectId()) void refetch()
+  }))
   const projectList = () => projects.error ? [] : projects() ?? []
   const project = () => projectList().find((item) => item.id === projectId())
   const current = () => {
@@ -33,11 +47,49 @@ export function App() {
     return value?.project.id === projectId() ? value : undefined
   }
   const roles = () => current()?.roles ?? []
-  const role = () => roles().find((item) => item.chatId === chatId()) ?? roles()[0]
+  const findRole = (id: string) => roles().find((item) => item.chatId === id)
+  const role = () => findRole(chatId()) ?? roles()[0]
+  const business = () => roles().find((item) => item.kind === 'business')
+  const selected = () => current()?.tasks.find((card) => card.id === taskId())
+  const activity = () => current()?.activity
+  const blocked = () => {
+    const active = activity()
+    return active && active.state !== 'idle' ? activityReason(active, findRole(active.chatId)?.name) : ''
+  }
+  const heldCount = () => current()?.tasks.filter((card) => card.status === 'held').length ?? 0
+  const chatCards = () => {
+    const active = role()
+    return current()?.tasks.filter((card) => active?.chatId === card.sourceChatId
+      || (active?.chatId === card.targetChatId && (card.status === 'running' || card.status === 'returned'))) ?? []
+  }
+
+  function selectTask(id: string) {
+    setTaskId(id)
+    setTaskError('')
+    setRoleSettings(false)
+    setDetailsOpen(true)
+  }
+
+  async function runTaskCommand(action: 'holdTask' | 'cancelTask' | 'confirmDispatch') {
+    const card = selected()
+    if (!card || taskPending()) return
+    const id = projectId()
+    setTaskPending(true)
+    setTaskError('')
+    try {
+      await api[action]({ projectId: id, taskId: card.id, revision: card.revision })
+    } catch (error) {
+      if (id === projectId() && card.id === taskId()) setTaskError(errorText(error))
+    } finally {
+      setTaskPending(false)
+    }
+  }
 
   function selectProject(id: string) {
     setProjectId(id)
     setChatId('')
+    setTaskId('')
+    setTaskError('')
     setRoleSettings(false)
     setNotice('')
     localStorage.setItem('selected-project', id)
@@ -95,6 +147,13 @@ export function App() {
               <h1>{active().name}</h1>
             </>}
           </Show>
+          <Show when={activity()}>{(active) =>
+            <button class="project-status" classList={{ occupied: active().state !== 'idle' }}
+              type="button" aria-label="模拟占用" title={blocked() || '模拟项目占用'}
+              onClick={() => setSimulationOpen(true)}>
+              <i aria-hidden="true" />{projectStates[active().state]}<span aria-hidden="true">⌄</span>
+            </button>
+          }</Show>
         </div>
         <div class="title-actions">
           <Show when={current()?.version}>
@@ -138,6 +197,17 @@ export function App() {
       </aside>
 
       <main class="chat-pane" aria-label="聊天区">
+        <Show when={activity()?.state === 'idle' && heldCount() > 0}>
+          <div class="ready-notice" role="status">
+            <p>项目已空闲。{heldCount()} 张卡片仍挂起，请选卡确认发送。</p>
+            <Show when={role()?.kind !== 'business'}>
+              <button class="quiet" onClick={() => {
+                setChatId(business()?.chatId ?? '')
+                setRoleSettings(false)
+              }}>查看主业务</button>
+            </Show>
+          </div>
+        </Show>
         <div class="chat-scroll">
           <Show when={role()} fallback={<div class="empty-chat">
             <h2>{project() ? '正在读取项目' : '开始使用 DevRelay'}</h2>
@@ -148,23 +218,34 @@ export function App() {
             <Show when={!project()}><button class="button primary" onClick={addProject}
               disabled={addingProject() || projects.loading}>添加项目</button></Show>
           </div>}>
-            {(active) => <article class="message">
-              <Avatar kind={active().kind} name={active().name} size="large" />
-              <div class="message-content">
-                <div class="message-author">{active().name}</div>
-                <p class="bubble">{active().description}。</p>
-              </div>
-            </article>}
+            {(active) => <>
+              <article class="message">
+                <Avatar kind={active().kind} name={active().name} size="large" />
+                <div class="message-content">
+                  <div class="message-author">{active().name}</div>
+                  <p class="bubble">{active().description}。</p>
+                </div>
+              </article>
+              <For each={chatCards()}>{(card) => <TaskMessage card={card} author={active()}
+                target={active().kind === 'business' ? findRole(card.targetChatId) : undefined}
+                selected={taskId() === card.id && detailsOpen() && !roleSettings()}
+                showResult={active().kind === 'business'}
+                showRunning={active().chatId === card.targetChatId}
+                select={() => selectTask(card.id)} />}
+              </For>
+            </>}
           </Show>
         </div>
-        <Show when={role()}>
-          <div class="composer"><input aria-label="消息" placeholder="输入消息…" disabled /></div>
+        <Show when={role()?.kind === 'business'}>
+          <div class="composer task-composer">
+            <button class="quiet" onClick={() => setDraft({ card: null })}>＋ 新建任务卡</button>
+          </div>
         </Show>
       </main>
 
       <Show when={detailsOpen()}>
         <aside class="detail-pane" aria-label="任务详情栏">
-          <div class="detail-scroll">
+          <Show when={!roleSettings() && selected()} fallback={<div class="detail-scroll">
             <Show when={roleSettings() && role()} fallback={<>
               <h2>任务详情</h2>
               <p class="empty-detail">选中聊天中的任务卡查看详情。</p>
@@ -186,9 +267,27 @@ export function App() {
                 </dl>
               </>}
             </Show>
-          </div>
+          </div>}>
+            {(card) => <TaskDetails card={card()} directory={project()?.directory ?? ''}
+              source={findRole(card().sourceChatId)} target={findRole(card().targetChatId)}
+              blocked={blocked()} pending={taskPending()} error={taskError()}
+              edit={() => setDraft({ card: card() })} hold={() => void runTaskCommand('holdTask')}
+              cancel={() => void runTaskCommand('cancelTask')} confirm={() => void runTaskCommand('confirmDispatch')}
+              openRole={() => setRoleSettings(true)} />}
+          </Show>
         </aside>
       </Show>
+      <Show when={draft()} keyed>{(edit) =>
+        <DraftDialog projectId={projectId()} sourceChatId={business()?.chatId ?? ''} roles={roles()} task={edit.card}
+          close={() => setDraft(undefined)} saved={(id) => {
+            setDraft(undefined)
+            selectTask(id)
+          }} />
+      }</Show>
+      <Show when={simulationOpen() && current()}>{(model) =>
+        <SimulationDialog projectId={model().project.id} simulation={model().simulation}
+          roles={roles()} close={() => setSimulationOpen(false)} />
+      }</Show>
       <dialog ref={roleDialog} class="sheet" aria-labelledby="role-dialog-title"
         onCancel={(event) => { if (savingRole()) event.preventDefault() }}>
         <form onSubmit={saveRole}>

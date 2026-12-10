@@ -1,10 +1,17 @@
 import type { NewRole, Project, ProjectSnapshot } from './project'
+import type { SimulationInput, TaskDraft, TaskRef } from './task'
 
 export interface DevRelayApi {
   listProjects(): Promise<Project[]>
   addProject(): Promise<Project | null>
   getProject(projectId: string): Promise<ProjectSnapshot>
   addRole(input: NewRole): Promise<void>
+  setSimulation(input: SimulationInput): Promise<void>
+  saveDraft(input: TaskDraft): Promise<string>
+  holdTask(input: TaskRef): Promise<void>
+  cancelTask(input: TaskRef): Promise<void>
+  confirmDispatch(input: TaskRef): Promise<void>
+  onProjectChanged(listener: (projectId: string) => void): () => void
 }
 
 export type Reply<T> = { ok: true; value: T } | { ok: false; message: string }

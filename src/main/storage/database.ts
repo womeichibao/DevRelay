@@ -25,6 +25,56 @@ const migrations = [
     UNIQUE (project_id, id)
   ) STRICT;
   `,
+  `
+  CREATE TABLE task_cards (
+    id TEXT PRIMARY KEY,
+    project_id TEXT NOT NULL REFERENCES projects(id),
+    number INTEGER NOT NULL,
+    source_chat_id TEXT NOT NULL,
+    revision INTEGER NOT NULL,
+    status TEXT NOT NULL CHECK (status IN ('pending', 'held', 'running', 'returned', 'cancelled')),
+    hold_reason TEXT,
+    FOREIGN KEY (project_id, source_chat_id) REFERENCES chats(project_id, id),
+    UNIQUE (project_id, number),
+    UNIQUE (project_id, id)
+  ) STRICT;
+  CREATE TABLE task_revisions (
+    task_id TEXT NOT NULL,
+    revision INTEGER NOT NULL,
+    project_id TEXT NOT NULL,
+    target_chat_id TEXT NOT NULL,
+    title TEXT NOT NULL,
+    instructions TEXT NOT NULL,
+    acceptance TEXT NOT NULL,
+    PRIMARY KEY (task_id, revision),
+    FOREIGN KEY (project_id, task_id) REFERENCES task_cards(project_id, id),
+    FOREIGN KEY (project_id, target_chat_id) REFERENCES chats(project_id, id)
+  ) STRICT;
+  CREATE TABLE dispatch_attempts (
+    id TEXT PRIMARY KEY,
+    project_id TEXT NOT NULL,
+    task_id TEXT NOT NULL,
+    revision INTEGER NOT NULL,
+    confirmed_head TEXT,
+    started_at TEXT NOT NULL,
+    FOREIGN KEY (project_id, task_id) REFERENCES task_cards(project_id, id),
+    FOREIGN KEY (task_id, revision) REFERENCES task_revisions(task_id, revision),
+    UNIQUE (project_id, id)
+  ) STRICT;
+  CREATE INDEX dispatch_task_revision ON dispatch_attempts(task_id, revision);
+  CREATE TABLE project_leases (
+    project_id TEXT PRIMARY KEY,
+    attempt_id TEXT NOT NULL,
+    FOREIGN KEY (project_id, attempt_id) REFERENCES dispatch_attempts(project_id, id)
+  ) STRICT;
+  CREATE TABLE task_results (
+    id TEXT PRIMARY KEY,
+    attempt_id TEXT NOT NULL UNIQUE REFERENCES dispatch_attempts(id),
+    summary TEXT NOT NULL,
+    note TEXT NOT NULL,
+    recorded_at TEXT NOT NULL
+  ) STRICT;
+  `,
 ]
 
 export function inTransaction<T>(db: DatabaseSync, work: () => T): T {

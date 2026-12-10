@@ -1,11 +1,26 @@
 import { BrowserWindow, dialog, ipcMain, type IpcMainInvokeEvent } from 'electron'
 import { pathToFileURL } from 'node:url'
 import type { Reply } from '../shared/bridge'
-import { fields, requiredText, UserError } from './application/input'
+import type { TaskRef } from '../shared/task'
+import { fields, requiredText, revisionNumber, UserError } from './application/input'
+import type { TaskWorkflow } from './application/task-workflow'
 import type { Projects } from './storage/projects'
 import { readVersion, resolveWorkspace } from './workspace/git'
 
-export function registerIpc(documentPath: string, projects: Projects, getWindow: () => BrowserWindow | null) {
+function taskRef(request: Record<string, unknown>): TaskRef {
+  return {
+    projectId: requiredText(request.projectId, '项目', 100),
+    taskId: requiredText(request.taskId, '任务卡', 100),
+    revision: revisionNumber(request.revision),
+  }
+}
+
+export function registerIpc(
+  documentPath: string,
+  projects: Projects,
+  workflow: TaskWorkflow,
+  getWindow: () => BrowserWindow | null,
+) {
   const trustedUrl = pathToFileURL(documentPath).href
 
   function handle<T>(channel: string, run: (input: unknown, window: BrowserWindow) => T | Promise<T>) {
@@ -40,7 +55,7 @@ export function registerIpc(documentPath: string, projects: Projects, getWindow:
   handle('project:snapshot', async (input) => {
     const project = projects.get(requiredText(input, '项目', 100))
     const version = await readVersion(project.directory)
-    return { project, roles: projects.roles(project.id), version }
+    return { project, roles: projects.roles(project.id), version, ...workflow.snapshot(project.id) }
   })
   handle('role:add', (input) => {
     const request = fields(input)
@@ -50,4 +65,34 @@ export function registerIpc(documentPath: string, projects: Projects, getWindow:
       description: requiredText(request.description, '职责描述', 500),
     })
   })
+
+  handle('simulation:set', (input) => {
+    const request = fields(input)
+    const projectId = requiredText(request.projectId, '项目', 100)
+    const state = request.state
+    if (state === 'idle') return workflow.setSimulation({ projectId, state })
+    if (state !== 'busy' && state !== 'waiting' && state !== 'unknown') {
+      throw new UserError('请选择模拟状态。')
+    }
+    workflow.setSimulation({ projectId, state, chatId: requiredText(request.chatId, '占用聊天', 100) })
+  })
+  handle('task:save-draft', (input) => {
+    const request = fields(input)
+    const previous = request.previous === undefined ? undefined : fields(request.previous)
+    return workflow.saveDraft({
+      projectId: requiredText(request.projectId, '项目', 100),
+      sourceChatId: requiredText(request.sourceChatId, '来源聊天', 100),
+      targetChatId: requiredText(request.targetChatId, '接收聊天', 100),
+      title: requiredText(request.title, '任务标题', 90),
+      instructions: requiredText(request.instructions, '任务口令', 4000),
+      acceptance: requiredText(request.acceptance, '验收条件', 2000),
+      previous: previous && {
+        taskId: requiredText(previous.taskId, '任务卡', 100),
+        revision: revisionNumber(previous.revision),
+      },
+    })
+  })
+  handle('task:hold', (input) => workflow.hold(taskRef(fields(input))))
+  handle('task:cancel', (input) => workflow.cancel(taskRef(fields(input))))
+  handle('task:confirm', (input) => workflow.confirm(taskRef(fields(input))))
 }

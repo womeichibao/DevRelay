@@ -1,4 +1,5 @@
 import type { RoleKind } from './roles'
+import type { ProjectActivity, TaskCard } from './task'
 
 export interface Project {
   id: string
@@ -24,6 +25,9 @@ export interface ProjectSnapshot {
   project: Project
   roles: Role[]
   version: WorkspaceVersion | null
+  activity: ProjectActivity
+  simulation: ProjectActivity
+  tasks: TaskCard[]
 }
 
 export interface NewRole {
