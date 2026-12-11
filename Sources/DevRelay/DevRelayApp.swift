@@ -1,9 +1,11 @@
 import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
+import UserNotifications
 
 @main
 struct DevRelayApp: App {
+    @NSApplicationDelegateAdaptor(AppDelegate.self) var appDelegate
     @State private var store = RelayStore()
     // 外观偏好（ChatGPT / Linear / VS Code 的外观设置思路）：默认跟随系统，
     // 浅色/深色存在 UserDefaults，重启后还在。
@@ -204,5 +206,34 @@ extension CardKind {
         case .result: "回传"
         case .requirements: "子需求合并"
         }
+    }
+}
+
+/// 系统通知的代理（Slack / Mail 点通知进对话的思路）：横幅只打开应用等于
+/// 白点，点一下要直接落在跑完的那个分支上。通知的 userInfo 里带项目和
+/// 分支 id，点通知时记下来、同时发一条应用内通知；工作台出现时取走目标
+/// 切过去。应用还没启动时被点进来，目标先写进 UserDefaults，工作台出现
+/// 时再取，两种时机同一条路。
+final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDelegate {
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        UNUserNotificationCenter.current().delegate = self
+    }
+
+    func userNotificationCenter(_ center: UNUserNotificationCenter,
+                                didReceive response: UNNotificationResponse,
+                                withCompletionHandler completionHandler: @escaping () -> Void) {
+        if let target = TurnNotification.target(from: response.notification.request.content.userInfo) {
+            TurnNotification.savePendingTarget(projectID: target.projectID, roleID: target.roleID)
+            NotificationCenter.default.post(name: TurnNotification.didReceiveNotification, object: nil)
+        }
+        completionHandler()
+    }
+
+    func userNotificationCenter(_ center: UNUserNotificationCenter,
+                                willPresent notification: UNNotification,
+                                withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
+        // 通知是应用不在前台时才发的，刚好在发完、还没弹出来这会儿切回来，
+        // 横幅照样弹出来，别静默吞掉。
+        completionHandler([.banner, .sound])
     }
 }

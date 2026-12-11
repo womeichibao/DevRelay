@@ -106,6 +106,13 @@ struct WorkspaceView: View {
         // 应用不在前台时也不会漏掉要审的卡；总数变了就跟着更新。
         .onAppear { updateDockBadge() }
         .onChange(of: totalPending) { _, _ in updateDockBadge() }
+        // 点了通知横幅后跳到跑完的分支（Slack / Mail 点通知进对话的思路）：
+        // 横幅只打开应用等于白点；AppDelegate 把目标写进 UserDefaults，
+        // 这里出现时取走、切过去。应用已经开着时，点横幅的当下也走同一条路。
+        .onAppear { consumePendingNotificationTarget() }
+        .onReceive(NotificationCenter.default.publisher(for: TurnNotification.didReceiveNotification)) { _ in
+            consumePendingNotificationTarget()
+        }
         // 轮次跑完的 Dock 提醒（Slack / Mail 的后台提醒思路）：上次用时和
         // 失败原因都是轮次结束时才记一条新的，条数变多就是一轮刚跑完；
         // 应用不在前台时 Dock 图标跳一下，免得切出去就忘了回来看。
@@ -121,6 +128,16 @@ struct WorkspaceView: View {
         }
     }
 
+    /// 取走点通知时记下的跳转目标，切到那个项目、那个分支；目标里的项目
+    /// 或分支已经不在了就不跳，免得跳到一半停在半路。取完目标就清掉，
+    /// 下次打开应用不再重复跳。
+    private func consumePendingNotificationTarget() {
+        guard let target = TurnNotification.takePendingTarget(),
+              store.data.projects.contains(where: { $0.id == target.projectID }) else { return }
+        store.selectProject(target.projectID)
+        store.selectRole(target.roleID)
+    }
+
     /// 轮次刚跑完、应用又不在前台时 Dock 图标跳一下，再发一条系统通知横幅；
     /// 只跳一下、只发一条，不一直跳。应用在前台时什么都不做，人正看着。
     private func nudgeIfTurnFinished(oldCount: Int, newCount: Int, finishedIDs: [UUID],
@@ -129,8 +146,10 @@ struct WorkspaceView: View {
                                         appActive: NSApp.isActive) else { return }
         NSApp.requestUserAttention(.informationalRequest)
         for id in finishedIDs {
-            let name = store.data.projects.flatMap(\.roles).first { $0.id == id }?.name ?? "分支"
-            TurnNotification.post(roleName: name, outcome: outcome, error: errors[id])
+            guard let project = store.data.projects.first(where: { $0.roles.contains { $0.id == id } }),
+                  let role = project.role(id) else { continue }
+            TurnNotification.post(roleName: role.name, projectID: project.id, roleID: id,
+                                  outcome: outcome, error: errors[id])
         }
     }
 
@@ -1099,8 +1118,19 @@ private struct ConversationView: View {
             jumpHighlightID = nil
         }
         .onChange(of: conversationIdentity) { _, _ in jumpHighlightID = nil }
-        // 切分支后折叠状态清掉：上个分支折起来的天，在这个分支没有意义。
-        .onChange(of: store.selectedRoleID) { _, _ in collapsedDays = [] }
+        // 切分支后折叠状态按新分支的来：上个分支折起来的天，在这个分支
+        // 没有意义；新分支上次折起来的天重启后还在，不用重新折。
+        .onChange(of: store.selectedRoleID) { _, newID in
+            collapsedDays = newID.map { DayCollapse.load(roleID: $0) } ?? []
+        }
+        .onAppear {
+            if let id = store.selectedRoleID { collapsedDays = DayCollapse.load(roleID: id) }
+        }
+        // 折叠状态变了就写盘：折起来、展开、跳转时自动展开都走这里，重启
+        // 后读回来还是折着的。
+        .onChange(of: collapsedDays) { _, new in
+            if let id = store.selectedRoleID { DayCollapse.save(new, roleID: id) }
+        }
         // “N 条未读”分隔线指到折起来的那天时自动展开：点开分支就是来看
         // 新消息的，藏在折叠里等于没提醒。
         .onChange(of: store.unreadDividerID) { _, id in
@@ -2536,9 +2566,16 @@ private struct ConversationView: View {
 
     private func addFiles(_ urls: [URL]) {
         guard !sendingAttachments else { return }
+        // 拖文件夹进来时先展开成里面的文件：只取顶层文件，子文件夹不递归；
+        // 文件夹里一个文件都没有时直说，不静默吞掉。
+        let expanded = AttachmentDraft.expandingFolders(urls)
+        guard !expanded.isEmpty else {
+            if !urls.isEmpty { store.errorMessage = "拖入的文件夹里没有文件。" }
+            return
+        }
         let available = AttachmentDraft.maximumCount - attachmentDrafts.count
-        let selected = urls.prefix(available)
-        if selected.count < urls.count { store.errorMessage = "每条消息最多添加 8 个附件。" }
+        let selected = expanded.prefix(available)
+        if selected.count < expanded.count { store.errorMessage = "每条消息最多添加 8 个附件。" }
         guard !selected.isEmpty else { return }
 
         attachmentLoads += 1
