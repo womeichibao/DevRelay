@@ -1869,6 +1869,10 @@ struct DiagnosticsSheet: View {
             }
             .relayAction()
             .disabled(filteredEntries.isEmpty)
+            Button("导出到文件…") { exportDiagnostics() }
+                .relayAction()
+                .disabled(filteredEntries.isEmpty)
+                .help("把当前列出的诊断记录存成文本文件")
             Button("清空") {
                 AdapterDiagnostics.clear()
                 entries = []
@@ -1880,6 +1884,17 @@ struct DiagnosticsSheet: View {
                 .relayAction(prominent: true)
                 .keyboardShortcut(.cancelAction)
         }
+    }
+
+    /// 导出到文件：和“复制全部 / 复制筛出的”是同一份文本，筛着来源时只导
+    /// 筛出的；写盘失败静默忽略，和代码块“保存为文件”同一口径。
+    private func exportDiagnostics() {
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = DiagnosticExport.filename()
+        panel.allowedContentTypes = [.plainText]
+        panel.canCreateDirectories = true
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        try? DiagnosticExport.text(entries: filteredEntries).write(to: url, atomically: true, encoding: .utf8)
     }
 }
 
