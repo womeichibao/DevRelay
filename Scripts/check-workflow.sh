@@ -25,7 +25,7 @@ swiftc -swift-version 6 -parse-as-library \
   Sources/DevRelay/ModelCycle.swift Sources/DevRelay/TurnStats.swift Sources/DevRelay/ModelAvailability.swift \
   Sources/DevRelay/PendingOverview.swift Sources/DevRelay/DataBackup.swift \
   Sources/DevRelay/UnreadJump.swift Sources/DevRelay/RoleNaming.swift \
-  Sources/DevRelay/AttachmentSize.swift \
+  Sources/DevRelay/AttachmentSize.swift Sources/DevRelay/GitBranch.swift \
   Sources/DevRelay/CodexAdapter.swift Sources/DevRelay/CodexTransport.swift \
   Sources/DevRelay/ClaudeAdapter.swift Sources/DevRelay/CompatibleAdapter.swift \
   Tests/DevRelayTests/AdapterSamples.swift Tests/DevRelayTests/WorkflowTests.swift -o "$temporary_directory/check-workflow"
