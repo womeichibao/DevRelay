@@ -468,7 +468,7 @@ struct RoleSettingsSheet: View {
             }
             Button("取消", role: .cancel) {}
         } message: {
-            Text("会删除「\(role.name)」的全部消息，并撤销它名下未完成的交接。已送达/已回传的记录会保留。")
+            Text("会删除「\(role.name)」的全部消息（共 \(role.messages.count) 条），并撤销它名下未完成的交接。已送达/已回传的记录会保留。")
         }
         .confirmationDialog("清空这个分支的对话？", isPresented: $confirmClear) {
             Button("清空对话", role: .destructive) {
@@ -481,7 +481,7 @@ struct RoleSettingsSheet: View {
             }
             Button("取消", role: .cancel) {}
         } message: {
-            Text("会删除「\(role.name)」当前对话里的全部消息。归档的旧会话记录不受影响，换个会话绑定还能再读回来。")
+            Text("会删除「\(role.name)」当前对话里的全部消息（共 \(role.messages.count) 条）。归档的旧会话记录不受影响，换个会话绑定还能再读回来。")
         }
     }
 
@@ -1743,6 +1743,18 @@ struct PendingOverviewSheet: View {
                                         }
                                         .buttonStyle(.plain)
                                         .accessibilityLabel("打开\(card.title)")
+                                        // 右键快捷处理：同交接面板的卡片行，待确认卡在总览
+                                        // 里也能直接确认或撤销，不用先跳过去再点开详情。
+                                        .contextMenu {
+                                            Button("确认发送") { store.confirmCard(card.id) }
+                                                .disabled(store.isRunning(card.target))
+                                            Button("撤销") { store.cancelCard(card.id) }
+                                            Button("复制口令") {
+                                                _ = copyMessageText(RelayProtocol.delivery(
+                                                    card, project: group.project,
+                                                    nickname: group.project.role(card.target)?.name ?? "接收分支"))
+                                            }
+                                        }
                                     }
                                 }
                             }
