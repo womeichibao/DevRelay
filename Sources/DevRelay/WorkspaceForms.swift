@@ -1276,10 +1276,13 @@ struct AttachmentsSheet: View {
     @State private var kind: BranchAttachments.Kind = .all
     // 附件按文件名搜索：和类型筛选叠加用，附件多了先按类型收窄、再按名字找。
     @State private var query = ""
+    // 附件排序：默认按消息顺序，大文件多时按大小找最大的、按名字找某个文件。
+    @State private var sort: BranchAttachments.Sort = .messageOrder
 
     private var entries: [BranchAttachmentEntry] { BranchAttachments.collect(from: messages) }
     private var filtered: [BranchAttachmentEntry] {
-        BranchAttachments.search(entries: BranchAttachments.filter(entries: entries, kind: kind), query: query)
+        BranchAttachments.sorted(entries: BranchAttachments.search(
+            entries: BranchAttachments.filter(entries: entries, kind: kind), query: query), by: sort)
     }
 
     var body: some View {
@@ -1319,6 +1322,21 @@ struct AttachmentsSheet: View {
                     }
                     .pickerStyle(.segmented)
                     .accessibilityLabel("按类型筛选附件")
+                    HStack {
+                        // 附件总计：筛出来的共几张、合计多大，清理大文件前先看一眼。
+                        Text(BranchAttachments.summary(entries: filtered))
+                            .font(.system(size: 11))
+                            .foregroundStyle(RelayPalette.muted)
+                        Spacer()
+                        Menu("排序：\(sort.title)") {
+                            ForEach(BranchAttachments.Sort.allCases, id: \.self) { option in
+                                Button(option.title) { sort = option }
+                            }
+                        }
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(RelayPalette.muted)
+                        .accessibilityLabel("附件排序")
+                    }
                     if filtered.isEmpty {
                         Text(query.trimmed.isEmpty ? "没有\(kind.title)附件。" : "没有匹配「\(query.trimmed)」的附件。")
                             .font(.system(size: 13))
@@ -1690,6 +1708,12 @@ struct GlobalSearchSheet: View {
                                             .foregroundStyle(RelayPalette.ink)
                                             .lineLimit(2)
                                             .frame(maxWidth: .infinity, alignment: .leading)
+                                        // 文件大小：搜到同名文件时一眼看出是哪个，旧数据没有大小时不显示。
+                                        if let size = hit.attachment.size {
+                                            Text(AttachmentSize.string(bytes: size))
+                                                .font(.system(size: 11))
+                                                .foregroundStyle(RelayPalette.muted)
+                                        }
                                     }
                                     .padding(.horizontal, 12)
                                     .padding(.vertical, 8)
