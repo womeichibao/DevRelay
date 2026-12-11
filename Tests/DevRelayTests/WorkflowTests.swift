@@ -103,7 +103,15 @@ struct WorkflowTests {
         try tests.roleStatusShowsQueuedWhenNotRunning()
         try await tests.markAllReadClearsUnreadForEveryRole()
         try tests.cardFilterAppliesSource()
-        print("工作流、模型、项目设置、附件与 Markdown 98 项检查通过。")
+        try tests.globalSearchFindsAcrossRoles()
+        try tests.globalSearchSnippetTrimsAroundMatch()
+        try tests.cardLinksFindsOriginalAndResult()
+        try tests.modelCycleNextWrapsAround()
+        try tests.cycleModelMovesToNextModel()
+        try tests.turnStatsRecordsAverageAndLongest()
+        try await tests.turnStatsAreRecordedAfterSuccessfulTurn()
+        try tests.cardOverdueOldestDaysForRole()
+        print("工作流、模型、项目设置、附件与 Markdown 106 项检查通过。")
     }
 
     func routesApprovedTaskAndResult() async throws {
@@ -2314,6 +2322,159 @@ struct WorkflowTests {
                                    query: "", roleName: name).map(\.title) == ["回传"])
         try check(CardFilter.apply(cards: cards, status: .all, target: nil, source: tester.id,
                                    query: "", roleName: name).isEmpty)
+    }
+
+    func globalSearchFindsAcrossRoles() throws {
+        // 全局搜索：在整个项目里找，记得一句话、不记得在哪个分支时不用一个个点开翻；
+        // 按分支顺序、分支内按消息顺序返回；已归档的分支不搜；空查询不返回。
+        var project = RelayProject(name: "示例", directory: "/tmp")
+        let business = try require(project.business)
+        let developer = try require(project.roles.first { $0.kind == .developer })
+        let tester = try require(project.roles.first { $0.kind == .tester })
+        addMessage("登录表单要加验证码", to: business.id, in: &project)
+        addMessage("验证码接口已接好", to: developer.id, in: &project, isUser: false)
+        addMessage("回归用例写好了", to: tester.id, in: &project)
+        // 用户消息存的是带 “[DevRelay 角色]” 前缀的完整口令，只搜真正请求里的词，
+        // 前缀里的角色名不该误命中。
+        addMessage("[DevRelay 角色]\n开发\n[本轮请求]\n真正请求是登录", to: developer.id, in: &project)
+        var hits = GlobalSearch.search(in: project, query: "验证码")
+        try check(hits.map(\.roleID) == [business.id, developer.id])
+        try check(hits.map(\.roleName) == [business.name, developer.name])
+        try check(GlobalSearch.search(in: project, query: "真正请求").count == 1)
+        try check(GlobalSearch.search(in: project, query: "开发").isEmpty)
+        try check(GlobalSearch.search(in: project, query: "").isEmpty)
+        try check(GlobalSearch.search(in: project, query: "不存在的词").isEmpty)
+        var archivedDeveloper = developer
+        archivedDeveloper.archived = true
+        project.roles.replaceByID(archivedDeveloper)
+        hits = GlobalSearch.search(in: project, query: "验证码")
+        try check(hits.map(\.roleID) == [business.id])
+    }
+
+    func globalSearchSnippetTrimsAroundMatch() throws {
+        // 摘要：命中处前后各留一点上下文，太长截断、首尾补省略号；短消息原样返回。
+        let long = String(repeating: "垫字", count: 100) + "目标词" + String(repeating: "垫字", count: 100)
+        let message = RelayMessage(isUser: false, text: long)
+        let snippet = GlobalSearch.snippet(for: message, query: "目标词")
+        try check(snippet.contains("目标词"))
+        try check(snippet.hasPrefix("…"))
+        try check(snippet.hasSuffix("…"))
+        try check(!snippet.contains("\n"))
+        let short = RelayMessage(isUser: true, text: "目标词很短")
+        try check(GlobalSearch.snippet(for: short, query: "目标词") == "目标词很短")
+        let noMatch = RelayMessage(isUser: true, text: "完全不相关的一句话")
+        try check(GlobalSearch.snippet(for: noMatch, query: "目标词") == "完全不相关的一句话")
+    }
+
+    func cardLinksFindsOriginalAndResult() throws {
+        // 关联卡片：回传卡能找到原任务卡，任务卡能找到回传卡；没关联的两边都是空。
+        let task = RelayCard(source: UUID(), target: UUID(), title: "落地登录", brief: "做")
+        let result = RelayCard(source: task.target, target: task.source, title: "回传 · 落地登录",
+                               brief: "做完了", kind: .result, original: task.id)
+        let unrelated = RelayCard(source: UUID(), target: UUID(), title: "别家的卡", brief: "别家")
+        let cards = [task, result, unrelated]
+        let fromResult = CardLinks.related(for: result, in: cards)
+        try check(fromResult.original?.id == task.id)
+        try check(fromResult.result == nil)
+        let fromTask = CardLinks.related(for: task, in: cards)
+        try check(fromTask.original == nil)
+        try check(fromTask.result?.id == result.id)
+        let fromUnrelated = CardLinks.related(for: unrelated, in: cards)
+        try check(fromUnrelated.original == nil && fromUnrelated.result == nil)
+    }
+
+    func modelCycleNextWrapsAround() throws {
+        // 模型快速切换：按列表顺序切到下一个，到了末尾绕回第一个；
+        // 当前不在列表里时从第一个开始；没有可用模型时不动。
+        let choices = ["a", "b", "c"].map { ModelChoice(selection: ModelSelection(model: $0), title: $0) }
+        try check(ModelCycle.next(choices: choices, current: ModelSelection(model: "a"))?.title == "b")
+        try check(ModelCycle.next(choices: choices, current: ModelSelection(model: "c"))?.title == "a")
+        try check(ModelCycle.next(choices: choices, current: ModelSelection(model: "不在列表"))?.title == "a")
+        try check(ModelCycle.next(choices: [], current: ModelSelection()) == nil)
+        try check(ModelCycle.next(choices: Array(choices.prefix(1)), current: ModelSelection(model: "a"))?.title == "a")
+    }
+
+    func cycleModelMovesToNextModel() throws {
+        // ⌘⌥M 在店里循环切模型：model-a → model-b → 绕回 model-a。
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let storage = directory.appending(path: "local.json")
+        let store = RelayStore(dataURL: storage) { _, _, _, _, _ in AgentReply(text: "收到。") }
+        let connection = ModelConnection(
+            name: "测试网关", endpoint: "http://127.0.0.1:8081/v1",
+            discoveredModels: ["model-a", "model-b"], enabledModels: ["model-a", "model-b"]
+        )
+        try store.saveConnection(connection, key: "")
+        store.addProject(name: "样本项目", directory: directory.path)
+        var business = try require(store.role)
+        business.provider = .compatible
+        business.modelConnectionID = connection.id
+        business.model = "model-a"
+        try check(store.saveRole(business))
+        store.cycleModel()
+        try check(store.role?.model == "model-b")
+        store.cycleModel()
+        try check(store.role?.model == "model-a")
+    }
+
+    func turnStatsRecordsAverageAndLongest() throws {
+        // 轮次耗时统计：几轮、平均多久、最长多久；负数按 0 算；没跑过不显示。
+        var stats = TurnStats()
+        try check(stats.summary == nil)
+        stats.record(10)
+        stats.record(30)
+        stats.record(-5)
+        try check(stats.count == 3)
+        try check(stats.total == 40)
+        try check(stats.average == 40.0 / 3.0)
+        try check(stats.longest == 30)
+        let summary = try require(stats.summary)
+        try check(summary.contains("3 轮"))
+        try check(summary.contains("平均 13 秒"))
+        try check(summary.contains("最长 30 秒"))
+    }
+
+    func turnStatsAreRecordedAfterSuccessfulTurn() async throws {
+        // 耗时统计只记成功跑完的轮次：跑完一轮 count 是 1，和上一轮用时一起记。
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let storage = directory.appending(path: "local.json")
+        let store = RelayStore(dataURL: storage) { _, _, _, _, _ in AgentReply(text: "已完成。") }
+        store.addProject(name: "示例", directory: directory.path)
+        let roleID = try require(store.role?.id)
+        try check(store.turnStats[roleID] == nil)
+        try check(store.send("做完发我"))
+        try await waitForTurns(store)
+        try check(store.turnStats[roleID]?.count == 1)
+        try check(store.turnStats[roleID]?.summary?.contains("1 轮") == true)
+    }
+
+    func cardOverdueOldestDaysForRole() throws {
+        // 侧边栏超期天数：只算发给这个分支、待确认且放超过一天的卡，取最老的一张；
+        // 刚放的、已发送的、别的分支的不算。
+        let now = Date()
+        let dev = UUID()
+        let tester = UUID()
+        let oldDev = RelayCard(source: UUID(), target: dev, title: "老", brief: "老",
+                               status: .pending, created: now.addingTimeInterval(-2 * 86400 - 3600))
+        let olderDev = RelayCard(source: UUID(), target: dev, title: "更老", brief: "更老",
+                                 status: .pending, created: now.addingTimeInterval(-3 * 86400))
+        let freshDev = RelayCard(source: UUID(), target: dev, title: "新", brief: "新",
+                                 status: .pending, created: now.addingTimeInterval(-3600))
+        let sentDev = RelayCard(source: UUID(), target: dev, title: "已发", brief: "已发",
+                                status: .sent, created: now.addingTimeInterval(-5 * 86400))
+        let oldTester = RelayCard(source: UUID(), target: tester, title: "测试的", brief: "测试的",
+                                  status: .pending, created: now.addingTimeInterval(-4 * 86400))
+        let cards = [oldDev, olderDev, freshDev, sentDev, oldTester]
+        try check(CardOverdue.oldestDays(for: dev, in: cards, now: now) == 3)
+        try check(CardOverdue.oldestDays(for: tester, in: cards, now: now) == 4)
+        try check(CardOverdue.oldestDays(for: dev, in: [freshDev, sentDev], now: now) == nil)
+    }
+
+    private func addMessage(_ text: String, to roleID: UUID, in project: inout RelayProject, isUser: Bool = true) {
+        guard var role = project.role(roleID) else { return }
+        role.messages.append(RelayMessage(isUser: isUser, text: text))
+        project.roles.replaceByID(role)
     }
 
     private func fixture() throws -> URL {
