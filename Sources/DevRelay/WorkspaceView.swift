@@ -1046,7 +1046,8 @@ struct AssistantMessage: View {
         .onHover { hovering = $0 }
         .focusable()
         .focused($focused)
-        .onKeyPress(keys: [KeyPress(KeyEquivalent("c"), modifiers: .command)], phases: .down) { _ in
+        .onKeyPress(phases: .down) { press in
+            guard press.key == KeyEquivalent("c"), press.modifiers.contains(.command) else { return .ignored }
             keyboardCopied = copyMessageText(reply)
             return .handled
         }
