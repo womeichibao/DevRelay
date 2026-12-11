@@ -40,7 +40,7 @@ enum ConversationExport {
 
     static func markdown(projectName: String, role: RelayRole, messages: [RelayMessage],
                          displayText: (RelayMessage) -> String,
-                         cards: [RelayCard] = [], roleName: (UUID) -> String = { _ in "" }) -> String {
+                         cards: [RelayCard] = [], roleName: @escaping (UUID) -> String = { _ in "" }) -> String {
         var lines: [String] = [
             "# \(projectName) — \(role.name)",
             "",
@@ -76,7 +76,7 @@ enum ConversationExport {
     /// 交接卡一节的文本行：Markdown 用 `## 交接卡` 标题，纯文本用 `交接卡：`；
     /// 每张卡一行状态加标题加路由，口令写在下一行缩进处。
     private static func cardSection(for role: RelayRole, cards: [RelayCard],
-                                    roleName: (UUID) -> String, heading: String) -> [String] {
+                                    roleName: @escaping (UUID) -> String, heading: String) -> [String] {
         let related = relatedCards(for: role, in: cards)
         guard !related.isEmpty else { return [] }
         let label = { (id: UUID, fallback: String) -> String in
@@ -95,7 +95,7 @@ enum ConversationExport {
     /// 纯文本导出：同一份对话，不带 Markdown 标记，粘贴到别处不用再清格式。
     static func plainText(projectName: String, role: RelayRole, messages: [RelayMessage],
                           displayText: (RelayMessage) -> String,
-                          cards: [RelayCard] = [], roleName: (UUID) -> String = { _ in "" }) -> String {
+                          cards: [RelayCard] = [], roleName: @escaping (UUID) -> String = { _ in "" }) -> String {
         var lines: [String] = [
             "\(projectName) — \(role.name)",
             "",
@@ -129,7 +129,7 @@ enum ConversationExport {
     /// 编码失败时返回空消息列表的 JSON，不抛错、不拦导出。
     static func json(projectName: String, role: RelayRole, messages: [RelayMessage],
                      displayText: (RelayMessage) -> String,
-                     cards: [RelayCard] = [], roleName: (UUID) -> String = { _ in "" }) -> String {
+                     cards: [RelayCard] = [], roleName: @escaping (UUID) -> String = { _ in "" }) -> String {
         struct ExportedMessage: Codable {
             var speaker: String
             var text: String
