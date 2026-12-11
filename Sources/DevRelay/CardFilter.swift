@@ -45,4 +45,15 @@ enum CardFilter {
             return haystack.contains(needle)
         }
     }
+
+    /// 各筛选项对应的卡片数：筛卡片的药丸上直接写数量（Linear 的过滤计数思路），
+    /// 不用点进去才知道每个状态有几张；全部就是列表总数。
+    static func counts(cards: [RelayCard]) -> [CardFilterStatus: Int] {
+        var result: [CardFilterStatus: Int] = [.all: cards.count]
+        for status in CardFilterStatus.allCases where status != .all {
+            let wanted = status.statuses ?? []
+            result[status] = cards.count { wanted.contains($0.status) }
+        }
+        return result
+    }
 }
