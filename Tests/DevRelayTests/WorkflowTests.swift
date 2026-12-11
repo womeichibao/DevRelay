@@ -4394,7 +4394,8 @@ struct WorkflowTests {
 
     func attachmentFolderExpansionExpandsTopLevelFiles() throws {
         // 拖文件夹进输入框：只取顶层文件，子文件夹不递归、隐藏文件跳过，
-        // 顺序按文件名排；单个文件原样通过，不存在的文件跳过。
+        // 顺序按文件名排；单个文件原样通过，不存在的文件跳过。单个文件
+        // 放在被展开的文件夹外面，不然展开文件夹时它会被数进去两次。
         let folder = try fixture()
         defer { try? FileManager.default.removeItem(at: folder) }
         let b = folder.appending(path: "b.txt")
@@ -4405,11 +4406,13 @@ struct WorkflowTests {
         try FileManager.default.createDirectory(at: sub, withIntermediateDirectories: true)
         try Data("里".utf8).write(to: sub.appending(path: "里面.txt"))
         try Data("藏".utf8).write(to: folder.appending(path: ".藏起来.txt"))
-        let single = folder.appending(path: "单个.pdf")
+        let singleFolder = try fixture()
+        defer { try? FileManager.default.removeItem(at: singleFolder) }
+        let single = singleFolder.appending(path: "单个.pdf")
         try Data("单".utf8).write(to: single)
         let expanded = AttachmentDraft.expandingFolders([folder, single, folder.appending(path: "没了.txt")])
         try check(expanded.map(\.lastPathComponent) == ["a.txt", "b.txt", "单个.pdf"])
-        try check(AttachmentDraft.expandingFolders([sub]).isEmpty)
+        try check(AttachmentDraft.expandingFolders([sub]).map(\.lastPathComponent) == ["里面.txt"])
         try check(AttachmentDraft.expandingFolders([]).isEmpty)
     }
 
