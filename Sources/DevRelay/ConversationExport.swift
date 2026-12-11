@@ -87,8 +87,14 @@ enum ConversationExport {
             "# \(project.name)",
             "",
             "工作目录：\(project.directory)",
-            "",
         ]
+        // 项目备注（Notion 导出带文档说明的思路）：第二十九轮给导出加了
+        // 分支备注，项目备注还没跟上；发给别人复盘时项目是干嘛的不用
+        // 另写说明，没写备注时不写这行。
+        if !project.note.trimmed.isEmpty {
+            lines.append("项目备注：\(project.note.trimmed)")
+        }
+        lines.append("")
         let roleName = { (id: UUID) in project.role(id)?.name ?? "" }
         for role in project.roles {
             lines.append("## \(role.name)\(role.archived ? "（已归档）" : "")")
