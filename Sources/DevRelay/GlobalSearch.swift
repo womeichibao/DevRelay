@@ -136,14 +136,18 @@ enum GlobalSearch {
         /// 正在执行一轮：跳过去之前就知道这个分支正在跑，不用切过去才发现；
         /// 和 ⌘K 行、@ 提及建议行同一条线。
         let running: Bool
+        /// 未读消息数：跳过去之前就知道这个分支有新消息没看，和 ⌘K 行
+        /// 同一条线；待确认用暖橙，未读用灰字，不混在一起。
+        let unread: Int
 
         var id: UUID { roleID }
 
         /// 显式写出初始化：pending 和 running 是带默认值的 let，合成的
         /// memberwise 初始化不带它们（第二十八轮 QuickSwitchItem 的教训），
-        /// 旧的构造点不传时按 0 / false 算。
+        /// 旧的构造点不传时按 0 / false 算。unread 同款，默认 0。
         init(roleID: UUID, roleName: String, model: String, note: String,
-             projectID: UUID, projectName: String, pending: Int = 0, running: Bool = false) {
+             projectID: UUID, projectName: String, pending: Int = 0, running: Bool = false,
+             unread: Int = 0) {
             self.roleID = roleID
             self.roleName = roleName
             self.model = model
@@ -152,6 +156,7 @@ enum GlobalSearch {
             self.projectName = projectName
             self.pending = pending
             self.running = running
+            self.unread = unread
         }
     }
 
@@ -170,7 +175,8 @@ enum GlobalSearch {
             return RoleHit(roleID: role.id, roleName: role.name, model: model,
                            note: role.note, projectID: project.id, projectName: project.name,
                            pending: project.pendingCardCount(for: role.id),
-                           running: runningIDs.contains(role.id))
+                           running: runningIDs.contains(role.id),
+                           unread: role.unreadCount)
         }
     }
 
