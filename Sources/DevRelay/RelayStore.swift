@@ -14,6 +14,9 @@ final class RelayStore {
     private(set) var streamingText: [UUID: String] = [:]
     /// 各分支本轮开始执行的时间：执行中显示“已用几秒”，轮次结束即清掉。
     private(set) var turnStartedAt: [UUID: Date] = [:]
+    /// 各分支最近一次轮次失败的原因（只记内存，不进磁盘）：失败只弹一次 alert
+    /// 很容易错过，原因留在对话里，下一轮开始时清掉。
+    private(set) var lastTurnError: [UUID: String] = [:]
     private var runningTasks: [UUID: Task<Void, Never>] = [:]
     private var cancelTokens: [UUID: TurnCancellation] = [:]
     /// 各分支最近一次普通对话的口令（不含任务卡派单和 @提及交接）：用于“重新生成”，
@@ -150,6 +153,8 @@ final class RelayStore {
         guard let project = data.projects.first(where: { $0.id == id }) else { return }
         selectedProjectID = id
         selectedRoleID = project.business?.id
+        // 点开项目就记一次最近使用：项目菜单顶部直接点，不用再翻。
+        RecentProjects.save(RecentProjects.record(RecentProjects.load(), id: id))
         var next = data
         next.lastProject = id
         // 切项目默认看主业务：主业务的已读数跟到当前消息数，免得切走回来时误算未读。
@@ -621,6 +626,8 @@ final class RelayStore {
         let attachments = files.isEmpty ? nil : files.map(\.attachment)
         let directory = project.directory
         runningRoles.insert(role.id)
+        // 新一轮开始，上一轮的失败横幅就清掉：原因只留到下一轮开始。
+        lastTurnError[role.id] = nil
         turnActivity[role.id] = ["AI 正在思考…"]
         streamingText[role.id] = ""
         turnStartedAt[role.id] = Date()
@@ -691,7 +698,10 @@ final class RelayStore {
                         current.cards.replaceByID(card)
                     }
                 }
-                if cardID == nil { errorMessage = error.localizedDescription }
+                if cardID == nil {
+                    errorMessage = error.localizedDescription
+                    lastTurnError[role.id] = error.localizedDescription
+                }
                 onDelivery?(false)
             }
         }

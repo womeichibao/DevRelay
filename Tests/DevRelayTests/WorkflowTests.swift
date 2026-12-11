@@ -75,7 +75,12 @@ struct WorkflowTests {
         try tests.cardOverdueCountsPendingOlderThanADay()
         try tests.cardGroupingGroupsByTargetInOrder()
         try tests.conversationStartersForEachRole()
-        print("工作流、模型、项目设置、附件与 Markdown 70 项检查通过。")
+        try await tests.turnFailureStaysVisibleUntilRetry()
+        try tests.roleSearchFiltersByNameModelNote()
+        try tests.messageCopyStripsInlineFormatting()
+        try tests.messageCopyStripsBlocks()
+        try tests.recentProjectsRecordAndLoad()
+        print("工作流、模型、项目设置、附件与 Markdown 75 项检查通过。")
     }
 
     func routesApprovedTaskAndResult() async throws {
@@ -902,6 +907,94 @@ struct WorkflowTests {
         try check(store.retryLastTurn(for: role.id))
         try await waitForTurns(store)
         try check(store.role?.messages.map(\.text) == ["核对退款规则", "第二次好了。"])
+    }
+
+    func turnFailureStaysVisibleUntilRetry() async throws {
+        // 轮次失败的原因留在对话里：只弹一次 alert 很容易错过，失败横幅要一直
+        // 留到下一轮开始；重新生成成功后横幅消失。
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let attempts = Attempts()
+        let store = RelayStore(dataURL: directory.appending(path: "local.json")) { _, _, _, _, _ in
+            if await attempts.next() == 1 { throw RelayError("模拟失败。") }
+            return AgentReply(text: "第二次好了。")
+        }
+        store.addProject(name: "示例", directory: directory.path)
+        let role = try require(store.role)
+        try check(store.send("核对退款规则"))
+        try await waitForTurns(store)
+        try check(store.lastTurnError[role.id] == "模拟失败。")
+        try check(store.canRetry(for: role.id))
+        try check(store.retryLastTurn(for: role.id))
+        try await waitForTurns(store)
+        try check(store.lastTurnError[role.id] == nil)
+        try check(store.role?.messages.map(\.text) == ["核对退款规则", "第二次好了。"])
+    }
+
+    func roleSearchFiltersByNameModelNote() throws {
+        // 侧边栏分支搜索：按名字、模型或备注筛，空查询返回全部，不区分大小写。
+        var developer = RelayRole(kind: .developer)
+        developer.model = "gpt-5"
+        developer.note = "负责登录模块"
+        var tester = RelayRole(kind: .tester)
+        tester.note = "负责回归"
+        let roles = [RelayRole(kind: .business), developer, tester]
+        try check(RoleSearch.filter(roles: roles, query: "").count == 3)
+        try check(RoleSearch.filter(roles: roles, query: "开发").map(\.kind) == [.developer])
+        try check(RoleSearch.filter(roles: roles, query: "GPT-5").map(\.kind) == [.developer])
+        try check(RoleSearch.filter(roles: roles, query: "回归").map(\.kind) == [.tester])
+        try check(RoleSearch.filter(roles: roles, query: "不存在").isEmpty)
+    }
+
+    func messageCopyStripsInlineFormatting() throws {
+        // 复制纯文本：加粗、斜体、行内代码、链接都只留文字，标记去掉。
+        let source = "这是 **加粗** 和 *斜体*、还有 `代码` 与 [文档](https://example.com)。"
+        try check(MessageCopy.plainText(from: source) == "这是 加粗 和 斜体、还有 代码 与 文档。")
+        try check(MessageCopy.plainText(from: "看 ![截图](a.png) 再说") == "看 截图 再说")
+        try check(MessageCopy.plainText(from: "不成对的 * 星号留着") == "不成对的 * 星号留着")
+    }
+
+    func messageCopyStripsBlocks() throws {
+        // 复制纯文本：标题、引用、列表、代码围栏、表格分隔线只留内容。
+        let source = """
+            # 标题
+            > 引用一句
+            - 第一项
+            - 第二项
+            ```swift
+            let a = 1
+            ```
+            | 姓名 | 分数 |
+            | --- | --- |
+            | 小明 | 90 |
+            """
+        let plain = MessageCopy.plainText(from: source)
+        try check(plain.contains("标题"))
+        try check(!plain.contains("#"))
+        try check(!plain.contains(">"))
+        try check(!plain.contains("```"))
+        try check(!plain.contains("---"))
+        try check(plain.contains("let a = 1"))
+        try check(plain.contains("小明"))
+    }
+
+    func recentProjectsRecordAndLoad() throws {
+        // 最近打开项目：刚用的排最前面，重复只留一份，最多 5 个，脏键跳过，
+        // 不在的项目不显示。
+        let first = UUID()
+        let second = UUID()
+        let recorded = RecentProjects.record([first, second], id: second)
+        try check(recorded == [second, first])
+        let capped = [UUID(), UUID(), UUID(), UUID(), UUID(), UUID()]
+            .reduce([] as [UUID]) { RecentProjects.record($0, id: $1) }
+        try check(capped.count == 5)
+        let loaded = RecentProjects.loading(["不是UUID", first.uuidString, second.uuidString])
+        try check(loaded == [first, second])
+        let projects = [
+            RelayProject(id: first, name: "甲项目", directory: "/tmp/a"),
+            RelayProject(id: second, name: "乙项目", directory: "/tmp/b"),
+        ]
+        try check(RecentProjects.recentItems(projects, ids: [second, first, UUID()]).map(\.name) == ["乙项目", "甲项目"])
     }
 
     func awaitingCardsAreOldestFirst() throws {

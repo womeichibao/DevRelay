@@ -28,6 +28,9 @@ struct WorkspaceView: View {
     let store: RelayStore
     @State private var sheet: WorkspaceSheet?
     @State private var showArchive = false
+    // 侧边栏分支搜索（Slack / Discord 的侧边栏过滤）：分支多了敲几个字就筛出来，
+    // 不用在列表里一眼一眼找，也不用每次都开 ⌘K。
+    @State private var roleQuery = ""
     // 各分支输入框的草稿：切分支不丢字，回来继续写；清空发送后对应草稿也清空。
     @State private var composerDrafts: [UUID: String] = [:]
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -133,15 +136,16 @@ struct WorkspaceView: View {
                 sidebarSection("项目", action: "添加项目") { sheet = .project }
                 if !store.data.projects.isEmpty {
                     Menu {
-                        ForEach(store.data.projects) { project in
-                            Button { store.selectProject(project.id) } label: {
-                                if store.project?.id == project.id {
-                                    Label(project.name, systemImage: "checkmark")
-                                } else {
-                                    Text(project.name)
-                                }
+                        // 最近打开的项目放顶部（Raycast / Linear 的最近使用思路）：
+                        // 刚用过的项目不用在菜单里翻，直接点一下。
+                        let recents = RecentProjects.recentItems(store.data.projects, ids: RecentProjects.load())
+                        if !recents.isEmpty {
+                            Section("最近") {
+                                ForEach(recents) { project in projectMenuButton(project) }
                             }
+                            Divider()
                         }
+                        ForEach(store.data.projects) { project in projectMenuButton(project) }
                         if let project = store.project {
                             Divider()
                             Button { sheet = .projectSettings(project) } label: {
@@ -179,13 +183,42 @@ struct WorkspaceView: View {
             if let project = store.project {
                 VStack(alignment: .leading, spacing: 9) {
                     sidebarSection("对话分支", action: "新建对话分支") { sheet = .role }
+                    HStack(spacing: 6) {
+                        Image(systemName: "magnifyingglass")
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(RelayPalette.muted)
+                            .accessibilityHidden(true)
+                        TextField("搜索分支、模型或备注…", text: $roleQuery)
+                            .textFieldStyle(.plain)
+                            .font(.system(size: 12))
+                        if !roleQuery.isEmpty {
+                            Button { roleQuery = "" } label: {
+                                Label("清空搜索", systemImage: "xmark.circle.fill").labelStyle(.iconOnly)
+                            }
+                            .buttonStyle(.plain)
+                            .foregroundStyle(RelayPalette.muted)
+                        }
+                    }
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 5)
+                    .background(RelayPalette.pane, in: Capsule())
+                    .overlay { Capsule().strokeBorder(RelayPalette.line).allowsHitTesting(false) }
                     ScrollView {
                         LazyVStack(alignment: .leading, spacing: 4) {
                             // 置顶的分支排在前面（Slack / Linear 的钉选），组内保持原有顺序。
-                            ForEach(RoleOrdering.sorted(project.roles.filter { !$0.archived })) { roleButton($0) }
-                            if project.roles.contains(where: \.archived) {
+                            let visible = RoleSearch.filter(roles: project.roles.filter { !$0.archived }, query: roleQuery)
+                            let visibleArchived = RoleSearch.filter(roles: project.roles.filter(\.archived), query: roleQuery)
+                            ForEach(RoleOrdering.sorted(visible)) { roleButton($0) }
+                            if visible.isEmpty && visibleArchived.isEmpty && !roleQuery.trimmed.isEmpty {
+                                Text("没有匹配的分支")
+                                    .font(.system(size: 12))
+                                    .foregroundStyle(RelayPalette.muted)
+                                    .padding(.horizontal, 4)
+                                    .padding(.vertical, 8)
+                            }
+                            if !visibleArchived.isEmpty {
                                 DisclosureGroup("已归档", isExpanded: $showArchive) {
-                                    ForEach(project.roles.filter(\.archived)) { roleButton($0) }
+                                    ForEach(visibleArchived) { roleButton($0) }
                                 }
                                 .font(.system(size: 12, weight: .medium))
                                 .padding(.top, 14)
@@ -229,6 +262,17 @@ struct WorkspaceView: View {
         .padding(.vertical, 20)
         .frame(maxHeight: .infinity, alignment: .topLeading)
         .background(RelayPalette.sidebar)
+    }
+
+    /// 项目菜单里的一行：当前项目打勾；最近区和全部列表共用。
+    private func projectMenuButton(_ project: RelayProject) -> some View {
+        Button { store.selectProject(project.id) } label: {
+            if store.project?.id == project.id {
+                Label(project.name, systemImage: "checkmark")
+            } else {
+                Text(project.name)
+            }
+        }
     }
 
     private func sidebarSection(_ title: String, action: String, perform: @escaping () -> Void) -> some View {
@@ -715,6 +759,35 @@ private struct ConversationView: View {
                                     .id(message.id)
                                     .opacity(searchDim(for: message))
                                 }
+                            }
+                            // 轮次失败留在对话里（Slack / ChatGPT 的行内失败态）：失败原因只弹一次
+                            // alert 很容易错过，这里留一条横幅，原因和重新生成都在眼前，下一轮开始才消失。
+                            if let failure = store.lastTurnError[role.id], !store.isRunning(role.id) {
+                                HStack(alignment: .top, spacing: 8) {
+                                    Image(systemName: "exclamationmark.circle.fill")
+                                        .font(.system(size: 13, weight: .semibold))
+                                        .foregroundStyle(RelayPalette.warning)
+                                        .accessibilityHidden(true)
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text("执行失败")
+                                            .font(.system(size: 12, weight: .semibold))
+                                        Text(failure)
+                                            .font(.system(size: 12))
+                                            .foregroundStyle(RelayPalette.muted)
+                                            .lineLimit(3)
+                                    }
+                                    Spacer(minLength: 8)
+                                    if store.canRetry(for: role.id) {
+                                        Button("重新生成") { store.retryLastTurn(for: role.id) }
+                                            .buttonStyle(.bordered)
+                                            .controlSize(.small)
+                                            .help("用同一条口令再生成一次")
+                                            .accessibilityLabel("重新生成回复")
+                                    }
+                                }
+                                .padding(12)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .background(RelayPalette.warning.opacity(0.12), in: RoundedRectangle(cornerRadius: 12))
                             }
                             if store.isRunning(role.id) || refreshing {
                                 HStack(alignment: .top, spacing: 10) {
