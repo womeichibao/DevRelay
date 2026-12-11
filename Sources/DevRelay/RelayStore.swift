@@ -1139,7 +1139,8 @@ final class RelayStore {
                         stats.record(duration)
                         bound.turnStats = stats
                         bound.recentTurns = TurnLog.appending(
-                            TurnRecord(started: started, duration: duration, outcome: .success),
+                            TurnRecord(started: started, duration: duration, outcome: .success,
+                                       model: bound.model.isEmpty ? bound.provider.title : bound.model),
                             to: bound.recentTurns)
                         current.roles.replaceByID(bound)
                     }
@@ -1199,7 +1200,10 @@ final class RelayStore {
                                 outcome: outcome, error: error)
         _ = update(projectID) { current in
             guard var bound = current.role(roleID) else { return }
-            bound.recentTurns = TurnLog.appending(record, to: bound.recentTurns)
+            var recorded = record
+            // 回答那轮的模型和成功那轮同一条口径：没选具体模型时记提供方名。
+            recorded.model = bound.model.isEmpty ? bound.provider.title : bound.model
+            bound.recentTurns = TurnLog.appending(recorded, to: bound.recentTurns)
             current.roles.replaceByID(bound)
         }
     }
