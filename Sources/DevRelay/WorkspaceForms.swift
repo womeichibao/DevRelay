@@ -205,7 +205,7 @@ struct ProjectSettingsSheet: View {
             Button("取消", role: .cancel) {}
         } message: {
             if let project {
-                Text("会删除「\(project.name)」的全部分支、对话和交接记录。附件文件和本地数据目录不动。")
+                Text(ProjectDelete.message(for: project))
             } else {
                 Text("会删除这个项目的全部分支、对话和交接记录。")
             }
@@ -495,7 +495,9 @@ struct RoleSettingsSheet: View {
             }
             Button("取消", role: .cancel) {}
         } message: {
-            Text("会删除「\(role.name)」当前对话里的全部消息（共 \(role.messages.count) 条）。归档的旧会话记录不受影响，换个会话绑定还能再读回来。")
+            Text(ClearConversation.message(roleName: role.name,
+                                           messageCount: role.messages.count,
+                                           starredCount: role.messages.filter(\.starred).count))
         }
     }
 
@@ -1709,6 +1711,10 @@ struct GlobalSearchSheet: View {
         GlobalSearch.sorted(GlobalSearch.searchAttachments(in: store.data.projects, query: query), by: sort)
     }
 
+    private var roleHits: [GlobalSearch.RoleHit] {
+        GlobalSearch.searchRoles(in: store.data.projects, query: query)
+    }
+
     /// 摘要里的命中词加粗（GitHub / Linear 的搜索结果思路）：分段里命中
     /// 的那段加粗，其余保持原样；空查询时整段都不加粗。
     private func highlightedText(_ text: String, query: String) -> Text {
@@ -1725,7 +1731,7 @@ struct GlobalSearchSheet: View {
                         .font(.system(size: 11, weight: .medium))
                         .foregroundStyle(RelayPalette.muted)
                         .accessibilityHidden(true)
-                    TextField("在全部对话分支、交接卡和附件里搜索…", text: $query)
+                    TextField("在全部对话分支、交接卡、附件和分支备注里搜索…", text: $query)
                         .textFieldStyle(.plain)
                         .font(.system(size: 13))
                 }
@@ -1734,16 +1740,16 @@ struct GlobalSearchSheet: View {
                 .background(RelayPalette.pane, in: Capsule())
                 .overlay { Capsule().strokeBorder(RelayPalette.line).allowsHitTesting(false) }
                 if query.trimmed.isEmpty {
-                    Text("敲几个字，在全部项目的对话分支、交接卡和附件文件名里找。已归档的分支不搜。")
+                    Text("敲几个字，在全部项目的对话分支、交接卡、附件文件名和分支备注里找。已归档的分支不搜。")
                         .font(.system(size: 12))
                         .foregroundStyle(RelayPalette.muted)
-                } else if hits.isEmpty && cardHits.isEmpty && attachmentHits.isEmpty {
+                } else if hits.isEmpty && cardHits.isEmpty && attachmentHits.isEmpty && roleHits.isEmpty {
                     Text("没有找到「\(query)」")
                         .font(.system(size: 12))
                         .foregroundStyle(RelayPalette.muted)
                 } else {
                     HStack {
-                        Text("共 \(hits.count) 条消息 · \(cardHits.count) 张卡 · \(attachmentHits.count) 个附件")
+                        Text("共 \(hits.count) 条消息 · \(cardHits.count) 张卡 · \(attachmentHits.count) 个附件 · \(roleHits.count) 个分支")
                             .font(.system(size: 11, weight: .medium))
                             .foregroundStyle(RelayPalette.muted)
                         Spacer()
@@ -1774,6 +1780,44 @@ struct GlobalSearchSheet: View {
                     }
                     ScrollView {
                         LazyVStack(alignment: .leading, spacing: 4) {
+                            // 分支命中：只记得分支是干嘛的、不记得叫什么时，
+                            // 按备注或模型也能找到；点一下切到那个分支。
+                            ForEach(roleHits) { hit in
+                                Button {
+                                    store.selectProject(hit.projectID)
+                                    store.selectRole(hit.roleID)
+                                    dismiss()
+                                } label: {
+                                    VStack(alignment: .leading, spacing: 3) {
+                                        HStack(spacing: 6) {
+                                            Text(hit.roleName)
+                                                .font(.system(size: 11, weight: .semibold))
+                                                .foregroundStyle(RelayPalette.accent)
+                                            Text(hit.model)
+                                                .font(.system(size: 11))
+                                                .foregroundStyle(RelayPalette.muted)
+                                                .lineLimit(1)
+                                            Text(hit.projectName)
+                                                .font(.system(size: 11))
+                                                .foregroundStyle(RelayPalette.muted)
+                                                .lineLimit(1)
+                                        }
+                                        if !hit.note.trimmed.isEmpty {
+                                            highlightedText(hit.note, query: query)
+                                                .font(.system(size: 12))
+                                                .foregroundStyle(RelayPalette.ink)
+                                                .lineLimit(2)
+                                                .frame(maxWidth: .infinity, alignment: .leading)
+                                        }
+                                    }
+                                    .padding(.horizontal, 12)
+                                    .padding(.vertical, 8)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .background(RelayPalette.paper.opacity(0.75), in: RoundedRectangle(cornerRadius: 10))
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel("打开\(hit.roleName)")
+                            }
                             ForEach(cardHits) { hit in
                                 Button {
                                     store.jumpToCard(hit.card.id, in: hit.projectID, to: hit.targetID)

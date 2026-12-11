@@ -1915,10 +1915,10 @@ private struct ConversationView: View {
                     && prompt.trimmed.isEmpty)
                     || ModelAvailability.sendBlockedReason(for: role, catalog: store.modelCatalog) != nil)
                 .help(store.isRunning(role.id)
-                    ? "当前轮次结束后自动发送，不用等在原地（回车排队，Ctrl+回车换行）"
+                    ? "当前轮次结束后自动发送，不用等在原地（回车排队，Shift+回车或 Ctrl+回车换行）"
                     : (aiMediatedHandoff
-                        ? "让当前 AI 理解请求后生成待确认交接，仍需你审核卡内容、确认后才发送（回车发送，Ctrl+回车换行）"
-                        : "发送消息（回车发送，Ctrl+回车换行）"))
+                        ? "让当前 AI 理解请求后生成待确认交接，仍需你审核卡内容、确认后才发送（回车发送，Shift+回车或 Ctrl+回车换行）"
+                        : "发送消息（回车发送，Shift+回车或 Ctrl+回车换行）"))
             }
             .padding([.horizontal, .bottom], 10)
         }
