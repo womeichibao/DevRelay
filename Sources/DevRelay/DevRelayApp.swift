@@ -71,9 +71,26 @@ struct DevRelayApp: App {
                     .disabled(store.selectedRoleID.map { !store.isRunning($0) } ?? true)
             }
             CommandMenu("模型") {
+                // 直接选模型（VS Code 的模型选择器思路）：只靠 ⌘⌥M 循环切是盲切，
+                // 切到第几个、列表里还有谁都看不到；菜单里把当前提供方的可用模型
+                // 都列出来，当前用的打勾，点一下就换，不用先进分支设置。
+                if let role = store.role {
+                    ForEach(store.modelCatalog.choices(for: role.provider)) { choice in
+                        Button { store.switchModel(choice.selection, for: role.id) } label: {
+                            if role.modelSelection == choice.selection {
+                                Label(choice.title, systemImage: "checkmark")
+                            } else {
+                                Text(choice.title)
+                            }
+                        }
+                        .disabled(store.isRunning(role.id))
+                    }
+                    Divider()
+                }
                 Button("下一个模型") { store.cycleModel() }
                     .keyboardShortcut("m", modifiers: [.command, .option])
                     .disabled(store.role == nil || store.role.map { store.isRunning($0.id) } == true)
+                Button("模型设置…") { store.showModels = true }
             }
             CommandMenu("帮助") {
                 Button("快捷键一览…") { store.showShortcuts = true }

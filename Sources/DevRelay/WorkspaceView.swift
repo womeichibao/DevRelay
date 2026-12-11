@@ -172,6 +172,12 @@ struct WorkspaceView: View {
             store.showNewRole = false
             sheet = .role
         }
+        // 菜单里的“模型设置…”：同新建项目/分支，菜单在 App 层，表单在工作台层。
+        .onChange(of: store.showModels) { _, shown in
+            guard shown else { return }
+            store.showModels = false
+            sheet = .models
+        }
         // 全局搜索跳到交接卡：搜索面板关掉后，再把卡片详情页弹出来；
         // 面板还开着时直接弹会被 SwiftUI 拦掉，所以等它关掉再弹。
         .onChange(of: store.showGlobalSearch) { _, shown in
@@ -652,6 +658,9 @@ struct WorkspaceView: View {
                 Button("复制分支") { store.duplicateRole(role.id) }
                     .disabled(store.isRunning(role.id))
             }
+            // 复制配置（VS Code 复制设置的思路）：分支设置里能复制，侧边栏
+            // 右键里也能直接复制，不用先进设置页；贴到别的项目对照着建分支。
+            Button("复制配置") { _ = copyMessageText(RoleConfigText.summary(for: role)) }
             // 删除分支（Slack / Linear 的右键删除思路）：主业务分支不能删，
             // 正在执行也不能删；点下去先弹确认框，不直接删。
             if role.kind != .business {
@@ -1627,7 +1636,9 @@ private struct ConversationView: View {
                     .padding([.horizontal, .top], 10)
             }
             if !attachmentDrafts.isEmpty {
-                DraftAttachmentStrip(drafts: attachmentDrafts) { store.removeAttachment($0, from: role.id) }
+                DraftAttachmentStrip(drafts: attachmentDrafts,
+                                     remove: { store.removeAttachment($0, from: role.id) },
+                                     removeAll: { store.clearAttachments(for: role.id) })
                     .disabled(sendingAttachments)
                     .padding(.horizontal, 11)
                     .padding(.top, 9)
@@ -2752,6 +2763,23 @@ private struct HandoffPane: View {
         }
         .accessibilityElement(children: .combine)
         .help(needsApproval ? "查看口令并确认发送" : "查看交接详情")
+        // 右键快捷处理（Linear 的列表里直接处理思路）：卡的标题和口令首行
+        // 都露在列表里，常规的复查卡不用点开详情也能定；想细看口令全文、
+        // 验收和备注时再点开详情。确认仍由用户亲手点，审核后才发送不变。
+        .contextMenu {
+            if card.status == .pending {
+                Button("确认发送") { store.confirmCard(card.id) }
+                    .disabled(store.isRunning(card.target))
+                Button("撤销") { store.cancelCard(card.id) }
+            } else if card.status == .failed || card.status == .uncertain {
+                Button("撤销") { store.cancelCard(card.id) }
+            }
+            Button("复制口令") {
+                _ = copyMessageText(RelayProtocol.delivery(
+                    card, project: project,
+                    nickname: project.role(card.target)?.name ?? "接收分支"))
+            }
+        }
     }
 
     private func symbol(for kind: CardKind) -> String {
