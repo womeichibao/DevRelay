@@ -102,6 +102,9 @@ struct ProjectSettingsSheet: View {
     @State private var note: String
     @State private var choosingFolder = false
     @State private var error: String?
+    // 删除项目前的二次确认（Linear 的删除项目思路）：删了就没了，
+    // 点下去先弹确认框，不直接删。
+    @State private var confirmDelete = false
 
     init(store: RelayStore, project: RelayProject? = nil) {
         self.store = store
@@ -109,6 +112,13 @@ struct ProjectSettingsSheet: View {
         _name = State(initialValue: project?.name ?? "")
         _directory = State(initialValue: project?.directory ?? "")
         _note = State(initialValue: project?.note ?? "")
+    }
+
+    /// 项目里有没有分支正在执行：正在执行时不能删项目，先等它跑完。
+    private var projectIsRunning: Bool {
+        guard let project else { return false }
+        let live = store.data.projects.first { $0.id == project.id }
+        return (live?.roles ?? []).contains { store.isRunning($0.id) }
     }
 
     var body: some View {
@@ -136,6 +146,20 @@ struct ProjectSettingsSheet: View {
                 TextField("一句话说明这个项目是干嘛的", text: $note)
                     .relayInput()
                     .accessibilityLabel("项目备注")
+                if project != nil {
+                    // 危险操作（Slack / Linear 的设置页危险区思路）：删项目不可逆，
+                    // 集中放在底部，点之前先二次确认。新建项目时不显示。
+                    VStack(alignment: .leading, spacing: 7) {
+                        FormLabel("危险操作")
+                        Button("删除项目…", role: .destructive) { confirmDelete = true }
+                            .buttonStyle(.borderless)
+                            .font(.system(size: 13, weight: .medium))
+                            .foregroundStyle(RelayPalette.warning)
+                            .disabled(projectIsRunning)
+                            .help(projectIsRunning ? "项目里有分支正在执行，等它结束再删" : "删除这个项目，分支、对话和交接记录一起删掉")
+                            .accessibilityLabel("删除项目")
+                    }
+                }
                 if let error { Text(error).font(.caption).foregroundStyle(RelayPalette.warning) }
             }
             .padding(24)
@@ -166,6 +190,24 @@ struct ProjectSettingsSheet: View {
                 if name.trimmed.isEmpty { name = url.lastPathComponent }
             } catch {
                 self.error = error.localizedDescription
+            }
+        }
+        .confirmationDialog("删除这个项目？", isPresented: $confirmDelete) {
+            Button("删除项目", role: .destructive) {
+                guard let project else { return }
+                if store.deleteProject(project.id) {
+                    dismiss()
+                } else {
+                    error = store.errorMessage ?? "无法删除项目。"
+                    store.errorMessage = nil
+                }
+            }
+            Button("取消", role: .cancel) {}
+        } message: {
+            if let project {
+                Text("会删除「\(project.name)」的全部分支、对话和交接记录。附件文件和本地数据目录不动。")
+            } else {
+                Text("会删除这个项目的全部分支、对话和交接记录。")
             }
         }
     }
@@ -230,6 +272,12 @@ struct RoleSettingsSheet: View {
     @State private var showSessions = false
     @State private var showModelSettings = false
     @State private var error: String?
+    // 删除分支前的二次确认（Slack / Linear 的删除确认思路）：删了就没了，
+    // 按钮点下去先弹确认框，不直接删。
+    @State private var confirmDelete = false
+    // 清空对话前的二次确认（Slack / Telegram 的清空记录思路）：当前对话
+    // 消息删了就没了，归档的旧会话记录不受影响。
+    @State private var confirmClear = false
 
     init(store: RelayStore, project: RelayProject, role: RelayRole) {
         self.store = store
@@ -296,6 +344,25 @@ struct RoleSettingsSheet: View {
                         }
                         RelayTextArea(text: $role.instructions, title: "角色提示词", minimumHeight: 160)
                     }
+                    // 危险操作（Slack / Linear 的设置页危险区思路）：删分支、清对话这种
+                    // 不可逆的操作集中放在底部，平时不碍眼，点之前先二次确认。
+                    VStack(alignment: .leading, spacing: 7) {
+                        FormLabel("危险操作")
+                        Button("清空对话…") { confirmClear = true }
+                            .buttonStyle(.borderless)
+                            .font(.system(size: 13, weight: .medium))
+                            .foregroundStyle(RelayPalette.warning)
+                            .disabled(store.isRunning(role.id))
+                            .help("清空这个分支的当前对话消息，归档的旧会话记录不受影响")
+                            .accessibilityLabel("清空对话")
+                        Button("删除分支…", role: .destructive) { confirmDelete = true }
+                            .buttonStyle(.borderless)
+                            .font(.system(size: 13, weight: .medium))
+                            .foregroundStyle(RelayPalette.warning)
+                            .disabled(role.kind == .business || store.isRunning(role.id))
+                            .help(role.kind == .business ? "主业务分支不能删除" : "删除这个分支，消息和未完成的交接一起处理掉")
+                            .accessibilityLabel("删除分支")
+                    }
                     if let error { Text(error).font(.caption).foregroundStyle(RelayPalette.warning) }
                 }
                 .padding(24)
@@ -322,6 +389,32 @@ struct RoleSettingsSheet: View {
         }
         .sheet(isPresented: $showModelSettings) {
             ModelSettingsSheet(store: store, provider: role.provider)
+        }
+        .confirmationDialog("删除这个对话分支？", isPresented: $confirmDelete) {
+            Button("删除分支", role: .destructive) {
+                if store.deleteRole(role.id) {
+                    dismiss()
+                } else {
+                    error = store.errorMessage ?? "无法删除分支。"
+                    store.errorMessage = nil
+                }
+            }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("会删除「\(role.name)」的全部消息，并撤销它名下未完成的交接。已送达/已回传的记录会保留。")
+        }
+        .confirmationDialog("清空这个分支的对话？", isPresented: $confirmClear) {
+            Button("清空对话", role: .destructive) {
+                if store.clearMessages(for: role.id) {
+                    dismiss()
+                } else {
+                    error = store.errorMessage ?? "无法清空对话。"
+                    store.errorMessage = nil
+                }
+            }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("会删除「\(role.name)」当前对话里的全部消息。归档的旧会话记录不受影响，换个会话绑定还能再读回来。")
         }
     }
 
@@ -989,8 +1082,12 @@ struct AttachmentsSheet: View {
 
     @Environment(\.dismiss) private var dismiss
     @State private var previewID: UUID?
+    // 附件按类型筛选（Slack 文件浏览的筛选思路）：图片和文件分开看，
+    // 找截图不用在文档里翻，找文档不用在截图里翻。
+    @State private var kind: BranchAttachments.Kind = .all
 
     private var entries: [BranchAttachmentEntry] { BranchAttachments.collect(from: messages) }
+    private var filtered: [BranchAttachmentEntry] { BranchAttachments.filter(entries: entries, kind: kind) }
 
     var body: some View {
         DialogFrame(title: "附件 · \(role.name)", symbol: "paperclip", width: 520) {
@@ -1001,15 +1098,30 @@ struct AttachmentsSheet: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(24)
             } else {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 6) {
-                        ForEach(Array(entries.enumerated()), id: \.offset) { _, entry in
-                            attachmentRow(entry)
+                VStack(alignment: .leading, spacing: 12) {
+                    Picker("类型", selection: $kind) {
+                        ForEach(BranchAttachments.Kind.allCases, id: \.self) { kind in
+                            Text(kind.title).tag(kind)
                         }
                     }
-                    .padding(24)
+                    .pickerStyle(.segmented)
+                    .accessibilityLabel("按类型筛选附件")
+                    if filtered.isEmpty {
+                        Text("没有\(kind.title)附件。")
+                            .font(.system(size: 13))
+                            .foregroundStyle(RelayPalette.muted)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 6) {
+                            ForEach(Array(filtered.enumerated()), id: \.offset) { _, entry in
+                                attachmentRow(entry)
+                            }
+                        }
+                    }
+                    .frame(maxHeight: 400)
                 }
-                .frame(maxHeight: 400)
+                .padding(24)
             }
         } actions: {
             Button("关闭") { dismiss() }

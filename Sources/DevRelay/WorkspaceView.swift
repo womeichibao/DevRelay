@@ -33,6 +33,10 @@ struct WorkspaceView: View {
     @State private var roleQuery = ""
     // 各分支输入框的草稿：切分支不丢字，回来继续写；清空发送后对应草稿也清空。
     @State private var composerDrafts: [UUID: String] = [:]
+    // 侧边栏右键删除分支前的二次确认：删了就没了，点下去先弹确认框。
+    @State private var confirmDeleteRole: UUID?
+    // 复制工作目录路径后的“已复制”提示：两秒后恢复，避免一直停在已复制上。
+    @State private var copiedDirectory = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -63,7 +67,7 @@ struct WorkspaceView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .animation(reduceMotion ? nil : .easeOut(duration: 0.24), value: store.selectedRoleID)
                 Divider()
-                HandoffPane(project: project, openCard: { sheet = .review($0) }, newCard: {
+                HandoffPane(store: store, project: project, openCard: { sheet = .review($0) }, newCard: {
                     if let role = store.role ?? project.business, !role.archived { newDraft(source: role) }
                 }, canCreate: store.role.map { !$0.archived } ?? (project.business != nil))
                 .frame(width: 302)
@@ -147,6 +151,17 @@ struct WorkspaceView: View {
                         }
                         ForEach(store.data.projects) { project in projectMenuButton(project) }
                         if let project = store.project {
+                            Divider()
+                            // 项目快捷操作（VS Code / Finder 的右键思路）：项目目录是
+                            // 每天都要打开的地方，不用先开 Finder 再一层层点进去。
+                            Button("在 Finder 中打开") {
+                                NSWorkspace.shared.open(URL(fileURLWithPath: project.directory))
+                            }
+                            .disabled(project.directory.isEmpty)
+                            Button(copiedDirectory ? "已复制工作目录路径" : "复制工作目录路径") {
+                                copiedDirectory = copyMessageText(project.directory)
+                            }
+                            .disabled(project.directory.isEmpty)
                             Divider()
                             Button { sheet = .projectSettings(project) } label: {
                                 Label("项目设置…", systemImage: "gearshape")
@@ -262,6 +277,26 @@ struct WorkspaceView: View {
         .padding(.vertical, 20)
         .frame(maxHeight: .infinity, alignment: .topLeading)
         .background(RelayPalette.sidebar)
+        .confirmationDialog("删除这个对话分支？", isPresented: Binding(
+            get: { confirmDeleteRole != nil },
+            set: { if !$0 { confirmDeleteRole = nil } }
+        )) {
+            Button("删除分支", role: .destructive) {
+                if let id = confirmDeleteRole { _ = store.deleteRole(id) }
+                confirmDeleteRole = nil
+            }
+            Button("取消", role: .cancel) { confirmDeleteRole = nil }
+        } message: {
+            if let id = confirmDeleteRole, let role = store.project?.role(id) {
+                Text("会删除「\(role.name)」的全部消息，并撤销它名下未完成的交接。已送达/已回传的记录会保留。")
+            } else {
+                Text("会删除这个分支的全部消息，并撤销它名下未完成的交接。")
+            }
+        }
+        .task(id: copiedDirectory) {
+            guard copiedDirectory, (try? await Task.sleep(for: .seconds(2))) != nil, !Task.isCancelled else { return }
+            copiedDirectory = false
+        }
     }
 
     /// 项目菜单里的一行：当前项目打勾；最近区和全部列表共用。
@@ -388,6 +423,12 @@ struct WorkspaceView: View {
         .buttonStyle(RelayRowStyle(selected: selected))
         .contextMenu {
             Button(role.pinned ? "取消置顶" : "置顶分支") { store.togglePin(role.id) }
+            // 删除分支（Slack / Linear 的右键删除思路）：主业务分支不能删，
+            // 正在执行也不能删；点下去先弹确认框，不直接删。
+            if role.kind != .business {
+                Button("删除分支…", role: .destructive) { confirmDeleteRole = role.id }
+                    .disabled(store.isRunning(role.id))
+            }
         }
         .accessibilityAddTraits(selected ? .isSelected : [])
         .accessibilityValue(running ? "执行中" : "")
@@ -1828,6 +1869,7 @@ struct StatusText: View {
 }
 
 private struct HandoffPane: View {
+    let store: RelayStore
     let project: RelayProject
     let openCard: (UUID) -> Void
     let newCard: () -> Void
@@ -1863,6 +1905,19 @@ private struct HandoffPane: View {
                     .tracking(-0.5)
                     .accessibilityAddTraits(.isHeader)
                 Spacer()
+                // 导出交接记录（Linear / GitHub 的导出思路）：待处理和记录都能
+                // 导成 Markdown，汇报或归档时直接贴过去。
+                Menu {
+                    Button("导出待处理交接") { exportCards(awaiting, filename: "\(project.name)-待处理交接.md") }
+                    Button("导出全部交接记录") {
+                        exportCards(awaiting + history, filename: "\(project.name)-交接记录.md")
+                    }
+                } label: {
+                    Label("导出交接记录", systemImage: "square.and.arrow.up").labelStyle(.iconOnly)
+                }
+                .relayAction()
+                .help("把交接卡导出成 Markdown 文件")
+                .accessibilityLabel("导出交接记录")
                 Button(action: newCard) {
                     Label("建卡", systemImage: "plus")
                 }
@@ -1938,6 +1993,23 @@ private struct HandoffPane: View {
         }
         .frame(maxHeight: .infinity, alignment: .topLeading)
         .background(RelayPalette.paper)
+    }
+
+    /// 把一叠交接卡写成 Markdown 文件：状态、路由、口令、验收都在里面，
+    /// 选哪种都是一份完整的记录；写文件失败走现有的错误提示。
+    private func exportCards(_ cards: [RelayCard], filename: String) {
+        let text = CardExport.markdown(projectName: project.name, cards: cards,
+                                       roleName: { project.role($0)?.name })
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = filename
+        panel.allowedContentTypes = [UTType(filenameExtension: "md") ?? .plainText]
+        panel.canCreateDirectories = true
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            try text.write(to: url, atomically: true, encoding: .utf8)
+        } catch {
+            store.errorMessage = "导出失败：\(error.localizedDescription)"
+        }
     }
 
     /// 超期提醒横幅（Linear / Todoist 的逾期提醒）：待确认里放超过一天的卡
