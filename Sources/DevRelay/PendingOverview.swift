@@ -12,9 +12,14 @@ enum PendingOverview {
 
     /// 各项目的待确认卡：只算待确认的，执行中、待核对、失败的卡还在原项目
     /// 的交接列表里跟进；项目按列表顺序，卡按最老优先；没有待确认的项目不成组。
-    static func groups(projects: [RelayProject]) -> [Group] {
+    /// 只看超期时（Linear 收件箱只看逾期任务的思路）再筛掉放不到一天的卡，
+    /// 和交接面板的“只看超期”药丸同一条线；默认不过滤，和以前一样。
+    static func groups(projects: [RelayProject], overdueOnly: Bool = false,
+                       now: Date = Date()) -> [Group] {
         projects.compactMap { project in
-            let cards = project.cards.filter { $0.status == .pending }.sorted { $0.created < $1.created }
+            let cards = project.cards.filter { $0.status == .pending }
+                .filter { !overdueOnly || CardOverdue.isOverdue($0, now: now) }
+                .sorted { $0.created < $1.created }
             return cards.isEmpty ? nil : Group(project: project, cards: cards)
         }
     }
