@@ -12,6 +12,12 @@ enum CardOverdue {
         cards.filter { $0.status == .pending && $0.created < now.addingTimeInterval(-threshold) }
     }
 
+    /// 单张卡是否超期：待处理总览的行和交接面板的卡片行共用这一条线，
+    /// 别两处各写一份阈值判断，改天数时只改一处。
+    static func isOverdue(_ card: RelayCard, now: Date = Date()) -> Bool {
+        card.status == .pending && card.created < now.addingTimeInterval(-threshold)
+    }
+
     /// 提醒文案：有几张超期、最老的一张等了几天；没有超期时为 nil，不显示提醒。
     static func summary(for cards: [RelayCard], now: Date = Date()) -> String? {
         let list = overdue(cards: cards, now: now)
