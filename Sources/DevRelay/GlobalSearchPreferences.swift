@@ -1,0 +1,44 @@
+import Foundation
+
+/// 全局搜索筛选偏好（VS Code 搜索开关的思路）：排序、类型、时间范围、
+/// 区分大小写 / 全词每次打开面板都重置，搜代码标识符的人每回都要
+/// 重新点一遍；记进 UserDefaults，下次打开接着上次的口径。纯函数
+/// 做编解码，存的值读不懂（旧版本留下的或手改的）时回退到默认，
+/// 不把面板筛成一片空。
+struct GlobalSearchPreferences: Equatable, Sendable {
+    var sort: GlobalSearch.Sort = .branchOrder
+    var kind: GlobalSearch.Kind = .all
+    var timeRange: GlobalSearch.TimeRange = .all
+    var options = GlobalSearch.Options()
+
+    static let defaultsKey = "DevRelay.globalSearchPreferences"
+
+    /// 编成一个字符串存：排序|类型|时间范围|区分大小写|全词匹配。
+    var encoded: String {
+        [sort.rawValue, kind.rawValue, timeRange.rawValue,
+         options.caseSensitive ? "1" : "0",
+         options.wholeWord ? "1" : "0"].joined(separator: "|")
+    }
+
+    /// 解码：段数不对整份回退默认；某一段读不懂只回退那一段，
+    /// 其余读得懂的照用，不因为一个坏值把四项全清掉。
+    static func decode(_ raw: String?) -> GlobalSearchPreferences {
+        guard let raw else { return GlobalSearchPreferences() }
+        let parts = raw.split(separator: "|", omittingEmptySubsequences: false).map(String.init)
+        guard parts.count == 5 else { return GlobalSearchPreferences() }
+        return GlobalSearchPreferences(
+            sort: GlobalSearch.Sort(rawValue: parts[0]) ?? .branchOrder,
+            kind: GlobalSearch.Kind(rawValue: parts[1]) ?? .all,
+            timeRange: GlobalSearch.TimeRange(rawValue: parts[2]) ?? .all,
+            options: GlobalSearch.Options(caseSensitive: parts[3] == "1",
+                                          wholeWord: parts[4] == "1"))
+    }
+
+    static func load() -> GlobalSearchPreferences {
+        decode(UserDefaults.standard.string(forKey: defaultsKey))
+    }
+
+    func save() {
+        UserDefaults.standard.set(encoded, forKey: Self.defaultsKey)
+    }
+}

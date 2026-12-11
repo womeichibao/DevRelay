@@ -46,6 +46,7 @@ struct WorkflowTests {
         try tests.conversationSearchOptionsMatchCaseAndWholeWord()
         try tests.globalSearchOptionsMatchCaseAndWholeWord()
         try tests.globalSearchHighlightAndSnippetRespectOptions()
+        try tests.globalSearchPreferencesRoundTripAndFallback()
         try tests.slashCommandsMatchAndExpand()
         try tests.cardFilterAppliesStatusTargetQuery()
         try tests.conversationExportMarkdown()
@@ -61,6 +62,7 @@ struct WorkflowTests {
         try tests.quickSwitchKeepsRunningFlag()
         try tests.quickSwitchItemCarriesRoleNote()
         try tests.quickSwitchItemCarriesUnreadCount()
+        try tests.quickSwitchItemCarriesDraftFlag()
         try tests.quickSwitchGroupsByProject()
         try tests.roleOrderingPutsPinnedFirst()
         try tests.roleOrderingMoveKeepsGroups()
@@ -83,6 +85,7 @@ struct WorkflowTests {
         try tests.conversationExportFilenameHasDate()
         try tests.turnElapsedStrings()
         try tests.keyboardShortcutsList()
+        try tests.keyboardShortcutsFilterMatchesKeysAndAction()
         try tests.promptTemplatesSaveDeleteAndInsert()
         try tests.acceptanceChecklistParsesAndToggles()
         try tests.acceptanceChecklistProgressIsRatio()
@@ -165,6 +168,7 @@ struct WorkflowTests {
         try tests.globalSearchFindsRolesByNote()
         try tests.globalSearchRoleHitShowsPendingCount()
         try tests.globalSearchRoleHitShowsRunning()
+        try tests.globalSearchRoleHitShowsUnreadCount()
         try tests.globalSearchNavigationFlattensSectionsInPanelOrder()
         try tests.globalSearchKindFiltersSections()
         try tests.sessionChoiceFilterMatchesTitleDirectoryAndID()
@@ -239,7 +243,7 @@ struct WorkflowTests {
         try tests.appearancePreferenceMapsAndPersists()
         try tests.sidebarWidthClampsAndPersists()
         try tests.claudeSessionsCarryLastActive()
-        print("工作流、模型、项目设置、附件与 Markdown 233 项检查通过。")
+        print("工作流、模型、项目设置、附件与 Markdown 237 项检查通过。")
     }
 
     func routesApprovedTaskAndResult() async throws {
@@ -1944,6 +1948,20 @@ struct WorkflowTests {
         try check(QuickSwitch.filter(items, query: "开发").first?.unread == 3)
     }
 
+    func quickSwitchItemCarriesDraftFlag() throws {
+        // ⌘K 行显示草稿标记：草稿标记跟着条目走过过滤和排序，跳过去
+        // 之前就知道哪个分支还留着半句话；没写时默认没有，不显示。
+        let projectID = UUID()
+        let items = [
+            QuickSwitchItem(id: UUID(), name: "开发", project: "示例", projectID: projectID, model: "gpt-5", pending: 0, archived: false, draft: true),
+            QuickSwitchItem(id: UUID(), name: "测试", project: "示例", projectID: projectID, model: "claude", pending: 0, archived: false),
+        ]
+        let all = QuickSwitch.filter(items, query: "")
+        try check(all.first?.draft == true)
+        try check(all.last?.draft == false)
+        try check(QuickSwitch.filter(items, query: "开发").first?.draft == true)
+    }
+
     func quickSwitchGroupsByProject() throws {
         // ⌘K 按项目分组：多个项目时分支按项目分段，段按项目在数据里的顺序排，
         // 段内未归档在前、归档沉底，同组内按名字排；键盘导航走的顺序就是
@@ -2963,6 +2981,18 @@ struct WorkflowTests {
         try check(items.contains { $0.keys == "⌘B" && $0.action.contains("侧边栏") })
     }
 
+    func keyboardShortcutsFilterMatchesKeysAndAction() throws {
+        // 快捷键一览搜索：按动作或按键筛，空查询返回全部，不区分大小写；
+        // 筛不到时是空列表，界面写明没有匹配。
+        try check(KeyboardShortcuts.filter(query: "").count == KeyboardShortcuts.all.count)
+        try check(KeyboardShortcuts.filter(query: "  ").count == KeyboardShortcuts.all.count)
+        try check(KeyboardShortcuts.filter(query: "停止").map(\.keys) == ["⌘."])
+        try check(KeyboardShortcuts.filter(query: "⌘K").map(\.id) == ["switcher"])
+        try check(KeyboardShortcuts.filter(query: "esc").map(\.id) == ["escape"])
+        try check(KeyboardShortcuts.filter(query: "搜索").contains { $0.id == "search" })
+        try check(KeyboardShortcuts.filter(query: "没有这个键xyz").isEmpty)
+    }
+
     func projectAdjacentIndexWrapsAround() throws {
         // 项目切换快捷键的下标：首尾相接循环；没项目或只有一个项目时不切；
         // 没选中时往后到第一个、往前到最后一个。
@@ -3873,6 +3903,49 @@ struct WorkflowTests {
         try check(others.first?.running == false)
         // 不传 runningIDs 时默认都不在跑，旧的构造点不用改。
         try check(GlobalSearch.searchRoles(in: project, query: "开发").first?.running == false)
+    }
+
+    func globalSearchRoleHitShowsUnreadCount() throws {
+        // 全局搜索分支结果行显示未读数：跳过去之前就知道这个分支有
+        // 新消息没看，和 ⌘K 行同一条线；新分支已读数初始是 0，
+        // 刚加的消息都算未读，没消息的分支是 0、不显示。
+        var project = RelayProject(name: "示例", directory: "/tmp")
+        let developer = try require(project.roles.first { $0.kind == .developer })
+        addMessage("一", to: developer.id, in: &project)
+        addMessage("二", to: developer.id, in: &project)
+        try check(GlobalSearch.searchRoles(in: project, query: "开发").first?.unread == 2)
+        try check(GlobalSearch.searchRoles(in: project, query: "测试").first?.unread == 0)
+    }
+
+    func globalSearchPreferencesRoundTripAndFallback() throws {
+        // 全局搜索筛选偏好：排序、类型、时间范围和两个开关存进
+        // UserDefaults，下次打开接着上次的口径；存的值读不懂时回退
+        // 到默认，某一段坏了只回退那一段，不把面板筛成一片空。
+        let custom = GlobalSearchPreferences(
+            sort: .newestFirst, kind: .cards, timeRange: .last7Days,
+            options: GlobalSearch.Options(caseSensitive: true, wholeWord: true))
+        try check(GlobalSearchPreferences.decode(custom.encoded) == custom)
+        try check(GlobalSearchPreferences.decode(nil) == GlobalSearchPreferences())
+        try check(GlobalSearchPreferences.decode("乱写的") == GlobalSearchPreferences())
+        try check(GlobalSearchPreferences.decode("newestFirst|cards") == GlobalSearchPreferences())
+        let partial = GlobalSearchPreferences.decode("newestFirst|不认识|last7Days|1|0")
+        try check(partial.sort == .newestFirst)
+        try check(partial.kind == .all)
+        try check(partial.timeRange == .last7Days)
+        try check(partial.options.caseSensitive == true)
+        try check(partial.options.wholeWord == false)
+        let previous = UserDefaults.standard.object(forKey: GlobalSearchPreferences.defaultsKey)
+        defer {
+            if let previous {
+                UserDefaults.standard.set(previous, forKey: GlobalSearchPreferences.defaultsKey)
+            } else {
+                UserDefaults.standard.removeObject(forKey: GlobalSearchPreferences.defaultsKey)
+            }
+        }
+        custom.save()
+        try check(GlobalSearchPreferences.load() == custom)
+        UserDefaults.standard.removeObject(forKey: GlobalSearchPreferences.defaultsKey)
+        try check(GlobalSearchPreferences.load() == GlobalSearchPreferences())
     }
 
     func globalSearchNavigationFlattensSectionsInPanelOrder() throws {

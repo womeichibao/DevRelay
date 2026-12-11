@@ -284,6 +284,9 @@ struct RoleSettingsSheet: View {
     // 复制配置后的“已复制”提示：两秒后恢复，避免一直停在已复制上。
     @State private var copiedConfig = false
     @State private var configCopyCount = 0
+    // 复制会话 ID 后的“已复制”提示：和复制配置同一口径，两秒后恢复。
+    @State private var copiedSessionID = false
+    @State private var sessionIDCopyCount = 0
     // 测试当前分支模型的状态：模型配置里的测试用第一个已启用的模型，
     // 分支设置里要测的是这个分支自己选的模型。
     @State private var testingModelID: UUID?
@@ -557,6 +560,23 @@ struct RoleSettingsSheet: View {
                 .fontDesign(.monospaced)
                 .relayInput()
                 .accessibilityLabel("会话 ID")
+                // 复制会话 ID（VS Code 复制 ID 的思路）：去终端里按 ID
+                // 恢复这个会话时，不用在文本框里全选再复制；没绑定时
+                // 没东西可复制，按钮禁用。
+                Button(copiedSessionID ? "已复制" : "复制 ID") {
+                    copiedSessionID = copyMessageText(role.sessionID ?? "")
+                    if copiedSessionID { sessionIDCopyCount += 1 }
+                }
+                .relayAction()
+                .disabled(role.sessionID?.trimmed.isEmpty != false)
+                .foregroundStyle(copiedSessionID ? RelayPalette.sent : RelayPalette.accent)
+                .help("复制当前绑定的会话 ID")
+                .accessibilityLabel(copiedSessionID ? "已复制会话 ID" : "复制会话 ID")
+                .task(id: sessionIDCopyCount) {
+                    guard copiedSessionID, (try? await Task.sleep(for: .seconds(2))) != nil,
+                          !Task.isCancelled else { return }
+                    copiedSessionID = false
+                }
                 Button("选择会话…") { showSessions = true }
                     .relayAction()
             }
@@ -1733,11 +1753,44 @@ struct AttachmentsSheet: View {
 /// 快捷键一览：帮助菜单里打开，Grokbot 的满胶囊形态——按键是胶囊，说明在右。
 struct ShortcutsSheet: View {
     @Environment(\.dismiss) private var dismiss
+    @State private var query = ""
 
     var body: some View {
         DialogFrame(title: "快捷键一览", symbol: "keyboard", width: 420) {
             VStack(alignment: .leading, spacing: 4) {
-                ForEach(KeyboardShortcuts.all) { item in
+                // 搜索快捷键（Raycast 命令面板的搜索思路）：二十多条一页页
+                // 扫太慢，敲动作或按键直接筛；筛不到时写明，不留一片空。
+                HStack(spacing: 6) {
+                    Image(systemName: "magnifyingglass")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(RelayPalette.muted)
+                        .accessibilityHidden(true)
+                    TextField("按动作或按键搜索…", text: $query)
+                        .textFieldStyle(.plain)
+                        .font(.system(size: 13))
+                    if !query.isEmpty {
+                        Button { query = "" } label: {
+                            Label("清空搜索", systemImage: "xmark.circle.fill").labelStyle(.iconOnly)
+                        }
+                        .buttonStyle(.plain)
+                        .foregroundStyle(RelayPalette.muted)
+                    }
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+                .background(RelayPalette.pane, in: Capsule())
+                .overlay { Capsule().strokeBorder(RelayPalette.line).allowsHitTesting(false) }
+                .padding(.horizontal, 24)
+                .padding(.bottom, 8)
+                let items = KeyboardShortcuts.filter(query: query)
+                if items.isEmpty {
+                    Text("没有匹配「\(query)」的快捷键")
+                        .font(.system(size: 12))
+                        .foregroundStyle(RelayPalette.muted)
+                        .padding(.horizontal, 24)
+                        .padding(.vertical, 12)
+                }
+                ForEach(items) { item in
                     HStack(spacing: 12) {
                         Text(item.keys)
                             .font(.system(size: 12, weight: .semibold, design: .monospaced))
@@ -1907,23 +1960,39 @@ struct DiagnosticsSheet: View {
 struct GlobalSearchSheet: View {
     let store: RelayStore
     @State private var query = ""
-    @State private var sort: GlobalSearch.Sort = .branchOrder
+    @State private var sort: GlobalSearch.Sort
     // 结果类型（Slack / Linear 的搜索类型筛选思路）：同句话在分支、卡片、
     // 消息、附件里都出现过时，只想看其中一类；默认全部，和以前一样。
-    @State private var kind: GlobalSearch.Kind = .all
+    @State private var kind: GlobalSearch.Kind
     // 时间范围（Slack / GitHub 的搜索时间筛选思路）：对话攒久了同句话
     // 在好几个月前都出现过，只想看最近的；分支结果没有时间，不参与筛选。
-    @State private var timeRange: GlobalSearch.TimeRange = .all
+    @State private var timeRange: GlobalSearch.TimeRange
     // 搜索选项：对话内 ⌘F 第三十三轮已经有了，全局搜索还是不区分大小写
     // 的包含匹配；搜代码标识符时 “Card” 和 “card” 是两个东西，“卡”
     // 不该命中 “卡片”，这里补齐同一口径，默认都关着。
-    @State private var options = GlobalSearch.Options()
+    @State private var options: GlobalSearch.Options
     @Environment(\.dismiss) private var dismiss
     // 键盘选中的行：上下键在全部结果之间移动，回车打开当前行；
     // 查询或排序变了就回到第一行，旧下标别指到不存在的行。
     @State private var selectedIndex = 0
     // 最近搜过的词：同一句话隔几天又要搜时，点一下填进搜索框。
     @State private var recents: [String] = RecentSearches.load()
+
+    // 筛选偏好（VS Code 搜索开关的思路）：排序、类型、时间范围和两个
+    // 开关记进 UserDefaults，下次打开接着上次的口径，不用每回重新点。
+    init(store: RelayStore) {
+        self.store = store
+        let preferences = GlobalSearchPreferences.load()
+        _sort = State(initialValue: preferences.sort)
+        _kind = State(initialValue: preferences.kind)
+        _timeRange = State(initialValue: preferences.timeRange)
+        _options = State(initialValue: preferences.options)
+    }
+
+    private func savePreferences() {
+        GlobalSearchPreferences(sort: sort, kind: kind,
+                                timeRange: timeRange, options: options).save()
+    }
 
     // 四区先按查询各算一份，再按类型筛：筛掉的分区为空，计数行与
     // 键盘导航自动跟着走（四区都走同一份 sections 计算属性）。
@@ -2233,6 +2302,14 @@ struct GlobalSearchSheet: View {
                                                         .foregroundStyle(RelayPalette.accent)
                                                 }
                                             }
+                                            // 未读消息数：跳过去之前就知道这个分支有
+                                            // 新消息没看，和 ⌘K 行同一条线；待确认
+                                            // 用暖橙，未读用灰字，不混在一起。
+                                            if hit.unread > 0 {
+                                                Text("\(hit.unread) 条未读")
+                                                    .font(.system(size: 11, weight: .medium))
+                                                    .foregroundStyle(RelayPalette.muted)
+                                            }
                                         }
                                         if !hit.note.trimmed.isEmpty {
                                             highlightedText(hit.note, query: query)
@@ -2438,10 +2515,12 @@ struct GlobalSearchSheet: View {
             }
             .padding(24)
             .onChange(of: query) { _, _ in selectedIndex = 0 }
-            .onChange(of: sort) { _, _ in selectedIndex = 0 }
-            .onChange(of: kind) { _, _ in selectedIndex = 0 }
-            .onChange(of: timeRange) { _, _ in selectedIndex = 0 }
-            .onChange(of: options) { _, _ in selectedIndex = 0 }
+            // 筛选一变就存盘：关掉面板再打开还是这个口径；选中下标同时
+            // 回到第一行，旧下标别指到不存在的行。
+            .onChange(of: sort) { _, _ in selectedIndex = 0; savePreferences() }
+            .onChange(of: kind) { _, _ in selectedIndex = 0; savePreferences() }
+            .onChange(of: timeRange) { _, _ in selectedIndex = 0; savePreferences() }
+            .onChange(of: options) { _, _ in selectedIndex = 0; savePreferences() }
             // 键盘导航（⌘K 快速切换同款）：搜索框获焦时上下键在结果之间
             // 移动，回车打开当前行；没结果时不拦截，免得挡住别的按键。
             .onKeyPress(phases: .down) { press in
