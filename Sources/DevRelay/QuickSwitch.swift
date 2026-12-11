@@ -17,6 +17,9 @@ struct QuickSwitchItem: Identifiable, Sendable {
     let note: String
     /// 未读消息数：跳过去之前就知道这个分支有新消息没看，不用切过去才发现。
     let unread: Int
+    /// 未发送的草稿：切走的分支里还留着半句话，跳过去之前就知道，
+    /// 和侧边栏分支行的草稿标记同一条线。
+    let draft: Bool
 
     /// 显式写出 memberwise 初始化：只加 `running: Bool = false` 一个带
     /// 默认值的字段，CI 上合成的 memberwise 初始化却不认 `running:` 这个
@@ -24,7 +27,7 @@ struct QuickSwitchItem: Identifiable, Sendable {
     /// 旧的构造点不用改（running 默认 false）。note 同款，默认空串。
     init(id: UUID, name: String, project: String, projectID: UUID, model: String,
          pending: Int, archived: Bool, running: Bool = false, note: String = "",
-         unread: Int = 0) {
+         unread: Int = 0, draft: Bool = false) {
         self.id = id
         self.name = name
         self.project = project
@@ -35,6 +38,7 @@ struct QuickSwitchItem: Identifiable, Sendable {
         self.running = running
         self.note = note
         self.unread = unread
+        self.draft = draft
     }
 }
 

@@ -8,6 +8,9 @@ struct QuickSwitcherSheet: View {
     let store: RelayStore
     @State private var query = ""
     @State private var selection: UUID?
+    // 各分支没发出去的草稿：行里标出来，跳过去之前就知道哪句还留着
+    // 半截，和侧边栏分支行的草稿标记同一条线。打开面板时读一次。
+    @State private var drafts: [UUID: String] = ComposerDrafts.load()
     @Environment(\.dismiss) private var dismiss
 
     private var items: [QuickSwitchItem] {
@@ -17,7 +20,8 @@ struct QuickSwitcherSheet: View {
                     id: role.id, name: role.name, project: project.name, projectID: project.id,
                     model: role.model.isEmpty ? role.provider.title : role.model,
                     pending: project.pendingCardCount(for: role.id), archived: role.archived,
-                    running: store.isRunning(role.id), note: role.note, unread: role.unreadCount
+                    running: store.isRunning(role.id), note: role.note, unread: role.unreadCount,
+                    draft: ComposerDrafts.hasDraft(for: role.id, in: drafts)
                 )
             }
         }
@@ -173,6 +177,20 @@ struct QuickSwitcherSheet: View {
                 Text("\(item.unread) 条未读")
                     .font(.system(size: 11, weight: .medium))
                     .foregroundStyle(RelayPalette.muted)
+            }
+            // 未发送的草稿（侧边栏分支行同款）：切走的分支里还留着半句话，
+            // 跳过去之前就知道，不用点进去才发现。
+            if item.draft {
+                HStack(spacing: 4) {
+                    Image(systemName: "pencil")
+                        .font(.system(size: 9, weight: .semibold))
+                        .foregroundStyle(RelayPalette.muted)
+                        .accessibilityHidden(true)
+                    Text("草稿")
+                        .font(.system(size: 11))
+                        .foregroundStyle(RelayPalette.muted)
+                }
+                .accessibilityLabel("该分支有未发送的草稿")
             }
             if item.archived {
                 Text("已归档")
