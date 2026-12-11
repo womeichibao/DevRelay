@@ -41,6 +41,7 @@ struct WorkflowTests {
         try await tests.retryAfterFailedTurn()
         try tests.dataBackupKeepsPreviousSave()
         try tests.conversationSearchFindsMatches()
+        try tests.conversationSearchOptionsMatchCaseAndWholeWord()
         try tests.slashCommandsMatchAndExpand()
         try tests.cardFilterAppliesStatusTargetQuery()
         try tests.conversationExportMarkdown()
@@ -75,6 +76,7 @@ struct WorkflowTests {
         try tests.acceptanceChecklistParsesAndToggles()
         try tests.acceptanceChecklistProgressIsRatio()
         try tests.acceptanceChecklistTogglePersists()
+        try tests.acceptanceChecklistToggleAllSelectsAndClears()
         try tests.conversationExportPlainTextAndJSON()
         try tests.branchAttachmentsCollectInOrder()
         try tests.recentRolesRecordAndLoad()
@@ -150,6 +152,8 @@ struct WorkflowTests {
         try tests.modelAvailabilityWarnsWhenDisabledOrRemoved()
         try tests.modelAvailabilityBlocksSendWhenUnusable()
         try tests.pendingOverviewGroupsPendingAcrossProjects()
+        try tests.pendingOverviewSectionsGroupByTargetRole()
+        try tests.pendingOverviewSectionsFallbackForMissingTarget()
         try tests.pendingOverviewJumpSwitchesProjectAndOpensCard()
         try tests.cardGroupingSortsOldestAndNewestFirst()
         try await tests.cancelCurrentTurnStopsRunningTurn()
@@ -200,7 +204,7 @@ struct WorkflowTests {
         try tests.roleLastMessageAgoText()
         try tests.globalSearchSortsNewestFirst()
         try tests.claudeSessionsCarryLastActive()
-        print("工作流、模型、项目设置、附件与 Markdown 195 项检查通过。")
+        print("工作流、模型、项目设置、附件与 Markdown 199 项检查通过。")
     }
 
     func routesApprovedTaskAndResult() async throws {
@@ -1413,6 +1417,36 @@ struct WorkflowTests {
         try check(ConversationSearch.nextIndex(current: 0, count: 0) == 0)
     }
 
+    func conversationSearchOptionsMatchCaseAndWholeWord() throws {
+        // 对话内搜索选项：默认不区分大小写、包含匹配；区分大小写时 "Card"
+        // 不命中 "card"；全词匹配时 "卡" 不命中 "卡片"，"Cards" 也不命中。
+        let messages = [
+            RelayMessage(isUser: true, text: "Card"),
+            RelayMessage(isUser: false, text: "Cards"),
+            RelayMessage(isUser: true, text: "a Card."),
+            RelayMessage(isUser: false, text: "card"),
+            RelayMessage(isUser: true, text: "卡"),
+            RelayMessage(isUser: false, text: "卡片"),
+            RelayMessage(isUser: true, text: "卡。"),
+        ]
+        let sensitive = ConversationSearch.Options(caseSensitive: true)
+        try check(ConversationSearch.matches(in: messages, query: "Card", text: \.text, options: sensitive).count == 3)
+        try check(ConversationSearch.matches(in: messages, query: "card", text: \.text, options: sensitive).count == 1)
+        let whole = ConversationSearch.Options(wholeWord: true)
+        try check(ConversationSearch.matches(in: messages, query: "Card", text: \.text, options: whole)
+            .map(\.text) == ["Card", "a Card.", "card"])
+        try check(ConversationSearch.matches(in: messages, query: "卡", text: \.text, options: whole)
+            .map(\.text) == ["卡", "卡。"])
+        let both = ConversationSearch.Options(caseSensitive: true, wholeWord: true)
+        try check(ConversationSearch.matches(in: messages, query: "Card", text: \.text, options: both)
+            .map(\.text) == ["Card", "a Card."])
+        try check(ConversationSearch.matches(in: messages, query: "card", text: \.text, options: both)
+            .map(\.text) == ["card"])
+        // 默认行为不变：不区分大小写、包含匹配。
+        try check(ConversationSearch.matches(in: messages, query: "Card", text: \.text).count == 4)
+        try check(ConversationSearch.matches(in: messages, query: "卡", text: \.text).count == 3)
+    }
+
     func slashCommandsMatchAndExpand() throws {
         // 斜杠指令：行首或空白后的 / 才唤出，单词里的 / 不算；前缀匹配优先。
         let atStart = try require(SlashCommands.query(in: "/派", at: NSRange(location: 2, length: 0)))
@@ -1976,6 +2010,36 @@ struct WorkflowTests {
         store.toggleAcceptanceItem(cardID: saved.id, index: 1)
         let reopened = RelayStore(dataURL: storage)
         try check(reopened.project?.cards.first?.checkedAcceptance == [1])
+    }
+
+    func acceptanceChecklistToggleAllSelectsAndClears() throws {
+        // 验收清单全选 / 全不选：还没全勾上时返回全部下标，全勾上了返回空；
+        // 空清单时全不选，旧的越界下标不算数；store 上走同一条路进磁盘。
+        try check(AcceptanceChecklist.toggledAll([], count: 3) == [0, 1, 2])
+        try check(AcceptanceChecklist.toggledAll([0], count: 3) == [0, 1, 2])
+        try check(AcceptanceChecklist.toggledAll([0, 1, 2], count: 3) == [])
+        try check(AcceptanceChecklist.toggledAll([0, 1, 2, 9], count: 3) == [])
+        try check(AcceptanceChecklist.toggledAll([], count: 0) == [])
+        try check(AcceptanceChecklist.allChecked([0, 1, 2, 9], count: 3) == true)
+        try check(AcceptanceChecklist.allChecked([0, 1], count: 3) == false)
+        try check(AcceptanceChecklist.allChecked([], count: 0) == false)
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let storage = directory.appending(path: "local.json")
+        let store = RelayStore(dataURL: storage) { _, _, _, _, _ in AgentReply(text: "已核对。") }
+        store.addProject(name: "样本项目", directory: directory.path)
+        let business = try require(store.project?.business)
+        let developer = try require(store.project?.roles.first { $0.kind == .developer })
+        let card = RelayCard(source: business.id, target: developer.id, title: "核对",
+                             brief: "核对一下", acceptance: "- 支持键盘提交\n- 回归通过")
+        store.saveCard(card)
+        let saved = try require(store.project?.cards.first)
+        store.setAllAcceptanceItems(cardID: saved.id, checked: true)
+        try check(store.project?.cards.first?.checkedAcceptance == [0, 1])
+        let reopened = RelayStore(dataURL: storage)
+        try check(reopened.project?.cards.first?.checkedAcceptance == [0, 1])
+        reopened.setAllAcceptanceItems(cardID: saved.id, checked: false)
+        try check(reopened.project?.cards.first?.checkedAcceptance == [])
     }
 
     func recentRolesRecordAndLoad() throws {
@@ -3417,6 +3481,44 @@ struct WorkflowTests {
         try check(groups[1].cards.map(\.title) == ["乙的卡"])
         try check(PendingOverview.totalPending(in: [first, second, third]) == 3)
         try check(PendingOverview.totalPending(in: [third]) == 0)
+    }
+
+    func pendingOverviewSectionsGroupByTargetRole() throws {
+        // 待处理总览按接收分支分段：段按项目里分支的顺序排，段内卡按最老优先；
+        // 只汇总待确认的卡，执行中的不算。
+        let now = Date()
+        var project = RelayProject(name: "示例", directory: "/tmp")
+        let business = try require(project.business)
+        let developer = try require(project.roles.first { $0.kind == .developer })
+        let tester = try require(project.roles.first { $0.kind == .tester })
+        project.cards = [
+            RelayCard(source: business.id, target: tester.id, title: "测新", brief: "新", status: .pending,
+                      created: now.addingTimeInterval(-3600)),
+            RelayCard(source: business.id, target: developer.id, title: "开新", brief: "新", status: .pending,
+                      created: now.addingTimeInterval(-7200)),
+            RelayCard(source: business.id, target: developer.id, title: "开老", brief: "老", status: .pending,
+                      created: now.addingTimeInterval(-2 * 86400)),
+            RelayCard(source: business.id, target: developer.id, title: "执行中", brief: "跑", status: .sending,
+                      created: now.addingTimeInterval(-3 * 86400)),
+        ]
+        let group = try require(PendingOverview.groups(projects: [project]).first)
+        let sections = PendingOverview.sections(for: group)
+        try check(sections.map(\.targetName) == ["开发", "测试"])
+        try check(sections[0].cards.map(\.title) == ["开老", "开新"])
+        try check(sections[1].cards.map(\.title) == ["测新"])
+    }
+
+    func pendingOverviewSectionsFallbackForMissingTarget() throws {
+        // 接收分支已不在项目里时段名写“接收分支”，卡不丢。
+        var project = RelayProject(name: "示例", directory: "/tmp")
+        let business = try require(project.business)
+        let gone = UUID()
+        project.cards = [RelayCard(source: business.id, target: gone, title: "孤卡", brief: "孤", status: .pending)]
+        let group = try require(PendingOverview.groups(projects: [project]).first)
+        let sections = PendingOverview.sections(for: group)
+        try check(sections.count == 1)
+        try check(sections[0].targetName == "接收分支")
+        try check(sections[0].cards.map(\.title) == ["孤卡"])
     }
 
     func pendingOverviewJumpSwitchesProjectAndOpensCard() throws {
