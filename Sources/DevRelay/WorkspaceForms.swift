@@ -278,6 +278,9 @@ struct RoleSettingsSheet: View {
     // 清空对话前的二次确认（Slack / Telegram 的清空记录思路）：当前对话
     // 消息删了就没了，归档的旧会话记录不受影响。
     @State private var confirmClear = false
+    // 清空轮次记录前的二次确认：耗时统计和最近 10 轮的记录清了就没了，
+    // 之后跑的新轮次照常记。
+    @State private var confirmClearTurns = false
     // 复制配置后的“已复制”提示：两秒后恢复，避免一直停在已复制上。
     @State private var copiedConfig = false
     @State private var configCopyCount = 0
@@ -389,6 +392,18 @@ struct RoleSettingsSheet: View {
                                 }
                             }
                         }
+                    }
+
+                    // 清空轮次记录：统计攒久了全是旧数据，换了模型、换了做法后
+                    // 想从干净的基线重新算；清掉的记录不会再回来，之后跑的
+                    // 新轮次照常记。没跑过轮次时不显示。
+                    if role.turnStats != nil || !role.recentTurns.isEmpty {
+                        Button("清除轮次记录…") { confirmClearTurns = true }
+                            .buttonStyle(.borderless)
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(RelayPalette.warning)
+                            .help("清空这个分支的轮次耗时统计和最近轮次记录")
+                            .accessibilityLabel("清除轮次记录")
                     }
 
                     Picker("会话提供方", selection: $role.provider) {
@@ -510,6 +525,16 @@ struct RoleSettingsSheet: View {
             Text(ClearConversation.message(roleName: role.name,
                                            messageCount: role.messages.count,
                                            starredCount: role.messages.filter(\.starred).count))
+        }
+        .confirmationDialog("清空轮次耗时统计和最近轮次记录？", isPresented: $confirmClearTurns) {
+            Button("清空记录", role: .destructive) {
+                store.clearTurnHistory(for: role.id)
+                role.turnStats = nil
+                role.recentTurns = []
+            }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("会清空「\(role.name)」的轮次耗时统计和最近 10 轮的记录，之后跑的新轮次照常记。")
         }
     }
 

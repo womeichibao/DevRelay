@@ -32,6 +32,7 @@ struct WorkflowTests {
         try await tests.cancelThenSendAgain()
         try tests.adapterParsingIsDefensive()
         try tests.pendingCardCountsPerRole()
+        try tests.projectUnreadCountsSumRoles()
         try tests.relativeTimeStrings()
         try await tests.retryRegeneratesLastReply()
         try tests.duplicateProposalsAreDeduped()
@@ -86,6 +87,8 @@ struct WorkflowTests {
         try tests.recentRolesRecordAndLoad()
         try tests.messageDaysGroupsByDayAndLabels()
         try tests.messageDaysJumpTargetsListDays()
+        try tests.dayCollapseTogglesExceptToday()
+        try tests.dayCollapseExpandsJumpTargetDay()
         try tests.messageClockStringShowsTime()
         try tests.messageFullTimeStringShowsDateAndTime()
         try tests.roleStatusRunningAwaitingIdle()
@@ -142,6 +145,7 @@ struct WorkflowTests {
         try tests.cycleModelMovesToNextModel()
         try tests.turnStatsRecordsAverageAndLongest()
         try await tests.turnStatsAreRecordedAfterSuccessfulTurn()
+        try await tests.clearTurnHistoryClearsStatsAndRecords()
         try tests.cardOverdueOldestDaysForRole()
         try tests.selectedRoleRestoresAfterRestart()
         try tests.globalSearchFindsCards()
@@ -203,6 +207,9 @@ struct WorkflowTests {
         try tests.sidebarTogglePersistsInUserDefaults()
         try tests.turnLogKeepsOnlyRecentTen()
         try tests.turnAttentionNudgesOnlyOnNewCompletion()
+        try tests.turnNotificationFindsFinishedRoles()
+        try tests.turnNotificationContentForSuccessAndFailure()
+        try tests.turnNotificationPreferencePersists()
         try await tests.recentTurnsRecordSuccessAndFailure()
         try tests.modelMenuChoicesListCurrentProviderModels()
         try tests.modelMenuChoicesForCompatibleListsConnections()
@@ -217,7 +224,7 @@ struct WorkflowTests {
         try tests.appearancePreferenceMapsAndPersists()
         try tests.sidebarWidthClampsAndPersists()
         try tests.claudeSessionsCarryLastActive()
-        print("工作流、模型、项目设置、附件与 Markdown 211 项检查通过。")
+        print("工作流、模型、项目设置、附件与 Markdown 218 项检查通过。")
     }
 
     func routesApprovedTaskAndResult() async throws {
@@ -1107,6 +1114,46 @@ struct WorkflowTests {
         try check(project.pendingCardCount(for: developer.id) == 2)
         try check(project.pendingCardCount(for: tester.id) == 1)
         try check(project.pendingCardCount(for: business.id) == 0)
+    }
+
+    func projectUnreadCountsSumRoles() throws {
+        // 项目菜单角标：全项目未读消息数是各分支未读之和；旧数据缺已读数
+        // （readCount 为 nil）时按全部已读算，不凭空多出未读。新分支的
+        // readCount 初始是 0，所以刚加的消息先算未读，这里显式置 nil
+        // 模拟旧数据。
+        var project = RelayProject(name: "示例", directory: "/tmp")
+        let business = try require(project.business)
+        let developer = try require(project.roles.first { $0.kind == .developer })
+        addMessage("一", to: business.id, in: &project)
+        addMessage("二", to: business.id, in: &project)
+        addMessage("三", to: developer.id, in: &project)
+        addMessage("四", to: developer.id, in: &project)
+        addMessage("五", to: developer.id, in: &project)
+        if var role = project.role(business.id) {
+            role.readCount = nil
+            project.roles.replaceByID(role)
+        }
+        if var role = project.role(developer.id) {
+            role.readCount = nil
+            project.roles.replaceByID(role)
+        }
+        try check(project.unreadCount == 0)
+        // 主业务 2 条都没读，开发 3 条只读了 1 条，共 4 条未读。
+        if var role = project.role(business.id) {
+            role.readCount = 0
+            project.roles.replaceByID(role)
+        }
+        if var role = project.role(developer.id) {
+            role.readCount = 1
+            project.roles.replaceByID(role)
+        }
+        try check(project.unreadCount == 4)
+        // 主业务的 2 条都看过了，只剩开发的 2 条未读。
+        if var role = project.role(business.id) {
+            role.readCount = role.messages.count
+            project.roles.replaceByID(role)
+        }
+        try check(project.unreadCount == 2)
     }
 
     func retryRegeneratesLastReply() async throws {
@@ -2200,6 +2247,38 @@ struct WorkflowTests {
         try check(groups[2].messages.count == 2)
         try check(MessageDays.label(for: now, now: now) == "今天")
         try check(MessageDays.groups(for: []).isEmpty)
+    }
+
+    func dayCollapseTogglesExceptToday() throws {
+        // 按天折叠：旧的天点一下折起来，再点展开；今天不能折叠，正在进行
+        // 的对话不能藏起来；同一天折两次回到展开。
+        let calendar = Calendar.current
+        let now = try require(calendar.date(from: DateComponents(year: 2026, month: 12, day: 11, hour: 14, minute: 32)))
+        let yesterday = calendar.startOfDay(for: try require(calendar.date(byAdding: .day, value: -1, to: now)))
+        let today = calendar.startOfDay(for: now)
+        let collapsed = DayCollapse.toggle([], day: yesterday, now: now)
+        try check(collapsed == [yesterday])
+        try check(DayCollapse.toggle(collapsed, day: yesterday, now: now) == [])
+        try check(DayCollapse.toggle([], day: today, now: now) == [])
+        try check(DayCollapse.toggle(collapsed, day: today, now: now) == collapsed)
+    }
+
+    func dayCollapseExpandsJumpTargetDay() throws {
+        // 跳转、搜索或未读分隔线指到折起来的那天时自动展开：那天本来就
+        // 展开着、或消息不在列表里时不动。
+        let calendar = Calendar.current
+        let now = try require(calendar.date(from: DateComponents(year: 2026, month: 12, day: 11, hour: 14, minute: 32)))
+        let yesterday = try require(calendar.date(byAdding: .day, value: -1, to: now))
+        let first = RelayMessage(isUser: true, text: "昨天一", created: yesterday)
+        let second = RelayMessage(isUser: true, text: "今天", created: now)
+        let day = calendar.startOfDay(for: yesterday)
+        let collapsed: Set<Date> = [day]
+        try check(DayCollapse.expandDay(of: first.id, in: [first, second], collapsed: collapsed) == [])
+        try check(DayCollapse.expandDay(of: second.id, in: [first, second], collapsed: collapsed) == collapsed)
+        try check(DayCollapse.expandDay(of: UUID(), in: [first, second], collapsed: collapsed) == collapsed)
+        try check(DayCollapse.expandDay(of: nil, in: [first, second], collapsed: collapsed) == collapsed)
+        try check(DayCollapse.day(of: first.id, in: [first, second]) == day)
+        try check(DayCollapse.day(of: UUID(), in: [first, second]) == nil)
     }
 
     func messageDaysJumpTargetsListDays() throws {
@@ -3386,6 +3465,27 @@ struct WorkflowTests {
         try check(store.project?.role(roleID)?.turnStats?.summary?.contains("1 轮") == true)
         let reopened = RelayStore(dataURL: storage) { _, _, _, _, _ in AgentReply(text: "已完成。") }
         try check(reopened.project?.role(roleID)?.turnStats?.count == 1)
+    }
+
+    func clearTurnHistoryClearsStatsAndRecords() async throws {
+        // 清空轮次记录：耗时统计、最近轮次一起清掉，重启后还是空的；
+        // 之后跑的新轮次照常记。
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let storage = directory.appending(path: "local.json")
+        let store = RelayStore(dataURL: storage) { _, _, _, _, _ in AgentReply(text: "已完成。") }
+        store.addProject(name: "示例", directory: directory.path)
+        let roleID = try require(store.role?.id)
+        try check(store.send("做完发我"))
+        try await waitForTurns(store)
+        try check(store.project?.role(roleID)?.turnStats?.count == 1)
+        try check(store.project?.role(roleID)?.recentTurns.count == 1)
+        store.clearTurnHistory(for: roleID)
+        try check(store.project?.role(roleID)?.turnStats == nil)
+        try check(store.project?.role(roleID)?.recentTurns.isEmpty == true)
+        let reopened = RelayStore(dataURL: storage) { _, _, _, _, _ in AgentReply(text: "已完成。") }
+        try check(reopened.project?.role(roleID)?.turnStats == nil)
+        try check(reopened.project?.role(roleID)?.recentTurns.isEmpty == true)
     }
 
     func selectedRoleRestoresAfterRestart() throws {
@@ -4683,6 +4783,50 @@ struct WorkflowTests {
         try check(SidebarVisibility.load() == false)
         let reopened = RelayStore(dataURL: storage) { _, _, _, _, _ in AgentReply(text: "已核对。") }
         try check(reopened.showSidebar == false)
+    }
+
+    func turnNotificationFindsFinishedRoles() throws {
+        // 系统通知只发给刚跑完的分支：新记录里多出来的键才算，旧记录被新一轮
+        // 开始清掉时不算，顺序按分支 id 排。
+        let a = UUID(), b = UUID()
+        let sorted = [a, b].sorted { $0.uuidString < $1.uuidString }
+        try check(TurnNotification.finishedIDs(old: [UUID: TimeInterval](), new: [a: 3, b: 5]) == sorted)
+        try check(TurnNotification.finishedIDs(old: [a: 3], new: [a: 3, b: 5]) == [b])
+        try check(TurnNotification.finishedIDs(old: [a: 3, b: 5], new: [a: 3]) == [])
+        try check(TurnNotification.finishedIDs(old: [a: 3], new: [a: 3]) == [])
+    }
+
+    func turnNotificationContentForSuccessAndFailure() throws {
+        // 通知标题写清分支和结果，失败时正文是原因首行，太长截到 80 字。
+        let success = TurnNotification.content(roleName: "开发", outcome: .success)
+        try check(success.title == "开发 已完成一轮")
+        try check(success.body == "点击查看回复")
+        let failed = TurnNotification.content(roleName: "测试", outcome: .failed, error: "连接超时\n第二行")
+        try check(failed.title == "测试 执行失败")
+        try check(failed.body == "连接超时")
+        let long = TurnNotification.content(roleName: "测试", outcome: .failed,
+                                            error: String(repeating: "错", count: 100))
+        try check(long.body.count == 80)
+        let empty = TurnNotification.content(roleName: "测试", outcome: .failed, error: nil)
+        try check(empty.body == "点击查看失败原因")
+    }
+
+    func turnNotificationPreferencePersists() throws {
+        // 系统通知默认开着，关掉后重启还在；测完恢复现场，不污染真机偏好。
+        let previous = UserDefaults.standard.object(forKey: TurnNotificationPreference.defaultsKey)
+        defer {
+            if let previous {
+                UserDefaults.standard.set(previous, forKey: TurnNotificationPreference.defaultsKey)
+            } else {
+                UserDefaults.standard.removeObject(forKey: TurnNotificationPreference.defaultsKey)
+            }
+        }
+        UserDefaults.standard.removeObject(forKey: TurnNotificationPreference.defaultsKey)
+        try check(TurnNotificationPreference.load() == true)
+        TurnNotificationPreference.save(false)
+        try check(TurnNotificationPreference.load() == false)
+        TurnNotificationPreference.save(true)
+        try check(TurnNotificationPreference.load() == true)
     }
 
     func turnAttentionNudgesOnlyOnNewCompletion() throws {

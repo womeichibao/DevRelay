@@ -8,6 +8,9 @@ struct DevRelayApp: App {
     // 外观偏好（ChatGPT / Linear / VS Code 的外观设置思路）：默认跟随系统，
     // 浅色/深色存在 UserDefaults，重启后还在。
     @State private var appearance = AppearancePreference.load()
+    // 轮次完成时发系统通知（Slack / Mail 的后台通知思路）：默认开着，
+    // 偏好存在 UserDefaults，重启后还在。
+    @State private var turnNotificationsEnabled = TurnNotificationPreference.load()
 
     var body: some Scene {
         Window("DevRelay", id: "workspace") {
@@ -61,6 +64,14 @@ struct DevRelayApp: App {
                 Button(store.showHandoffPane ? "隐藏交接面板" : "显示交接面板") { store.toggleHandoffPane() }
                     .keyboardShortcut("i", modifiers: [.command, .option])
                     .disabled(store.project == nil)
+                Divider()
+                // 轮次完成时发系统通知（Slack / Mail 的后台通知思路）：Dock 跳一下
+                // 容易错过，横幅写着哪个分支跑完了、成功还是失败；默认开着，关掉后
+                // 连 Dock 提醒也不受影响，只是不再发横幅。
+                Toggle("轮次完成时发系统通知", isOn: $turnNotificationsEnabled)
+                    .onChange(of: turnNotificationsEnabled) { _, value in
+                        TurnNotificationPreference.save(value)
+                    }
             }
             CommandMenu("对话") {
                 // 新建对话分支（Raycast / Linear 的键盘建分支）：不用摸到侧边栏
