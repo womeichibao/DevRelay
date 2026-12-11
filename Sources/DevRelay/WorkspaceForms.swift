@@ -375,6 +375,14 @@ struct RoleSettingsSheet: View {
                                         Text("用时 \(RelayTime.durationString(seconds: Int(record.duration)))")
                                             .font(.system(size: 12))
                                             .foregroundStyle(RelayPalette.muted)
+                                        // 回答那轮的模型：分支中途换过模型时，翻最近轮次
+                                        // 才知道那轮是谁答的；旧数据没有时不显示。
+                                        if let model = record.model, !model.trimmed.isEmpty {
+                                            Text(model)
+                                                .font(.system(size: 11))
+                                                .foregroundStyle(.secondary)
+                                                .lineLimit(1)
+                                        }
                                         Spacer()
                                         Text(record.outcome.title)
                                             .font(.system(size: 12, weight: .medium))

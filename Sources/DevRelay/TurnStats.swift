@@ -65,12 +65,18 @@ struct TurnRecord: Codable, Equatable, Sendable {
     /// 服务端报错；成功和中止的轮次不记，旧数据没有该字段时为 nil。
     var error: String?
 
+    /// 回答那轮的模型（GitHub Actions 的运行记录里每行也写用的什么镜像）：
+    /// 分支中途换过模型时，翻最近轮次才知道那轮是谁答的；没选具体模型时
+    /// 记提供方名，不编造模型 id。旧数据没有该字段时为 nil，不显示。
+    var model: String?
+
     init(started: Date = Date(), duration: TimeInterval = 0, outcome: Outcome = .success,
-         error: String? = nil) {
+         error: String? = nil, model: String? = nil) {
         self.started = started
         self.duration = duration
         self.outcome = outcome
         self.error = error
+        self.model = model
     }
 
     /// 同 TurnStats：手写解码，缺键时按默认值补，旧数据升级时不会整份读坏。
@@ -80,6 +86,7 @@ struct TurnRecord: Codable, Equatable, Sendable {
         duration = try c.decodeIfPresent(TimeInterval.self, forKey: .duration) ?? 0
         outcome = try c.decodeIfPresent(Outcome.self, forKey: .outcome) ?? .success
         error = try c.decodeIfPresent(String.self, forKey: .error)
+        model = try c.decodeIfPresent(String.self, forKey: .model)
     }
 }
 

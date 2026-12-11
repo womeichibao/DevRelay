@@ -27,4 +27,19 @@ enum DayCollapse {
         next.remove(day)
         return next
     }
+
+    /// 折叠状态重启后还在（Notion / GitHub 折叠分区重启后还折着的思路）：
+    /// 长对话里折起来的旧日子，重启应用又全展开等于白折；按分支记进
+    /// UserDefaults，key 里带分支 id，各分支互不干扰。存的是当天零点，
+    /// 和分组键同一条取法；今天不能折，存里即使有今天也不渲染成按钮。
+    static func key(for roleID: UUID) -> String { "DevRelay.collapsedDays.\(roleID.uuidString)" }
+
+    static func load(roleID: UUID, defaults: UserDefaults = .standard) -> Set<Date> {
+        guard let dates = defaults.array(forKey: key(for: roleID)) as? [Date] else { return [] }
+        return Set(dates)
+    }
+
+    static func save(_ collapsed: Set<Date>, roleID: UUID, defaults: UserDefaults = .standard) {
+        defaults.set(Array(collapsed), forKey: key(for: roleID))
+    }
 }

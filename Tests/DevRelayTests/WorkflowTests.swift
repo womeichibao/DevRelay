@@ -57,6 +57,7 @@ struct WorkflowTests {
         try tests.quickSwitchFiltersAndSorts()
         try tests.quickSwitchKeepsRunningFlag()
         try tests.quickSwitchItemCarriesRoleNote()
+        try tests.quickSwitchItemCarriesUnreadCount()
         try tests.quickSwitchGroupsByProject()
         try tests.roleOrderingPutsPinnedFirst()
         try tests.roleOrderingMoveKeepsGroups()
@@ -89,6 +90,7 @@ struct WorkflowTests {
         try tests.messageDaysJumpTargetsListDays()
         try tests.dayCollapseTogglesExceptToday()
         try tests.dayCollapseExpandsJumpTargetDay()
+        try tests.dayCollapsePersistsAcrossRestarts()
         try tests.messageClockStringShowsTime()
         try tests.messageFullTimeStringShowsDateAndTime()
         try tests.roleStatusRunningAwaitingIdle()
@@ -193,6 +195,7 @@ struct WorkflowTests {
         try tests.branchAttachmentsEntryHasMessageDate()
         try tests.attachmentExportUniqueNameDedupes()
         try tests.attachmentExportPlanSkipsMissingFiles()
+        try tests.attachmentFolderExpansionExpandsTopLevelFiles()
         try tests.conversationExportHTMLStructuresPage()
         try tests.conversationExportProjectMarkdown()
         try tests.cardNoteDecodesFromOldDataAndSaves()
@@ -208,6 +211,7 @@ struct WorkflowTests {
         try tests.turnLogKeepsOnlyRecentTen()
         try tests.turnAttentionNudgesOnlyOnNewCompletion()
         try tests.turnNotificationFindsFinishedRoles()
+        try tests.turnNotificationTargetRoundTripsThroughPendingTarget()
         try tests.turnNotificationContentForSuccessAndFailure()
         try tests.turnNotificationPreferencePersists()
         try await tests.recentTurnsRecordSuccessAndFailure()
@@ -224,7 +228,7 @@ struct WorkflowTests {
         try tests.appearancePreferenceMapsAndPersists()
         try tests.sidebarWidthClampsAndPersists()
         try tests.claudeSessionsCarryLastActive()
-        print("工作流、模型、项目设置、附件与 Markdown 218 项检查通过。")
+        print("工作流、模型、项目设置、附件与 Markdown 222 项检查通过。")
     }
 
     func routesApprovedTaskAndResult() async throws {
@@ -1796,6 +1800,21 @@ struct WorkflowTests {
         try check(QuickSwitch.filter(items, query: "开发").first?.note == "只写登录接口")
     }
 
+    func quickSwitchItemCarriesUnreadCount() throws {
+        // ⌘K 行显示未读消息数：未读数跟着条目走过过滤和排序，跳过去之前
+        // 就知道这个分支有新消息没看；没写时默认 0，不显示。
+        let projectID = UUID()
+        let items = [
+            QuickSwitchItem(id: UUID(), name: "开发", project: "示例", projectID: projectID, model: "gpt-5", pending: 0, archived: false, unread: 3),
+            QuickSwitchItem(id: UUID(), name: "测试", project: "示例", projectID: projectID, model: "claude", pending: 0, archived: false),
+        ]
+        let all = QuickSwitch.filter(items, query: "")
+        try check(all.first?.unread == 3)
+        try check(all.last?.unread == 0)
+        // 未读数跟着条目走过过滤：按名字筛出来后未读数还在。
+        try check(QuickSwitch.filter(items, query: "开发").first?.unread == 3)
+    }
+
     func quickSwitchGroupsByProject() throws {
         // ⌘K 按项目分组：多个项目时分支按项目分段，段按项目在数据里的顺序排，
         // 段内未归档在前、归档沉底，同组内按名字排；键盘导航走的顺序就是
@@ -2279,6 +2298,29 @@ struct WorkflowTests {
         try check(DayCollapse.expandDay(of: nil, in: [first, second], collapsed: collapsed) == collapsed)
         try check(DayCollapse.day(of: first.id, in: [first, second]) == day)
         try check(DayCollapse.day(of: UUID(), in: [first, second]) == nil)
+    }
+
+    func dayCollapsePersistsAcrossRestarts() throws {
+        // 按天折叠重启后还在：折起来的天按分支记进 UserDefaults，读回来
+        // 还是折着的；各分支的 key 不一样，互不干扰；清掉后读回来是空的。
+        let roleID = UUID(), otherID = UUID()
+        defer {
+            UserDefaults.standard.removeObject(forKey: DayCollapse.key(for: roleID))
+            UserDefaults.standard.removeObject(forKey: DayCollapse.key(for: otherID))
+        }
+        UserDefaults.standard.removeObject(forKey: DayCollapse.key(for: roleID))
+        UserDefaults.standard.removeObject(forKey: DayCollapse.key(for: otherID))
+        try check(DayCollapse.load(roleID: roleID).isEmpty)
+        try check(DayCollapse.key(for: roleID) != DayCollapse.key(for: otherID))
+        let calendar = Calendar.current
+        let now = try require(calendar.date(from: DateComponents(year: 2026, month: 12, day: 11, hour: 14, minute: 32)))
+        let yesterday = calendar.startOfDay(for: try require(calendar.date(byAdding: .day, value: -1, to: now)))
+        let collapsed = DayCollapse.toggle([], day: yesterday, now: now)
+        DayCollapse.save(collapsed, roleID: roleID)
+        try check(DayCollapse.load(roleID: roleID) == [yesterday])
+        try check(DayCollapse.load(roleID: otherID).isEmpty)
+        DayCollapse.save([], roleID: roleID)
+        try check(DayCollapse.load(roleID: roleID).isEmpty)
     }
 
     func messageDaysJumpTargetsListDays() throws {
@@ -4350,6 +4392,30 @@ struct WorkflowTests {
         try check(plan.skipped == 1)
     }
 
+    func attachmentFolderExpansionExpandsTopLevelFiles() throws {
+        // 拖文件夹进输入框：只取顶层文件，子文件夹不递归、隐藏文件跳过，
+        // 顺序按文件名排；单个文件原样通过，不存在的文件跳过。单个文件
+        // 放在被展开的文件夹外面，不然展开文件夹时它会被数进去两次。
+        let folder = try fixture()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let b = folder.appending(path: "b.txt")
+        let a = folder.appending(path: "a.txt")
+        try Data("乙".utf8).write(to: b)
+        try Data("甲".utf8).write(to: a)
+        let sub = folder.appending(path: "子文件夹")
+        try FileManager.default.createDirectory(at: sub, withIntermediateDirectories: true)
+        try Data("里".utf8).write(to: sub.appending(path: "里面.txt"))
+        try Data("藏".utf8).write(to: folder.appending(path: ".藏起来.txt"))
+        let singleFolder = try fixture()
+        defer { try? FileManager.default.removeItem(at: singleFolder) }
+        let single = singleFolder.appending(path: "单个.pdf")
+        try Data("单".utf8).write(to: single)
+        let expanded = AttachmentDraft.expandingFolders([folder, single, folder.appending(path: "没了.txt")])
+        try check(expanded.map(\.lastPathComponent) == ["a.txt", "b.txt", "单个.pdf"])
+        try check(AttachmentDraft.expandingFolders([sub]).map(\.lastPathComponent) == ["里面.txt"])
+        try check(AttachmentDraft.expandingFolders([]).isEmpty)
+    }
+
     func globalSearchFindsAttachmentsByFilename() throws {
         // 全局搜索搜附件：只记得文件名、不记得在哪个分支时也能找到；
         // 按分支顺序返回，文件名不区分大小写；已归档的分支不搜；
@@ -4796,6 +4862,28 @@ struct WorkflowTests {
         try check(TurnNotification.finishedIDs(old: [a: 3], new: [a: 3]) == [])
     }
 
+    func turnNotificationTargetRoundTripsThroughPendingTarget() throws {
+        // 点通知跳到跑完的分支：userInfo 里带项目和分支 id，缺字段或不是
+        // UUID 时不跳；目标写进 UserDefaults 再取走，取完清掉，下次打开
+        // 应用不再重复跳。
+        let projectID = UUID(), roleID = UUID()
+        let userInfo: [AnyHashable: Any] = ["projectID": projectID.uuidString,
+                                            "roleID": roleID.uuidString]
+        let target = try require(TurnNotification.target(from: userInfo))
+        try check(target.projectID == projectID)
+        try check(target.roleID == roleID)
+        try check(TurnNotification.target(from: ["projectID": projectID.uuidString]) == nil)
+        try check(TurnNotification.target(from: ["projectID": "不是 UUID", "roleID": roleID.uuidString]) == nil)
+        try check(TurnNotification.target(from: [:]) == nil)
+        defer { UserDefaults.standard.removeObject(forKey: TurnNotification.pendingTargetKey) }
+        UserDefaults.standard.removeObject(forKey: TurnNotification.pendingTargetKey)
+        TurnNotification.savePendingTarget(projectID: projectID, roleID: roleID)
+        let taken = try require(TurnNotification.takePendingTarget())
+        try check(taken.projectID == projectID)
+        try check(taken.roleID == roleID)
+        try check(TurnNotification.takePendingTarget() == nil)
+    }
+
     func turnNotificationContentForSuccessAndFailure() throws {
         // 通知标题写清分支和结果，失败时正文是原因首行，太长截到 80 字。
         let success = TurnNotification.content(roleName: "开发", outcome: .success)
@@ -4862,6 +4950,15 @@ struct WorkflowTests {
         try check(empty.outcome == .success)
         try check(empty.duration == 0)
         try check(empty.error == nil)
+        try check(empty.model == nil)
+        // 回答模型跟着记录走：编解码一圈还在，旧数据没有该字段时为 nil。
+        let withModel = TurnRecord(started: Date(timeIntervalSince1970: 200), duration: 3,
+                                   outcome: .success, model: "gpt-5")
+        let modelRoundTripped = try JSONDecoder().decode(TurnRecord.self,
+                                                         from: try JSONEncoder().encode(withModel))
+        try check(modelRoundTripped.model == "gpt-5")
+        let keptModel = TurnLog.appending(withModel, to: records)
+        try check(keptModel.last?.model == "gpt-5")
         // 失败原因跟着记录走：只留最近 10 条时也不丢，编解码一圈还在。
         let withError = TurnRecord(started: Date(timeIntervalSince1970: 100), duration: 2,
                                    outcome: .failed, error: "模拟失败。")
@@ -4892,6 +4989,8 @@ struct WorkflowTests {
         try check(failed.count == 1)
         try check(failed.first?.outcome == .failed)
         try check(failed.first?.error == "模拟失败。")
+        // 失败和成功两轮都记下回答模型：默认分支没选具体模型，记提供方名。
+        try check(failed.first?.model == "Codex")
         try check((failed.first?.duration ?? -1) >= 0)
         try check((failed.first?.started ?? .distantPast) >= started)
         try check(store.retryLastTurn(for: role.id))
@@ -4900,6 +4999,7 @@ struct WorkflowTests {
         try check(records.count == 2)
         try check(records.map(\.outcome) == [.failed, .success])
         try check(records.last?.error == nil)
+        try check(records.last?.model == "Codex")
         try check((records.last?.duration ?? -1) >= 0)
     }
 

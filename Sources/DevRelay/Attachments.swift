@@ -65,6 +65,34 @@ struct AttachmentDraft: Identifiable, Sendable {
                                      size: data.count)
         self.data = data
     }
+
+    /// 拖文件夹进来时展开成里面的文件（Finder / Slack 拖文件夹的思路）：
+    /// 只取顶层文件，子文件夹不递归、隐藏文件跳过，读不到的跳过；顺序按
+    /// 文件名排，结果稳定。单个文件原样通过，不存在的文件跳过。上限仍由
+    /// 调用方按 maximumCount 截，展开本身不截。纯函数，方便测试。
+    static func expandingFolders(_ urls: [URL]) -> [URL] {
+        var expanded: [URL] = []
+        for url in urls {
+            var isDirectory: ObjCBool = false
+            guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory) else { continue }
+            guard isDirectory.boolValue else {
+                expanded.append(url)
+                continue
+            }
+            let accessing = url.startAccessingSecurityScopedResource()
+            defer { if accessing { url.stopAccessingSecurityScopedResource() } }
+            guard let children = try? FileManager.default.contentsOfDirectory(
+                at: url, includingPropertiesForKeys: [.isRegularFileKey],
+                options: [.skipsHiddenFiles]) else { continue }
+            let files = children.filter {
+                (try? $0.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true
+            }
+            expanded.append(contentsOf: files.sorted {
+                $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending
+            })
+        }
+        return expanded
+    }
 }
 
 struct RelayInputFile: Sendable {

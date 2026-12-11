@@ -2,7 +2,8 @@ import SwiftUI
 
 /// ⌘K 快速切换（ChatGPT / Linear / Raycast 的命令面板思路）：输入几个字，
 //  在全部项目的对话分支里找，按回车或点一下就跳过去，不用在侧边栏翻。
-//  未归档的在前、归档的沉底；每行带待确认数，免得跳过去才发现有卡等着。
+//  未归档的在前、归档的沉底；每行带待确认数和未读数，免得跳过去才发现
+//  有卡等着审、有新消息没看。
 struct QuickSwitcherSheet: View {
     let store: RelayStore
     @State private var query = ""
@@ -16,7 +17,7 @@ struct QuickSwitcherSheet: View {
                     id: role.id, name: role.name, project: project.name, projectID: project.id,
                     model: role.model.isEmpty ? role.provider.title : role.model,
                     pending: project.pendingCardCount(for: role.id), archived: role.archived,
-                    running: store.isRunning(role.id), note: role.note
+                    running: store.isRunning(role.id), note: role.note, unread: role.unreadCount
                 )
             }
         }
@@ -165,6 +166,13 @@ struct QuickSwitcherSheet: View {
                     .padding(.horizontal, 7)
                     .padding(.vertical, 2)
                     .background(RelayPalette.accentWash, in: Capsule())
+            }
+            // 未读消息数（侧边栏分支行同款）：跳过去之前就知道这个分支有
+            // 新消息没看；待确认用暖橙角标，未读用灰字，不混在一起。
+            if item.unread > 0 {
+                Text("\(item.unread) 条未读")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(RelayPalette.muted)
             }
             if item.archived {
                 Text("已归档")

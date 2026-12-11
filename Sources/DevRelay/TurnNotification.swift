@@ -23,6 +23,38 @@ enum TurnNotificationPreference {
 /// 首行写在正文里；应用在前台时不发，人正看着。轮次结束的判断复用
 /// TurnAttention.shouldNudge，真正发通知的 UNUserNotificationCenter 由这里调。
 enum TurnNotification {
+    /// 点了通知横幅后跳到跑完的分支（Slack / Mail 点通知进对话的思路）：
+    /// 横幅本身只打开应用等于白点，点一下要直接落在那个分支的对话里；
+    /// 通知的 userInfo 里带项目和分支 id，点通知时 AppDelegate 记下来，
+    /// 工作台收到后切过去。应用启动时还没挂好界面也可能点进来，所以
+    /// 目标先写进 UserDefaults，工作台出现时再取、取完清掉。
+    static let didReceiveNotification = Notification.Name("DevRelay.turnNotificationReceived")
+    static let pendingTargetKey = "DevRelay.pendingNotificationTarget"
+
+    /// 从通知的 userInfo 里取回项目和分支 id：缺字段、不是 UUID 字符串
+    /// 时返回 nil，不跳、也不报错，横幅就当普通通知用。
+    static func target(from userInfo: [AnyHashable: Any]) -> (projectID: UUID, roleID: UUID)? {
+        guard let projectText = userInfo["projectID"] as? String,
+              let roleText = userInfo["roleID"] as? String,
+              let projectID = UUID(uuidString: projectText),
+              let roleID = UUID(uuidString: roleText) else { return nil }
+        return (projectID, roleID)
+    }
+
+    /// 记下待跳转的目标：AppDelegate 在通知被点时调；工作台出现时取走。
+    static func savePendingTarget(projectID: UUID, roleID: UUID,
+                                  defaults: UserDefaults = .standard) {
+        defaults.set(["projectID": projectID.uuidString, "roleID": roleID.uuidString],
+                     forKey: pendingTargetKey)
+    }
+
+    /// 取走待跳转的目标，取完清掉，免得下次打开应用又跳一次；没有目标
+    /// 或存的值读不懂时返回 nil。
+    static func takePendingTarget(defaults: UserDefaults = .standard) -> (projectID: UUID, roleID: UUID)? {
+        guard let stored = defaults.dictionary(forKey: pendingTargetKey) else { return nil }
+        defaults.removeObject(forKey: pendingTargetKey)
+        return target(from: stored)
+    }
     /// 刚跑完的分支：新记录里多出来的键；旧记录里被清掉的（新一轮开始时
     /// 清掉的）不算；按分支 id 排，顺序稳定，方便测试。
     static func finishedIDs<T>(old: [UUID: T], new: [UUID: T]) -> [UUID] {
@@ -47,19 +79,22 @@ enum TurnNotification {
 
     /// 发一条通知：偏好关了不发；没授权过先申请，申请到了再发；拒绝过
     /// 就静默跳过。授权申请是异步的，第一次在后台跑完一轮时会弹一次
-    /// 系统授权框，之后不再弹。
-    static func post(roleName: String, outcome: TurnRecord.Outcome, error: String? = nil) {
+    /// 系统授权框，之后不再弹。通知里带项目和分支 id，点横幅时按这个
+    /// 跳过去；标识按分支固定，同一分支的新通知顶掉旧的，不在通知中心
+    /// 里攒一排。
+    static func post(roleName: String, projectID: UUID, roleID: UUID,
+                     outcome: TurnRecord.Outcome, error: String? = nil) {
         guard TurnNotificationPreference.load() else { return }
         let content = content(roleName: roleName, outcome: outcome, error: error)
         let center = UNUserNotificationCenter.current()
         center.getNotificationSettings { settings in
             switch settings.authorizationStatus {
             case .authorized, .provisional:
-                deliver(center: center, content: content)
+                deliver(center: center, content: content, projectID: projectID, roleID: roleID)
             case .notDetermined:
                 center.requestAuthorization(options: [.alert, .sound]) { granted, _ in
                     guard granted else { return }
-                    deliver(center: center, content: content)
+                    deliver(center: center, content: content, projectID: projectID, roleID: roleID)
                 }
             default:
                 break
@@ -67,12 +102,14 @@ enum TurnNotification {
         }
     }
 
-    private static func deliver(center: UNUserNotificationCenter, content: (title: String, body: String)) {
+    private static func deliver(center: UNUserNotificationCenter, content: (title: String, body: String),
+                                projectID: UUID, roleID: UUID) {
         let note = UNMutableNotificationContent()
         note.title = content.title
         note.body = content.body
         note.sound = .default
-        let request = UNNotificationRequest(identifier: "turn-\(UUID().uuidString)",
+        note.userInfo = ["projectID": projectID.uuidString, "roleID": roleID.uuidString]
+        let request = UNNotificationRequest(identifier: "turn-\(roleID.uuidString)",
                                             content: note, trigger: nil)
         center.add(request)
     }
