@@ -76,6 +76,8 @@ struct SentAttachmentStrip: View {
 struct DraftAttachmentStrip: View {
     let drafts: [AttachmentDraft]
     let remove: (UUID) -> Void
+    /// 全部移除：调用方不传时不显示，只在输入框的草稿条上用。
+    var removeAll: (() -> Void)? = nil
     @State private var previewID: UUID?
 
     var body: some View {
@@ -128,6 +130,16 @@ struct DraftAttachmentStrip: View {
                             .strokeBorder(RelayPalette.line)
                             .allowsHitTesting(false)
                     }
+                }
+                // 一次贴了好几张又都不想要：不用一张张点 ×，点一下全清掉；
+                // 只有一张时没必要多一个按钮，只在两张以上出现。
+                if drafts.count > 1, let removeAll {
+                    Button("全部移除", action: removeAll)
+                        .buttonStyle(.borderless)
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(RelayPalette.muted)
+                        .help("移除全部草稿附件")
+                        .accessibilityLabel("移除全部草稿附件")
                 }
             }
         }

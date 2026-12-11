@@ -48,6 +48,8 @@ final class RelayStore {
     var showNewProject = false
     /// 新建分支表单是否打开：由应用“对话”菜单的 ⌘N 控制，工作台看到就弹表单。
     var showNewRole = false
+    /// 模型配置是否打开：由应用“模型”菜单的“模型设置…”控制，工作台看到就弹表单。
+    var showModels = false
     /// 快捷键一览是否打开：由应用的“帮助”菜单控制。
     var showShortcuts = false
     /// 诊断日志是否打开：由应用的“帮助”菜单控制。
@@ -742,6 +744,12 @@ final class RelayStore {
 
     func removeAttachment(_ id: UUID, from roleID: UUID) {
         attachmentDrafts[roleID]?.removeAll { $0.id == id }
+    }
+
+    /// 一次清掉某个分支的全部草稿附件：贴了多张图又都不想要时，
+    /// 不用一张张点 ×；只清草稿，已发出去的附件不受影响。
+    func clearAttachments(for roleID: UUID) {
+        attachmentDrafts.removeValue(forKey: roleID)
     }
 
     func attachmentURL(_ attachment: RelayAttachment) -> URL? {
