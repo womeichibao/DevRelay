@@ -163,6 +163,37 @@ enum CompatibleAdapter {
         return modelIDs(result.data.map(\.id))
     }
 
+    /// 连接测试：发一条只有 "ping" 的非流式请求，max_tokens=1，回来就说明
+    /// 聊天接口、密钥和模型都通；顺带记下用时。只测连通性，不记入对话。
+    static func testConnection(for connection: ModelConnection, keyOverride: String = "",
+                               model: String) async throws -> ConnectionTest.Result {
+        let url = try apiURL(connection.endpoint, resource: "chat/completions")
+        let key = keyOverride.trimmed.isEmpty ? try loadKey(for: connection.id, url: url) : keyOverride.trimmed
+        var request = authorizedRequest(url: url, key: key)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try ConnectionTest.requestBody(model: model)
+        let session = makeSession(timeout: 25, resourceTimeout: 40)
+        defer { session.finishTasksAndInvalidate() }
+        let started = Date()
+        let data: Data
+        let response: URLResponse
+        do {
+            (data, response) = try await session.data(for: request)
+        } catch let error as URLError where [.cannotFindHost, .cannotConnectToHost, .notConnectedToInternet].contains(error.code) {
+            throw RelayError("无法连接兼容模型服务，请检查地址和网络。\n\(error.localizedDescription)")
+        }
+        let latency = Date().timeIntervalSince(started)
+        guard let http = response as? HTTPURLResponse else { throw RelayError("兼容模型服务的回执无法读取。") }
+        guard (200..<300).contains(http.statusCode) else {
+            throw RelayError(serviceError(status: http.statusCode, data: data, key: key))
+        }
+        guard let parsed = ConnectionTest.parse(data: data) else {
+            throw RelayError("服务返回的格式有误，请检查是否兼容 Chat Completions。")
+        }
+        return ConnectionTest.Result(model: parsed.model, reply: parsed.reply, latency: latency)
+    }
+
     static func run(role: RelayRole, prompt: String, attachments: [RelayInputFile],
                     context: TurnContext = .inactive) async throws -> AgentReply {
         let model = role.model.trimmed
@@ -348,6 +379,14 @@ enum CompatibleAdapter {
         components.percentEncodedPath = path + "/" + resource
         guard let url = components.url else { throw RelayError("兼容模型服务地址有误。") }
         return url
+    }
+
+    /// 删除接入时顺带清掉钥匙串里的密钥：密钥按接入 id 和接口地址存，
+    /// 地址读不懂就跳过，不让删接入被钥匙串拦住；没存过密钥也算删干净了。
+    static func deleteKey(for connection: ModelConnection) {
+        guard let url = try? apiURL(connection.endpoint, resource: "chat/completions") else { return }
+        let status = SecItemDelete(keyAttributes(for: connection.id, url: url) as CFDictionary)
+        _ = status
     }
 
     private static func keyAttributes(for accountID: UUID, url: URL) -> [String: Any] {

@@ -147,9 +147,14 @@ struct WorkflowTests {
         try tests.cardNoteDecodesFromOldDataAndSaves()
         try tests.scrollShortcutsAreListed()
         try tests.roleConfigTextSummarizesSettings()
+        try tests.roleConfigTextFilenameSanitizesName()
+        try tests.connectionTestBuildsPingRequestAndParsesReply()
+        try tests.connectionTestSummaryFormatsLatency()
+        try tests.deleteConnectionBlocksWhenInUseAndRemovesWhenFree()
+        try tests.handoffPaneTogglePersistsInUserDefaults()
         try tests.turnLogKeepsOnlyRecentTen()
         try await tests.recentTurnsRecordSuccessAndFailure()
-        print("工作流、模型、项目设置、附件与 Markdown 144 项检查通过。")
+        print("工作流、模型、项目设置、附件与 Markdown 149 项检查通过。")
     }
 
     func routesApprovedTaskAndResult() async throws {
@@ -2018,6 +2023,7 @@ struct WorkflowTests {
         try check(items.contains { $0.keys == "⌘N" && $0.action.contains("新建对话分支") })
         try check(items.contains { $0.keys == "⇧⌘N" && $0.action.contains("新建项目") })
         try check(items.contains { $0.keys == "⌘L" && $0.action.contains("聚焦输入框") })
+        try check(items.contains { $0.keys == "⌘⌥I" && $0.action.contains("交接面板") })
     }
 
     func projectAdjacentIndexWrapsAround() throws {
@@ -3240,6 +3246,92 @@ struct WorkflowTests {
         try check(plain.contains("模型：（默认）"))
         try check(!plain.contains("备注："))
         try check(!plain.contains("提示词："))
+    }
+
+    func roleConfigTextFilenameSanitizesName() throws {
+        // 导出配置的文件名：/ \ : 进不了文件名，换成 -；空名字给个“分支”。
+        var role = RelayRole(kind: .developer)
+        role.name = "开发/登录:测试"
+        try check(RoleConfigText.filename(for: role) == "开发-登录-测试-分支配置.txt")
+        role.name = "开发\\登录"
+        try check(RoleConfigText.filename(for: role) == "开发-登录-分支配置.txt")
+        role.name = "  "
+        try check(RoleConfigText.filename(for: role) == "分支-分支配置.txt")
+        role.name = "开发"
+        try check(RoleConfigText.filename(for: role) == "开发-分支配置.txt")
+    }
+
+    func connectionTestBuildsPingRequestAndParsesReply() throws {
+        // 连接测试：请求是只有 "ping" 的非流式请求，max_tokens=1；回执要
+        // 模型名和正文都有才算通，缺一个、空 choices、坏 JSON 都算没测通。
+        let body = try ConnectionTest.requestBody(model: "test-model")
+        let decoded = try require(try? JSONSerialization.jsonObject(with: body) as? [String: Any])
+        try check(decoded["model"] as? String == "test-model")
+        try check(decoded["stream"] as? Bool == false)
+        try check(decoded["max_tokens"] as? Int == 1)
+        let messages = try require(decoded["messages"] as? [[String: Any]])
+        try check(messages.first?["content"] as? String == "ping")
+        let sample = Data("{\"model\":\"test-model\",\"choices\":[{\"message\":{\"content\":\"pong\"}}]}".utf8)
+        let parsed = try require(ConnectionTest.parse(data: sample))
+        try check(parsed.model == "test-model")
+        try check(parsed.reply == "pong")
+        let empty = Data("{\"model\":\"test-model\",\"choices\":[]}".utf8)
+        try check(ConnectionTest.parse(data: empty) == nil)
+        try check(ConnectionTest.parse(data: Data("not json".utf8)) == nil)
+    }
+
+    func connectionTestSummaryFormatsLatency() throws {
+        // 测试结果文案：模型名和用时都在一行里，1.26 秒写成 1.3 秒。
+        let result = ConnectionTest.Result(model: "test-model", reply: "pong", latency: 1.26)
+        try check(ConnectionTest.summary(result) == "连接正常 · 模型 test-model · 用时 1.3 秒")
+        try check(ConnectionTest.latencyString(0.04) == "0.0 秒")
+    }
+
+    func deleteConnectionBlocksWhenInUseAndRemovesWhenFree() throws {
+        // 删除 API 接入：还有分支在用时拦住并写明是哪个分支，换掉模型后才能删；
+        // 删完目录里就没有这个接入了。
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let storage = directory.appending(path: "local.json")
+        let store = RelayStore(dataURL: storage) { _, _, _, _, _ in AgentReply(text: "已核对。") }
+        let connection = ModelConnection(name: "团队网关", endpoint: "https://example.com/v1",
+                                         manualModels: ["test-model"], enabledModels: ["test-model"])
+        try store.saveConnection(connection, key: "")
+        store.addProject(name: "样本项目", directory: directory.path)
+        var developer = try require(store.project?.roles.first { $0.kind == .developer })
+        developer.provider = .compatible
+        developer.modelConnectionID = connection.id
+        developer.model = "test-model"
+        try check(store.saveRole(developer))
+        do {
+            try store.deleteConnection(connection.id)
+            try check(false)
+        } catch {
+            try check(error.localizedDescription.contains("开发"))
+        }
+        try check(store.modelCatalog.connection(connection.id) != nil)
+        try store.saveNativeModels(["gpt-5"], for: .codex)
+        developer.provider = .codex
+        developer.model = "gpt-5"
+        try check(store.saveRole(developer))
+        try store.deleteConnection(connection.id)
+        try check(store.modelCatalog.connection(connection.id) == nil)
+    }
+
+    func handoffPaneTogglePersistsInUserDefaults() throws {
+        // 交接面板显隐：默认显示，toggle 后写进 UserDefaults，重启后读回来还是藏着。
+        defer { UserDefaults.standard.removeObject(forKey: HandoffPaneVisibility.defaultsKey) }
+        UserDefaults.standard.removeObject(forKey: HandoffPaneVisibility.defaultsKey)
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let storage = directory.appending(path: "local.json")
+        let store = RelayStore(dataURL: storage) { _, _, _, _, _ in AgentReply(text: "已核对。") }
+        try check(store.showHandoffPane == true)
+        store.toggleHandoffPane()
+        try check(store.showHandoffPane == false)
+        try check(HandoffPaneVisibility.load() == false)
+        let reopened = RelayStore(dataURL: storage) { _, _, _, _, _ in AgentReply(text: "已核对。") }
+        try check(reopened.showHandoffPane == false)
     }
 
     func turnLogKeepsOnlyRecentTen() throws {
