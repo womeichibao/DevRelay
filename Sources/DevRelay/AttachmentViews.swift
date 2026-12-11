@@ -56,6 +56,15 @@ struct SentAttachmentStrip: View {
                                 .help("打开 \(attachment.name)")
                             }
                         }
+                        // 在 Finder 中显示（和附件一览同款右键）：已发附件在磁盘上的
+                        // 原文件要改名、压缩或发给别人时，不用先猜它存在哪个目录。
+                        .contextMenu {
+                            if let url {
+                                Button("在 Finder 中显示") {
+                                    NSWorkspace.shared.activateFileViewerSelecting([url])
+                                }
+                            }
+                        }
                     }
                 }
             }
