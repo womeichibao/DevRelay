@@ -18,6 +18,8 @@ swiftc -swift-version 6 -parse-as-library \
   Sources/DevRelay/PromptTemplates.swift Sources/DevRelay/AcceptanceChecklist.swift \
   Sources/DevRelay/BranchAttachments.swift Sources/DevRelay/RecentRoles.swift \
   Sources/DevRelay/MessageDays.swift Sources/DevRelay/RoleStatus.swift Sources/DevRelay/MessageSpeakerFilter.swift \
+  Sources/DevRelay/MessageFold.swift Sources/DevRelay/CardOverdue.swift Sources/DevRelay/CardGrouping.swift \
+  Sources/DevRelay/ConversationStarters.swift \
   Sources/DevRelay/CodexAdapter.swift Sources/DevRelay/CodexTransport.swift \
   Sources/DevRelay/ClaudeAdapter.swift Sources/DevRelay/CompatibleAdapter.swift \
   Tests/DevRelayTests/AdapterSamples.swift Tests/DevRelayTests/WorkflowTests.swift -o "$temporary_directory/check-workflow"

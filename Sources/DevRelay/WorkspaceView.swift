@@ -470,6 +470,9 @@ private struct ConversationView: View {
     @State private var showTemplates = false
     // 分支附件一览（Slack / Linear 的文件浏览）：本分支发过的所有附件集中看。
     @State private var showAttachments = false
+    // 输入框高度（Slack / ChatGPT 的自适应输入框）：内容长了框跟着长高，
+    // 56 到 180 之间，超过 180 在框内滚动。
+    @State private var composerHeight: CGFloat = 56
 
     private var searchMatches: [RelayMessage] {
         ConversationSearch.matches(in: displayedMessages, query: searchText, text: messageText)
@@ -935,8 +938,7 @@ private struct ConversationView: View {
         let text = messageText(message)
         return VStack(alignment: .leading, spacing: 7) {
             if !text.isEmpty {
-                MarkdownMessageView(source: text, inverted: true)
-                    .equatable()
+                FoldableMessage(source: text, inverted: true)
             }
             SentAttachmentStrip(attachments: message.attachments ?? [], store: store)
             HStack(spacing: 10) {
@@ -985,8 +987,7 @@ private struct ConversationView: View {
 
     private func handoffMessage(_ message: RelayMessage, cardIDs: [UUID]) -> some View {
         VStack(alignment: .leading, spacing: 7) {
-            MarkdownMessageView(source: message.text)
-                .equatable()
+            FoldableMessage(source: message.text)
             SentAttachmentStrip(attachments: message.attachments ?? [], store: store)
             ForEach(cardIDs, id: \.self) { id in
                 if let card = project.cards.first(where: { $0.id == id }),
@@ -1049,6 +1050,39 @@ private struct ConversationView: View {
                     .relayAction()
                     .padding(.top, 3)
             }
+            // 快捷开场（Slack / ChatGPT 的新手引导）：新分支第一句话不知道从哪写起，
+            // 点一下建议就填进输入框，改几个字就能发；只是填文本，发送前仍由用户确认。
+            if !role.archived {
+                VStack(spacing: 8) {
+                    ForEach(ConversationStarters.suggestions(for: role.kind), id: \.self) { suggestion in
+                        Button {
+                            prompt = suggestion
+                            cursor = NSRange(location: suggestion.utf16.count, length: 0)
+                            focusRequest += 1
+                        } label: {
+                            HStack(spacing: 6) {
+                                Image(systemName: "sparkles")
+                                    .font(.system(size: 11, weight: .medium))
+                                    .accessibilityHidden(true)
+                                Text(suggestion)
+                                    .lineLimit(2)
+                                    .multilineTextAlignment(.leading)
+                            }
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(RelayPalette.ink)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 8)
+                            .frame(maxWidth: 460, alignment: .leading)
+                            .background(RelayPalette.pane, in: Capsule())
+                            .overlay { Capsule().strokeBorder(RelayPalette.line).allowsHitTesting(false) }
+                        }
+                        .buttonStyle(.plain)
+                        .help("点一下把这句填进输入框，改几个字就能发")
+                        .accessibilityLabel("试试：\(suggestion)")
+                    }
+                }
+                .padding(.top, 10)
+            }
         }
         .multilineTextAlignment(.center)
         .frame(maxWidth: .infinity)
@@ -1087,9 +1121,10 @@ private struct ConversationView: View {
                     text: $prompt, selection: $cursor, placeholder: "发给\(role.name)",
                     focusRequest: focusRequest, onCommand: handleCommand, onSubmit: sendPrompt,
                     acceptsEdits: !sendingAttachments, onFiles: addFiles, onImage: addImage,
-                    onDragTarget: { editorDragTarget = $0 }
+                    onDragTarget: { editorDragTarget = $0 },
+                    onHeight: { composerHeight = $0 }
                 )
-                .frame(height: 56)
+                .frame(height: composerHeight)
             }
             .padding(.horizontal, 13)
             .padding(.top, 11)
@@ -1537,6 +1572,30 @@ private struct ConversationView: View {
     }
 }
 
+/// 长消息折叠（Slack / ChatGPT 的长消息收起思路）：超过 1200 字的消息默认只看开头，
+/// 点“展开全文”再看完整内容；展开后可以再收起。展开状态按消息记，滚动时不丢。
+private struct FoldableMessage: View {
+    let source: String
+    var inverted = false
+    @State private var expanded = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            MarkdownMessageView(source: expanded || !MessageFold.needsFold(source)
+                                ? source : MessageFold.preview(source), inverted: inverted)
+                .equatable()
+            if MessageFold.needsFold(source) {
+                Button(expanded ? "收起" : "展开全文（共 \(source.count) 字）") { expanded.toggle() }
+                    .buttonStyle(.borderless)
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(inverted ? RelayPalette.paper.opacity(0.75) : RelayPalette.accent)
+                    .help(expanded ? "只看开头" : "查看完整消息")
+                    .accessibilityLabel(expanded ? "收起长消息" : "展开全文")
+            }
+        }
+    }
+}
+
 // AI 回复：复制按钮只在鼠标移到本条回复上或本条回复获得键盘焦点时显示，思路与工具调用可折叠查看。
 // 聚焦本条回复后按 ⌘C 复制整条回复（选中了文本时仍按系统行为复制选中部分）。
 // 最后一条 AI 回复旁有“重新生成”：用同一条口令再跑一次，不重复写用户消息。
@@ -1568,8 +1627,7 @@ struct AssistantMessage: View {
                         .foregroundStyle(RelayPalette.muted)
                         .accessibilityLabel("发送于 \(RelayTime.clockString(from: message.created))")
                 }
-                MarkdownMessageView(source: reply)
-                    .equatable()
+                FoldableMessage(source: reply)
                 if let activity = message.activity, !activity.isEmpty {
                     DisclosureGroup("思路与工具调用（\(activity.count)）") {
                         VStack(alignment: .leading, spacing: 3) {
@@ -1707,6 +1765,9 @@ private struct HandoffPane: View {
     @State private var filterStatus: CardFilterStatus = .all
     @State private var filterTarget: UUID?
     @State private var filterQuery = ""
+    // 按接收分支分组（Linear 的分组视图）：待处理卡多时按接收分支分段列出，
+    // 找某个分支的卡不用在整列里扫；分组在筛选之后做，只分筛出来的卡。
+    @State private var groupByTarget = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var awaiting: [RelayCard] {
@@ -1745,6 +1806,10 @@ private struct HandoffPane: View {
             )
             .padding(.horizontal, 16)
 
+            overdueBanner
+                .padding(.horizontal, 16)
+                .padding(.top, 10)
+
             filterBar
                 .padding(.horizontal, 16)
                 .padding(.top, 10)
@@ -1767,9 +1832,30 @@ private struct HandoffPane: View {
                         .padding(.vertical, 36)
                         .transition(reduceMotion ? .identity : .relayRise)
                     }
-                    ForEach(visible) { card in
-                        cardRow(card)
-                            .transition(reduceMotion ? .identity : .relayRise)
+                    if groupByTarget {
+                        ForEach(CardGrouping.groups(cards: visible)) { group in
+                            VStack(alignment: .leading, spacing: 9) {
+                                HStack(spacing: 6) {
+                                    Text(project.role(group.target)?.name ?? "接收分支")
+                                        .font(.system(size: 12, weight: .semibold))
+                                        .foregroundStyle(RelayPalette.muted)
+                                    Text("\(group.cards.count) 张")
+                                        .font(.system(size: 11, weight: .medium))
+                                        .foregroundStyle(RelayPalette.muted)
+                                }
+                                .padding(.horizontal, 4)
+                                .padding(.top, 4)
+                                ForEach(group.cards) { card in
+                                    cardRow(card)
+                                        .transition(reduceMotion ? .identity : .relayRise)
+                                }
+                            }
+                        }
+                    } else {
+                        ForEach(visible) { card in
+                            cardRow(card)
+                                .transition(reduceMotion ? .identity : .relayRise)
+                        }
                     }
                 }
                 .padding([.horizontal, .bottom], 16)
@@ -1779,6 +1865,35 @@ private struct HandoffPane: View {
         }
         .frame(maxHeight: .infinity, alignment: .topLeading)
         .background(RelayPalette.paper)
+    }
+
+    /// 超期提醒横幅（Linear / Todoist 的逾期提醒）：待确认里放超过一天的卡
+    /// 很可能是被漏掉了，在列表顶部提醒一次，点一下只看待确认；记录页不显示。
+    @ViewBuilder
+    private var overdueBanner: some View {
+        if !showingHistory, let summary = CardOverdue.summary(for: awaiting) {
+            Button { filterStatus = .pending } label: {
+                HStack(spacing: 7) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .font(.system(size: 11, weight: .semibold))
+                        .accessibilityHidden(true)
+                    Text(summary)
+                        .lineLimit(2)
+                        .multilineTextAlignment(.leading)
+                    Spacer(minLength: 4)
+                    Text("查看")
+                }
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(RelayPalette.warning)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(RelayPalette.warning.opacity(0.12), in: RoundedRectangle(cornerRadius: 12))
+            }
+            .buttonStyle(.plain)
+            .help("待确认卡放超过一天了，点一下只看待确认")
+            .accessibilityLabel("\(summary)，点一下只看待确认")
+        }
     }
 
     /// 筛选条：状态药丸（选中是实心墨色药丸，Grokbot 的单色点缀思路）、
@@ -1825,6 +1940,18 @@ private struct HandoffPane: View {
                     .foregroundStyle(RelayPalette.muted)
                 }
                 .menuStyle(.borderlessButton)
+                Button { groupByTarget.toggle() } label: {
+                    HStack(spacing: 3) {
+                        Image(systemName: groupByTarget ? "rectangle.3.group.fill" : "rectangle.3.group")
+                            .font(.system(size: 9, weight: .medium))
+                        Text("分组")
+                    }
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(groupByTarget ? RelayPalette.accent : RelayPalette.muted)
+                }
+                .buttonStyle(.plain)
+                .help("按接收分支分组显示交接卡")
+                .accessibilityLabel(groupByTarget ? "取消按接收分支分组" : "按接收分支分组")
             }
             HStack(spacing: 6) {
                 Image(systemName: "magnifyingglass")

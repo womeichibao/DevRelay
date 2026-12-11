@@ -13,6 +13,8 @@ struct ComposerTextView: NSViewRepresentable {
     let onFiles: ([URL]) -> Void
     let onImage: (Data, UTType) -> Void
     let onDragTarget: (Bool) -> Void
+    /// 内容高度变化时回调：输入框随内容在 56 到 180 之间长高，父视图据此改高度。
+    var onHeight: ((CGFloat) -> Void)? = nil
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
@@ -68,6 +70,8 @@ struct ComposerTextView: NSViewRepresentable {
                 editor.scrollRangeToVisible(selection)
             }
         }
+        // 程序改了文本（模板、引用、上箭头找回口令、清空）也要重算高度。
+        coordinator.publishHeight(editor)
         if focusRequest != previousFocus {
             DispatchQueue.main.async { [weak editor] in
                 guard let editor else { return }
@@ -163,6 +167,7 @@ struct ComposerTextView: NSViewRepresentable {
     final class Coordinator: NSObject, NSTextViewDelegate {
         var parent: ComposerTextView
         var updating = false
+        private var lastHeight: CGFloat = 56
 
         init(_ parent: ComposerTextView) { self.parent = parent }
 
@@ -170,6 +175,19 @@ struct ComposerTextView: NSViewRepresentable {
             guard !updating, let editor = notification.object as? NSTextView else { return }
             parent.text = editor.string
             publishSelection(editor)
+            publishHeight(editor)
+        }
+
+        /// 按内容算输入框高度：太矮写长口令憋屈，太高又挤占对话区，
+        /// 56 到 180 之间自适应，超过 180 在框内滚动。高度没变时不回调，
+        /// 免得父视图反复重算、和 SwiftUI 的布局来回推。
+        func publishHeight(_ editor: NSTextView) {
+            guard let layout = editor.layoutManager, let container = editor.textContainer else { return }
+            layout.ensureLayout(for: container)
+            let height = min(max(layout.usedRect(for: container).height, 56), 180)
+            guard abs(height - lastHeight) > 0.5 else { return }
+            lastHeight = height
+            parent.onHeight?(height)
         }
 
         func textViewDidChangeSelection(_ notification: Notification) {
