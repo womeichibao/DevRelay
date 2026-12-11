@@ -4,6 +4,16 @@ import Foundation
 /// 返回匹配的消息，上下键在匹配之间跳转。匹配逻辑是纯函数，方便测试；
 /// 滚动到某条消息和高亮由 ConversationView 用 ScrollViewReader 做。
 enum ConversationSearch {
+    /// 搜索选项（VS Code / Xcode 的搜索选项思路）：搜代码里的标识符时，
+    /// “Card” 和 “card” 是两个东西，“卡” 不该命中 “卡片”；默认两个
+    /// 选项都关着，和以前的行为完全一致，老的搜索不用重新学。
+    struct Options: Equatable, Sendable {
+        /// 区分大小写：关着时 “Card” 也能找到 “card”。
+        var caseSensitive = false
+        /// 全词匹配：开着时只找独立成词的命中，“卡” 不命中 “卡片”。
+        var wholeWord = false
+    }
+
     /// 搜附件名用的正文：正文后面拼上附件名——只记得文件名、不记得正文
     /// 写了什么时也能找到；复制和引用仍用原正文，不把文件名拼进去。
     /// 全局搜索搜附件是第二十二轮做的，对话内 ⌘F 当时只搜正文，这里补齐。
@@ -15,10 +25,42 @@ enum ConversationSearch {
 
     /// 返回按对话顺序排列的匹配消息。query 为空时返回空数组。
     static func matches(in messages: [RelayMessage], query: String,
-                        text: (RelayMessage) -> String) -> [RelayMessage] {
-        let needle = query.trimmed.lowercased()
+                        text: (RelayMessage) -> String, options: Options = Options()) -> [RelayMessage] {
+        let needle = query.trimmed
         guard !needle.isEmpty else { return [] }
-        return messages.filter { text($0).lowercased().contains(needle) }
+        if options.wholeWord {
+            return messages.filter { containsWholeWord(text($0), needle: needle,
+                                                      caseSensitive: options.caseSensitive) }
+        }
+        if options.caseSensitive {
+            return messages.filter { text($0).contains(needle) }
+        }
+        let lower = needle.lowercased()
+        return messages.filter { text($0).lowercased().contains(lower) }
+    }
+
+    /// 全词命中：针的左右两边都不是“词字符”（字母、数字、下划线）才算；
+    /// 中文没有空格分词，“卡” 在 “卡片” 里左右挨着汉字，按词字符算，
+    /// 所以全词匹配时不命中。大小写不敏感时先统一小写再比——小写可能
+    /// 改变极少数非常规字符的长度（如土耳其语 İ），和第十八轮的命中
+    /// 高亮是同一个取舍，这里不另外处理。
+    static func containsWholeWord(_ text: String, needle: String, caseSensitive: Bool) -> Bool {
+        guard !needle.isEmpty else { return false }
+        let hay = caseSensitive ? text : text.lowercased()
+        let target = caseSensitive ? needle : needle.lowercased()
+        var searchFrom = hay.startIndex
+        while let range = hay.range(of: target, range: searchFrom..<hay.endIndex) {
+            let beforeOK = range.lowerBound == hay.startIndex
+                || !isWordCharacter(hay[hay.index(before: range.lowerBound)])
+            let afterOK = range.upperBound == hay.endIndex || !isWordCharacter(hay[range.upperBound])
+            if beforeOK && afterOK { return true }
+            searchFrom = hay.index(after: range.lowerBound)
+        }
+        return false
+    }
+
+    private static func isWordCharacter(_ character: Character) -> Bool {
+        character.isLetter || character.isNumber || character == "_"
     }
 
     /// 下一个匹配下标，越过末尾回到开头。

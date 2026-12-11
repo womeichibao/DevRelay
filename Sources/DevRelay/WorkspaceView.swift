@@ -908,6 +908,9 @@ private struct ConversationView: View {
     @State private var searching = false
     @State private var searchText = ""
     @State private var matchIndex = 0
+    // 对话内搜索选项：区分大小写 / 全词匹配，默认都关着，和以前的行为一致。
+    @State private var searchCaseSensitive = false
+    @State private var searchWholeWord = false
     // 跳转目标高亮：全局搜索、未读分隔线、按日期跳转、附件定位跳过来时，
     // 只滚到那条消息还不够，长对话里一眼找不到它；⌘F 的当前匹配有淡色底，
     // 跳过来的目标也一样给三秒淡色底，找得到再消失。
@@ -926,9 +929,14 @@ private struct ConversationView: View {
     @State private var composerHeight: CGFloat = 56
     // 复制对话全文后的“已复制”提示：点一下就变，两秒后恢复，别一直占着按钮。
     @State private var copiedConversation = false
+    // 输入框 Markdown 预览：口令里常带代码块和列表，发出前看一眼渲染效果，
+    // 围栏没闭合、列表缩进错了一眼看到；预览时只读，发送按钮照常能用。
+    @State private var showingComposerPreview = false
 
     private var searchMatches: [RelayMessage] {
-        ConversationSearch.matches(in: displayedMessages, query: searchText, text: searchableMessageText)
+        ConversationSearch.matches(in: displayedMessages, query: searchText, text: searchableMessageText,
+                                   options: ConversationSearch.Options(caseSensitive: searchCaseSensitive,
+                                                                       wholeWord: searchWholeWord))
     }
 
     /// 对话内搜索用的正文：正文加附件名；复制和引用仍用 messageText，
@@ -1146,6 +1154,13 @@ private struct ConversationView: View {
                 // 一条收藏都没有时不给入口，免得导个空文件。
                 Button("导出收藏的消息为 Markdown…") { exportStarred() }
                     .disabled(!messages.contains(where: \.starred))
+                // 导出当前筛选（Notion / ChatGPT 的筛选后导出思路）：按发言人
+                // 筛了只看 AI 回复、或开了只看收藏时，整段导出会把筛掉的也带
+                // 上；筛着的时候多一个入口，只导屏幕上这几条。没筛选时不显示。
+                if speakerFilter != .all || showingStarredOnly {
+                    Button("导出当前筛选（\(displayedMessages.count) 条）为 Markdown…") { exportFiltered() }
+                        .disabled(displayedMessages.isEmpty)
+                }
             } label: {
                 Label("导出对话", systemImage: "square.and.arrow.up").labelStyle(.iconOnly)
             }
@@ -1435,6 +1450,31 @@ private struct ConversationView: View {
                     .font(.system(size: 11, weight: .medium))
                     .foregroundStyle(RelayPalette.muted)
                     .monospacedDigit()
+                // 搜索选项（VS Code / Xcode 的搜索选项思路）：搜代码标识符时
+                // “Card” 和 “card” 是两个东西，“卡” 不该命中 “卡片”；两个
+                // 开关都关着时和以前的行为一致。切选项后匹配变了，从第一条重数。
+                Button { searchCaseSensitive.toggle() } label: {
+                    Text("Aa")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(searchCaseSensitive ? RelayPalette.paper : RelayPalette.muted)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 3)
+                        .background(searchCaseSensitive ? RelayPalette.ink : Color.clear, in: Capsule())
+                }
+                .buttonStyle(.plain)
+                .help("区分大小写")
+                .accessibilityLabel("区分大小写")
+                Button { searchWholeWord.toggle() } label: {
+                    Text("全词")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(searchWholeWord ? RelayPalette.paper : RelayPalette.muted)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 3)
+                        .background(searchWholeWord ? RelayPalette.ink : Color.clear, in: Capsule())
+                }
+                .buttonStyle(.plain)
+                .help("全词匹配：只找独立成词的命中")
+                .accessibilityLabel("全词匹配")
                 Button { jumpToMatch(proxy: proxy, direction: -1) } label: {
                     Label("上一个匹配", systemImage: "chevron.up").labelStyle(.iconOnly)
                 }
@@ -1463,6 +1503,9 @@ private struct ConversationView: View {
         .padding(.horizontal, 18)
         .padding(.top, 10)
         .onAppear { searchFocused = true }
+        // 切搜索选项后匹配变了，从第一条重数，和改搜索词是同一条路。
+        .onChange(of: searchCaseSensitive) { _, _ in matchIndex = 0 }
+        .onChange(of: searchWholeWord) { _, _ in matchIndex = 0 }
     }
 
     private func jumpToMatch(proxy: ScrollViewProxy, direction: Int) {
@@ -1566,6 +1609,29 @@ private struct ConversationView: View {
         guard panel.runModal() == .OK, let url = panel.url else { return }
         do {
             try payload.write(to: url, options: .atomic)
+        } catch {
+            store.errorMessage = "导出失败：\(error.localizedDescription)"
+        }
+    }
+
+    /// 只导出当前筛选的消息：和只导出收藏同一份路子，只是消息先按屏幕上
+    /// 的筛选（发言人 / 只看收藏）筛过一遍；交接卡不跟进去，筛出来的
+    /// 内容本身就是要发给别人看的那几条。
+    private func exportFiltered() {
+        let filtered = displayedMessages
+        guard !filtered.isEmpty else { return }
+        let text = ConversationExport.markdown(projectName: project.name, role: role,
+                                               messages: filtered, displayText: messageText,
+                                               cards: [],
+                                               roleName: { project.role($0)?.name ?? "" })
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = ConversationExport.filename(base: "\(project.name)-\(role.name)-筛选",
+                                                                fileExtension: "md")
+        panel.allowedContentTypes = [UTType(filenameExtension: "md") ?? .plainText]
+        panel.canCreateDirectories = true
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            try text.write(to: url, atomically: true, encoding: .utf8)
         } catch {
             store.errorMessage = "导出失败：\(error.localizedDescription)"
         }
@@ -1798,11 +1864,11 @@ private struct ConversationView: View {
         // 任何角色的 @提及都由当前 AI 先理解再生成待确认卡。
         let aiMediatedHandoff = preparesCards
         return VStack(alignment: .leading, spacing: 5) {
-            if let slash = activeSlash, !sendingAttachments {
+            if let slash = activeSlash, !sendingAttachments, !showingComposerPreview {
                 slashSuggestions(slash.commands, range: slash.range)
                     .padding([.horizontal, .top], 10)
             }
-            if let query = activeMention, !sendingAttachments {
+            if let query = activeMention, !sendingAttachments, !showingComposerPreview {
                 mentionSuggestions(query)
                     .padding([.horizontal, .top], 10)
             }
@@ -1872,21 +1938,39 @@ private struct ConversationView: View {
                     .padding(.top, 9)
             }
             ZStack(alignment: .topLeading) {
-                if prompt.isEmpty {
-                    Text("发给\(role.name)…")
-                        .font(.system(size: 14))
-                        .foregroundStyle(RelayPalette.muted)
-                        .allowsHitTesting(false)
-                        .accessibilityHidden(true)
+                if showingComposerPreview {
+                    // 预览（GitHub 评论框的预览思路）：只读渲染，点“编辑”或
+                    // 预览按钮回到输入框；空输入框没东西可看，直接显示占位文案。
+                    if prompt.trimmed.isEmpty {
+                        Text("发给\(role.name)…")
+                            .font(.system(size: 14))
+                            .foregroundStyle(RelayPalette.muted)
+                            .allowsHitTesting(false)
+                            .accessibilityHidden(true)
+                    } else {
+                        ScrollView {
+                            MarkdownMessageView(source: prompt)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                        .frame(height: composerHeight)
+                    }
+                } else {
+                    if prompt.isEmpty {
+                        Text("发给\(role.name)…")
+                            .font(.system(size: 14))
+                            .foregroundStyle(RelayPalette.muted)
+                            .allowsHitTesting(false)
+                            .accessibilityHidden(true)
+                    }
+                    ComposerTextView(
+                        text: $prompt, selection: $cursor, placeholder: "发给\(role.name)",
+                        focusRequest: focusRequest, onCommand: handleCommand, onSubmit: sendPrompt,
+                        acceptsEdits: !sendingAttachments, onFiles: addFiles, onImage: addImage,
+                        onDragTarget: { editorDragTarget = $0 },
+                        onHeight: { composerHeight = $0 }
+                    )
+                    .frame(height: composerHeight)
                 }
-                ComposerTextView(
-                    text: $prompt, selection: $cursor, placeholder: "发给\(role.name)",
-                    focusRequest: focusRequest, onCommand: handleCommand, onSubmit: sendPrompt,
-                    acceptsEdits: !sendingAttachments, onFiles: addFiles, onImage: addImage,
-                    onDragTarget: { editorDragTarget = $0 },
-                    onHeight: { composerHeight = $0 }
-                )
-                .frame(height: composerHeight)
             }
             .padding(.horizontal, 13)
             .padding(.top, 11)
@@ -1927,6 +2011,18 @@ private struct ConversationView: View {
                         .accessibilityLabel("正在添加附件")
                         .help("正在读取附件")
                 }
+                // Markdown 预览开关（GitHub 评论框的预览思路）：口令里的代码块
+                // 和列表发出前看一眼渲染效果；预览时只读，发送按钮照常能用。
+                Button { showingComposerPreview.toggle() } label: {
+                    Label(showingComposerPreview ? "编辑" : "预览",
+                          systemImage: showingComposerPreview ? "pencil" : "eye")
+                        .font(.system(size: 12, weight: .medium))
+                }
+                .buttonStyle(.borderless)
+                .foregroundStyle(showingComposerPreview ? RelayPalette.accent : RelayPalette.muted)
+                .disabled(sendingAttachments)
+                .help(showingComposerPreview ? "回到编辑输入框" : "预览口令的 Markdown 渲染效果")
+                .accessibilityLabel(showingComposerPreview ? "回到编辑" : "预览 Markdown")
                 quickModelMenu
                 Button(action: sendPrompt) {
                     Label(store.isRunning(role.id) ? "排队发送" : (preparesCards ? "让 AI 生成交接" : "发送"),
