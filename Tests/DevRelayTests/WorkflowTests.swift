@@ -1669,7 +1669,10 @@ struct WorkflowTests {
         let markdown = ConversationExport.markdown(projectName: project.name, role: role,
                                                    messages: messages, displayText: \.text)
         try check(markdown.contains("引用：先定接口\n"))
-        try check(!markdown.contains("第二行再说"))
+        // 引用行只取原文首行：原文自己的正文照样整段导出（所以整份
+        // 文件里仍有“第二行再说”），引用行后面直接是回复正文。
+        try check(!markdown.contains("引用：先定接口\n第二行再说"))
+        try check(markdown.contains("引用：先定接口\n收到"))
         let text = ConversationExport.plainText(projectName: project.name, role: role,
                                                 messages: messages, displayText: \.text)
         try check(text.contains("引用：先定接口\n"))
