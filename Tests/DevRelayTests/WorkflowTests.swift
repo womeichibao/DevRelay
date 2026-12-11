@@ -2946,6 +2946,9 @@ struct WorkflowTests {
         developer.model = "gpt-5"
         developer.instructions = "自定义提示词"
         developer.note = "负责登录"
+        // 新建 store 的模型目录是空的，saveRole 改模型时会校验目录里的模型，
+        // 先把 gpt-5 登记进去，不然 saveRole 报“当前模型已从模型配置移除”。
+        try store.saveNativeModels(["gpt-5"], for: .codex)
         try check(store.saveRole(developer))
         try check(store.duplicateRole(developer.id))
         let copy = try require(store.project?.roles.first { $0.name == "开发 副本" })
