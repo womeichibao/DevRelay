@@ -64,6 +64,7 @@ struct WorkflowTests {
         try tests.oldRelayDataDecodesWithoutNewFields()
         try tests.conversationExportMarksStarred()
         try tests.conversationExportIncludesTimestamps()
+        try tests.conversationExportFilenameHasDate()
         try tests.turnElapsedStrings()
         try tests.keyboardShortcutsList()
         try tests.promptTemplatesSaveDeleteAndInsert()
@@ -84,6 +85,7 @@ struct WorkflowTests {
         try tests.messageFoldPreviewHardCutsLongParagraph()
         try tests.messageFoldPreviewClosesCodeFence()
         try tests.cardOverdueCountsPendingOlderThanADay()
+        try tests.cardOverdueFlagsSingleCard()
         try tests.cardGroupingGroupsByTargetInOrder()
         try tests.cardGroupingGroupsByStatusInOrder()
         try tests.adapterDiagnosticsKeepsRecentEntries()
@@ -147,6 +149,7 @@ struct WorkflowTests {
         try tests.roleNamingCopyNameIsUnique()
         try tests.duplicateRoleCopiesSettingsAndStartsFresh()
         try tests.attachmentSizeFormatsBytes()
+        try tests.attachmentPreviewCaptionShowsNameAndSize()
         try tests.attachmentSizeDecodesFromOldData()
         try tests.attachmentDraftRecordsSize()
         try tests.conversationSearchMatchesAttachmentFilename()
@@ -156,6 +159,7 @@ struct WorkflowTests {
         try tests.conversationExportProjectMarkdown()
         try tests.cardNoteDecodesFromOldDataAndSaves()
         try tests.scrollShortcutsAreListed()
+        try tests.findShortcutsAreListed()
         try tests.roleConfigTextSummarizesSettings()
         try tests.roleConfigTextFilenameSanitizesName()
         try tests.connectionTestBuildsPingRequestAndParsesReply()
@@ -176,7 +180,7 @@ struct WorkflowTests {
         try tests.roleLastMessageAgoText()
         try tests.globalSearchSortsNewestFirst()
         try tests.claudeSessionsCarryLastActive()
-        print("工作流、模型、项目设置、附件与 Markdown 171 项检查通过。")
+        print("工作流、模型、项目设置、附件与 Markdown 175 项检查通过。")
     }
 
     func routesApprovedTaskAndResult() async throws {
@@ -2060,6 +2064,23 @@ struct WorkflowTests {
         try check(summary.contains("已等 1 天"))
     }
 
+    func cardOverdueFlagsSingleCard() throws {
+        // 单张卡是否超期：待处理总览的行和交接面板的卡片行共用这一条线；
+        // 刚放的待确认不算，已发送的放再久也不算。
+        let now = Date()
+        let source = UUID()
+        let target = UUID()
+        let old = RelayCard(source: source, target: target, title: "老", brief: "老",
+                            status: .pending, created: now.addingTimeInterval(-90000))
+        let fresh = RelayCard(source: source, target: target, title: "新", brief: "新",
+                              status: .pending, created: now.addingTimeInterval(-3600))
+        let sent = RelayCard(source: source, target: target, title: "已发", brief: "已发",
+                             status: .sent, created: now.addingTimeInterval(-200000))
+        try check(CardOverdue.isOverdue(old, now: now) == true)
+        try check(CardOverdue.isOverdue(fresh, now: now) == false)
+        try check(CardOverdue.isOverdue(sent, now: now) == false)
+    }
+
     func cardGroupingGroupsByTargetInOrder() throws {
         // 按接收分支分组：分组顺序按卡片首次出现的接收分支排，组内保持原有顺序。
         let source = UUID()
@@ -2241,6 +2262,20 @@ struct WorkflowTests {
         let iso = ISO8601DateFormatter()
         try check(iso.date(from: decoded.messages[0].created) == date(10, 9, 30))
         try check(iso.date(from: decoded.messages[2].created) == date(11, 10, 0))
+    }
+
+    func conversationExportFilenameHasDate() throws {
+        // 导出文件名带日期：同一天导两次不撞名字；/ \\ : 换成 -；
+        // 空名字给个“导出”；后缀跟着导出格式走。
+        let day = Calendar.current.date(from: DateComponents(year: 2026, month: 12, day: 12))!
+        try check(ConversationExport.filename(base: "示例-开发", fileExtension: "md", date: day)
+                  == "示例-开发-20261212.md")
+        try check(ConversationExport.filename(base: "开发/登录:测试", fileExtension: "json", date: day)
+                  == "开发-登录-测试-20261212.json")
+        try check(ConversationExport.filename(base: "  ", fileExtension: "md", date: day)
+                  == "导出-20261212.md")
+        try check(ConversationExport.filename(base: "示例-开发-收藏", fileExtension: "md", date: day)
+                  == "示例-开发-收藏-20261212.md")
     }
 
     func turnElapsedStrings() throws {
@@ -3427,6 +3462,14 @@ struct WorkflowTests {
         try check(AttachmentSize.string(bytes: 2500000) == "2.4 MB")
     }
 
+    func attachmentPreviewCaptionShowsNameAndSize() throws {
+        // 大图预览的标题行：名字加大小，同名文件分得清；旧数据没有大小时
+        // 只写名字，不编造。
+        try check(AttachmentSize.previewCaption(name: "截图.png", size: 2048) == "截图.png · 2 KB")
+        try check(AttachmentSize.previewCaption(name: "截图.png", size: nil) == "截图.png")
+        try check(AttachmentSize.previewCaption(name: "流程图.png", size: 2500000) == "流程图.png · 2.4 MB")
+    }
+
     func attachmentSizeDecodesFromOldData() throws {
         // 旧数据没有 size 字段：解码为 nil，不显示、不编造；有 size 时照常读出来。
         let old = "{\"name\":\"a.pdf\",\"isImage\":false}".data(using: .utf8)!
@@ -3673,6 +3716,13 @@ struct WorkflowTests {
         let shortcuts = KeyboardShortcuts.all
         try check(shortcuts.contains { $0.id == "scroll-top" && $0.keys == "⌘↑" })
         try check(shortcuts.contains { $0.id == "scroll-bottom" && $0.keys == "⌘↓" })
+    }
+
+    func findShortcutsAreListed() throws {
+        // ⌘G / ⇧⌘G 查找下一个/上一个匹配登记在快捷键一览里，查得到才等于有。
+        let shortcuts = KeyboardShortcuts.all
+        try check(shortcuts.contains { $0.id == "find-next" && $0.keys == "⌘G" })
+        try check(shortcuts.contains { $0.id == "find-previous" && $0.keys == "⇧⌘G" })
     }
 
     func roleConfigTextSummarizesSettings() throws {
