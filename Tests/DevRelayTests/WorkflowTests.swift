@@ -116,6 +116,10 @@ struct WorkflowTests {
         try tests.jumpToCardSelectsTargetAndClosesSearch()
         try tests.conversationExportIncludesAttachmentList()
         try tests.modelAvailabilityWarnsWhenDisabledOrRemoved()
+        try tests.pendingOverviewGroupsPendingAcrossProjects()
+        try tests.pendingOverviewJumpSwitchesProjectAndOpensCard()
+        try tests.cardGroupingSortsOldestAndNewestFirst()
+        try await tests.cancelCurrentTurnStopsRunningTurn()
         print("工作流、模型、项目设置、附件与 Markdown 106 项检查通过。")
     }
 
@@ -1880,6 +1884,8 @@ struct WorkflowTests {
         try check(Set(items.map(\.id)).count == items.count)
         try check(items.contains { $0.keys == "⌘F" && $0.action.contains("搜索") })
         try check(items.contains { $0.keys == "⌘K" && $0.action.contains("切换") })
+        try check(items.contains { $0.keys == "⌘." && $0.action.contains("停止") })
+        try check(items.contains { $0.keys == "⌘⇧T" && $0.action.contains("待确认") })
     }
 
     func projectAdjacentIndexWrapsAround() throws {
@@ -2550,6 +2556,105 @@ struct WorkflowTests {
                                                 messages: [RelayMessage(isUser: true, text: "你好")],
                                                 displayText: \.text)
         try check(!empty.contains("附件清单"))
+    }
+
+    func pendingOverviewGroupsPendingAcrossProjects() throws {
+        // 待处理总览：只汇总待确认的卡，执行中的不算；项目按列表顺序，
+        // 卡按最老优先；没有待确认的项目不成组；总数跨项目累加。
+        let now = Date()
+        let dev = UUID()
+        var first = RelayProject(name: "甲", directory: "/tmp/a")
+        first.cards = [
+            RelayCard(source: UUID(), target: dev, title: "新卡", brief: "新", status: .pending,
+                      created: now.addingTimeInterval(-3600)),
+            RelayCard(source: UUID(), target: dev, title: "老卡", brief: "老", status: .pending,
+                      created: now.addingTimeInterval(-2 * 86400)),
+            RelayCard(source: UUID(), target: dev, title: "执行中", brief: "跑", status: .sending,
+                      created: now.addingTimeInterval(-3 * 86400)),
+        ]
+        var second = RelayProject(name: "乙", directory: "/tmp/b")
+        second.cards = [RelayCard(source: UUID(), target: dev, title: "乙的卡", brief: "乙",
+                                  status: .pending, created: now)]
+        let third = RelayProject(name: "丙", directory: "/tmp/c")
+        let groups = PendingOverview.groups(projects: [first, second, third])
+        try check(groups.count == 2)
+        try check(groups.map(\.project.name) == ["甲", "乙"])
+        try check(groups[0].cards.map(\.title) == ["老卡", "新卡"])
+        try check(groups[1].cards.map(\.title) == ["乙的卡"])
+        try check(PendingOverview.totalPending(in: [first, second, third]) == 3)
+        try check(PendingOverview.totalPending(in: [third]) == 0)
+    }
+
+    func pendingOverviewJumpSwitchesProjectAndOpensCard() throws {
+        // 总览里跳到某张卡：先切到它所在的项目、再切到接收分支，记下要打开的卡，
+        // 关掉总览面板；卡片详情由工作台在面板关掉后弹出来。
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let storage = directory.appending(path: "local.json")
+        let store = RelayStore(dataURL: storage) { _, _, _, _, _ in AgentReply(text: "已核对。") }
+        store.addProject(name: "甲", directory: directory.path)
+        let dirB = directory.appending(path: "b")
+        try FileManager.default.createDirectory(at: dirB, withIntermediateDirectories: true)
+        store.addProject(name: "乙", directory: dirB.path)
+        let projectB = try require(store.project)
+        let business = try require(projectB.business)
+        let developer = try require(projectB.roles.first { $0.kind == .developer })
+        store.saveCard(RelayCard(source: business.id, target: developer.id,
+                                 title: "实现登录", brief: "按 PRD 做登录表单"))
+        let card = try require(store.project?.cards.first)
+        store.showPendingOverview = true
+        store.jumpToCard(card.id, in: projectB.id, to: developer.id)
+        try check(store.selectedProjectID == projectB.id)
+        try check(store.selectedRoleID == developer.id)
+        try check(store.pendingCardJump == card.id)
+        try check(!store.showPendingOverview)
+    }
+
+    func cardGroupingSortsOldestAndNewestFirst() throws {
+        // 交接卡排序：默认最老优先、先来先办；切到最新优先时顺序反过来。
+        let now = Date()
+        let cards = [
+            RelayCard(source: UUID(), target: UUID(), title: "中", brief: "中",
+                      created: now.addingTimeInterval(-86400)),
+            RelayCard(source: UUID(), target: UUID(), title: "老", brief: "老",
+                      created: now.addingTimeInterval(-2 * 86400)),
+            RelayCard(source: UUID(), target: UUID(), title: "新", brief: "新", created: now),
+        ]
+        try check(CardGrouping.sorted(cards: cards, order: .oldestFirst).map(\.title) == ["老", "中", "新"])
+        try check(CardGrouping.sorted(cards: cards, order: .newestFirst).map(\.title) == ["新", "中", "老"])
+    }
+
+    func cancelCurrentTurnStopsRunningTurn() async throws {
+        // ⌘. 停止当前轮次：正在执行的轮次停下来，没在执行时什么都不做；
+        // 停完可以继续发送。
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let attempts = Attempts()
+        let store = RelayStore(dataURL: directory.appending(path: "local.json")) { _, _, _, _, context in
+            if await attempts.next() > 1 { return AgentReply(text: "第二条已收到。") }
+            for _ in 0..<600 {
+                if context.cancellation.isCancelled || Task.isCancelled { throw CancellationError() }
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            return AgentReply(text: "不该出现。")
+        }
+        store.addProject(name: "示例", directory: directory.path)
+        let role = try require(store.role)
+        // 没在执行时点停止：什么都不做，也不报错。
+        store.cancelCurrentTurn()
+        try check(!store.isRunning(role.id))
+        try check(store.send("慢慢写"))
+        try await Task.sleep(for: .milliseconds(50))
+        try check(store.isRunning(role.id))
+        store.cancelCurrentTurn()
+        try await waitForTurns(store)
+        try check(!store.isRunning(role.id))
+        try check(store.role?.messages.count == 1)
+        try check(store.role?.messages.first?.isUser == true)
+        try check(store.send("再发一条"))
+        try await waitForTurns(store)
+        try check(store.role?.messages.count == 3)
+        try check(store.role?.messages.last?.text == "第二条已收到。")
     }
 
     func modelAvailabilityWarnsWhenDisabledOrRemoved() throws {
