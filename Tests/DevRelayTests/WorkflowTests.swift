@@ -154,7 +154,12 @@ struct WorkflowTests {
         try tests.handoffPaneTogglePersistsInUserDefaults()
         try tests.turnLogKeepsOnlyRecentTen()
         try await tests.recentTurnsRecordSuccessAndFailure()
-        print("工作流、模型、项目设置、附件与 Markdown 149 项检查通过。")
+        try tests.modelMenuChoicesListCurrentProviderModels()
+        try tests.modelMenuChoicesForCompatibleListsConnections()
+        try tests.modelMenuSwitchModelUpdatesRole()
+        try tests.clearAttachmentsRemovesAllDrafts()
+        try await tests.quickActionCancelFailedCard()
+        print("工作流、模型、项目设置、附件与 Markdown 154 项检查通过。")
     }
 
     func routesApprovedTaskAndResult() async throws {
@@ -568,6 +573,25 @@ struct WorkflowTests {
         let attachment = try require(reopened.role?.messages.first?.attachments?.first)
         let saved = try require(reopened.attachmentURL(attachment))
         try check(try String(contentsOf: saved, encoding: .utf8) == request.contents.first)
+    }
+
+    func clearAttachmentsRemovesAllDrafts() throws {
+        // 草稿附件一键清空：贴了两张以上时点“全部移除”，草稿全清掉；
+        // 别的分支的草稿不受影响。
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let storage = directory.appending(path: "local.json")
+        let store = RelayStore(dataURL: storage) { _, _, _, _, _ in AgentReply(text: "收到。") }
+        store.addProject(name: "样本项目", directory: directory.path)
+        let business = try require(store.project?.business)
+        let developer = try require(store.project?.roles.first { $0.kind == .developer })
+        try store.addAttachment(to: business.id) { try AttachmentDraft(name: "a.txt", data: Data("a".utf8)) }
+        try store.addAttachment(to: business.id) { try AttachmentDraft(name: "b.txt", data: Data("b".utf8)) }
+        try store.addAttachment(to: developer.id) { try AttachmentDraft(name: "c.txt", data: Data("c".utf8)) }
+        try check(store.attachmentDrafts[business.id]?.count == 2)
+        store.clearAttachments(for: business.id)
+        try check(store.attachmentDrafts[business.id] == nil)
+        try check(store.attachmentDrafts[developer.id]?.count == 1)
     }
 
     func attachesFilesToAMentionUntilApproval() async throws {
@@ -1505,6 +1529,26 @@ struct WorkflowTests {
         try check(cancelled.status == .cancelled)
         try check(cancelled.updated != nil)
         try check(cancelled.updated ?? .distantPast >= cancelled.created)
+    }
+
+    func quickActionCancelFailedCard() async throws {
+        // 右键快捷撤销：派单轮次失败后卡片是 .failed，之前只能点开详情撤销；
+        // 现在列表右键就能撤销，失败的卡不用再进详情。
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let storage = directory.appending(path: "local.json")
+        let store = RelayStore(dataURL: storage) { _, _, _, _, _ in throw RelayError("模拟失败。") }
+        store.addProject(name: "样本项目", directory: directory.path)
+        let business = try require(store.project?.business)
+        let developer = try require(store.project?.roles.first { $0.kind == .developer })
+        let card = RelayCard(source: business.id, target: developer.id, title: "核对", brief: "核对一下")
+        store.saveCard(card)
+        let saved = try require(store.project?.cards.first)
+        store.confirmCard(saved.id)
+        try await waitForTurns(store)
+        try check(store.project?.cards.first?.status == .failed)
+        store.cancelCard(saved.id)
+        try check(store.project?.cards.first?.status == .cancelled)
     }
 
     func composerDraftsSurviveRestart() throws {
@@ -2587,6 +2631,28 @@ struct WorkflowTests {
         try check(ModelCycle.next(choices: Array(choices.prefix(1)), current: ModelSelection(model: "a"))?.title == "a")
     }
 
+    func modelMenuChoicesListCurrentProviderModels() throws {
+        // 模型菜单直接选模型：菜单列的是当前提供方的可用模型，当前用的那一项
+        // 能对上 ModelSelection，点它就走 switchModel；没登记模型时只剩默认项。
+        let catalog = ModelCatalog(nativeModels: ["codex": ["gpt-5", "gpt-5-mini"]])
+        try check(catalog.choices(for: .codex).map(\.selection) == [
+            ModelSelection(), ModelSelection(model: "gpt-5"), ModelSelection(model: "gpt-5-mini"),
+        ])
+        try check(ModelCatalog().choices(for: .codex).map(\.selection) == [ModelSelection()])
+    }
+
+    func modelMenuChoicesForCompatibleListsConnections() throws {
+        // 自配模型按接入列出：每个接入的已启用模型都是一项，标题里带接入名。
+        let connection = ModelConnection(
+            name: "测试网关", endpoint: "http://127.0.0.1:8081/v1",
+            discoveredModels: ["model-a", "model-b"], enabledModels: ["model-a"])
+        let catalog = ModelCatalog(connections: [connection])
+        let choices = catalog.choices(for: .compatible)
+        try check(choices.count == 1)
+        try check(choices.first?.title == "model-a · 测试网关")
+        try check(choices.first?.selection == ModelSelection(connectionID: connection.id, model: "model-a"))
+    }
+
     func cycleModelMovesToNextModel() throws {
         // ⌘⌥M 在店里循环切模型：model-a → model-b → 绕回 model-a。
         let directory = try fixture()
@@ -2608,6 +2674,23 @@ struct WorkflowTests {
         try check(store.role?.model == "model-b")
         store.cycleModel()
         try check(store.role?.model == "model-a")
+    }
+
+    func modelMenuSwitchModelUpdatesRole() throws {
+        // 菜单点选模型走 switchModel：换到已登记的第二个模型，分支的模型和
+        // 选择一起变；再点当前正在用的那一项，什么都不变。
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let storage = directory.appending(path: "local.json")
+        let store = RelayStore(dataURL: storage) { _, _, _, _, _ in AgentReply(text: "收到。") }
+        store.addProject(name: "样本项目", directory: directory.path)
+        let role = try require(store.role)
+        try store.saveNativeModels(["gpt-5", "gpt-5-mini"], for: .codex)
+        store.switchModel(ModelSelection(model: "gpt-5-mini"), for: role.id)
+        try check(store.role?.model == "gpt-5-mini")
+        try check(store.role?.modelSelection == ModelSelection(model: "gpt-5-mini"))
+        store.switchModel(ModelSelection(model: "gpt-5-mini"), for: role.id)
+        try check(store.role?.model == "gpt-5-mini")
     }
 
     func turnStatsRecordsAverageAndLongest() throws {
