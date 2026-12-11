@@ -261,9 +261,9 @@ struct WorkflowTests {
                 return AgentReply(text: "请补充要交给所提及会话的内容。")
             }
             let fixerID = try require(prompt.split(separator: "\n")
-                .first { $0.hasSuffix("：改 Bug") }?.split(separator: " ").last?.split(separator: "：").first)
+                .first { $0.hasSuffix("：改 Bug") }?.dropFirst(2).split(separator: "：").first)
             let testerID = try require(prompt.split(separator: "\n")
-                .first { $0.hasSuffix("：测试") }?.split(separator: " ").last?.split(separator: "：").first)
+                .first { $0.hasSuffix("：测试") }?.dropFirst(2).split(separator: "：").first)
             return AgentReply(text: """
                 已确认要核对退款规则。
                 <relay_tasks>
