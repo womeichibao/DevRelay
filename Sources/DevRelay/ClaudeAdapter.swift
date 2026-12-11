@@ -222,7 +222,8 @@ enum ClaudeAdapter {
         let toolNames = Self.streamEvents(from: activityData).toolNames
         // 本轮在 transcript 里最后一条 user/assistant 记录的 uuid：finish() 用它们给本地
         // 消息打上 nativeID，之后合并时按 ID 匹配；读不到就留空，合并回退到文本匹配。
-        let nativeIDs = Self.lastTurnNativeIDs(sessionID: sessionID, directory: directory)
+        let nativeIDs = Self.lastTurnNativeIDs(sessionID: sessionID, directory: directory,
+                                               userText: prompt, replyText: text)
         return AgentReply(text: text, sessionID: sessionID,
                           activity: toolNames.isEmpty
                             ? ["Claude Code 正在执行", "已返回结果"]
@@ -232,13 +233,36 @@ enum ClaudeAdapter {
 
     /// 本轮在 transcript 尾部最后一条 user 记录和最后一条 assistant 记录的 uuid。
     /// 读 transcript 失败时返回空，不影响本轮结果。
-    private static func lastTurnNativeIDs(sessionID: String, directory: String) -> (user: String?, reply: String?) {
+    private static func lastTurnNativeIDs(sessionID: String, directory: String,
+                                          userText: String, replyText: String) -> (user: String?, reply: String?) {
         guard let file = try? transcript(sessionID: sessionID, directory: directory),
               let entries = try? readEntries(file, bytes: 512 * 1024, fromEnd: true)
         else { return (nil, nil) }
-        let user = entries.last { $0.type == "user" && $0.text != nil }?.uuid?.uuidString
-        let reply = entries.last { $0.type == "assistant" && $0.text != nil }?.uuid?.uuidString
-        return (user, reply)
+        return pickTurnNativeIDs(
+            candidates: entries.map { ($0.uuid, $0.type, $0.text) },
+            userText: userText, replyText: replyText)
+    }
+
+    /// 从 transcript 尾部取本轮的原生 ID：优先取内容与本轮口令/回复对得上的记录，
+    /// 而不是无条件取最后一条——本轮结束后 transcript 里可能还有摘要类记录，
+    /// 或者上一轮的记录还留在尾部，取最后一条会把 ID 打到错的消息上。
+    /// 内容对不上的时候再回退到取最后一条。
+    static func pickTurnNativeIDs(candidates: [(uuid: UUID?, type: String, text: String?)],
+                                  userText: String, replyText: String) -> (user: String?, reply: String?) {
+        func pick(type: String, expected: String) -> String? {
+            let expected = expected.trimmed
+            let entries = candidates.filter { $0.type == type && $0.text?.trimmed.isEmpty == false }
+            guard !entries.isEmpty else { return nil }
+            if !expected.isEmpty,
+               let match = entries.last(where: { entry in
+                   guard let text = entry.text?.trimmed else { return false }
+                   return text.contains(expected) || expected.contains(text)
+               }) {
+                return match.uuid?.uuidString
+            }
+            return entries.last?.uuid?.uuidString
+        }
+        return (pick(type: "user", expected: userText), pick(type: "assistant", expected: replyText))
     }
 
     /// 解析 stream-json 输出：按消息 ID 累积各条 assistant 回复的文本，并按顺序收集 tool_use 的工具名。
