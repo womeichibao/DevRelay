@@ -8,6 +8,9 @@ export interface DevRelayApi {
   addRole(input: NewRole): Promise<void>
   bindCodexChat(input: SaveCodexChatBinding): Promise<void>
   readCodexHistory(projectId: string, chatId: string): Promise<CodexHistoryMessage[]>
+  watchCodexHistory(projectId: string, chatId: string, watchId: string): Promise<void>
+  stopWatchingCodexHistory(watchId: string): Promise<void>
+  onCodexHistoryChanged(listener: (watchId: string) => void): () => void
   setSimulation(input: SimulationInput): Promise<void>
   saveDraft(input: TaskDraft): Promise<string>
   holdTask(input: TaskRef): Promise<void>

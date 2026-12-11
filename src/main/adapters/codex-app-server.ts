@@ -1,7 +1,7 @@
 import { on, once } from 'node:events'
 import { Socket } from 'node:net'
 import { isAbsolute } from 'node:path'
-import WebSocket from 'ws'
+import WebSocket, { type RawData } from 'ws'
 
 const handshakeTimeout = 5000
 const initializeId = 1
@@ -126,6 +126,28 @@ export class CodexAppServer {
     const turnId = result?.turn?.id
     if (typeof turnId !== 'string' || !turnId) throw new Error('Codex turn/start 回执缺少原生轮次 ID。')
     return turnId
+  }
+
+  async watchCompletedTurns(threadId: string, completed: () => void): Promise<void> {
+    const onMessage = (data: RawData) => {
+      let message
+      try {
+        message = JSON.parse(data.toString())
+      } catch {
+        return
+      }
+      if (message?.method === 'turn/completed' && message.params?.threadId === threadId) completed()
+    }
+    this.socket.on('message', onMessage)
+    try {
+      const result = await request<{ thread: { id: string } }>(
+        this.socket, this.nextRequestId++, 'thread/resume', { threadId, excludeTurns: true },
+      )
+      if (result?.thread?.id !== threadId) throw new Error('Codex 返回的会话 ID 与订阅目标不一致。')
+    } catch (error) {
+      this.socket.off('message', onMessage)
+      throw error
+    }
   }
 
   close(): Promise<number> {

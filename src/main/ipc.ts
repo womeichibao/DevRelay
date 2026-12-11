@@ -2,7 +2,7 @@ import { app, BrowserWindow, dialog, ipcMain, type IpcMainInvokeEvent } from 'el
 import { pathToFileURL } from 'node:url'
 import type { Reply } from '../shared/bridge'
 import type { TaskRef } from '../shared/task'
-import { readCodexHistory } from './application/codex-history'
+import { readCodexHistory, watchCodexHistory } from './application/codex-history'
 import { fields, requiredText, revisionNumber, UserError } from './application/input'
 import type { TaskWorkflow } from './application/task-workflow'
 import type { Projects } from './storage/projects'
@@ -23,6 +23,23 @@ export function registerIpc(
   getWindow: () => BrowserWindow | null,
 ) {
   const trustedUrl = pathToFileURL(documentPath).href
+  let historyWatch: { id: string; controller: AbortController } | undefined
+
+  function boundChat(request: Record<string, unknown>) {
+    const projectId = requiredText(request.projectId, '项目', 100)
+    const chatId = requiredText(request.chatId, '角色聊天', 100)
+    const role = projects.roles(projectId).find((candidate) => candidate.chatId === chatId)
+    if (!role?.codexThreadId || !role.codexStorageNamespace) {
+      throw new UserError('该角色尚未绑定 Codex 会话。')
+    }
+    return { threadId: role.codexThreadId, storageDirectory: role.codexStorageNamespace }
+  }
+
+  function stopHistoryWatch(id: string) {
+    if (historyWatch?.id !== id) return
+    historyWatch.controller.abort()
+    historyWatch = undefined
+  }
 
   function handle<T>(channel: string, run: (input: unknown, window: BrowserWindow) => T | Promise<T>) {
     ipcMain.handle(channel, async (event: IpcMainInvokeEvent, input: unknown): Promise<Reply<T>> => {
@@ -76,15 +93,29 @@ export function registerIpc(
     })
   })
   handle('chat:codex-history', (input) => {
+    return readCodexHistory(boundChat(fields(input)), process.env.DEVRELAY_CODEX_SOCKET, app.getVersion())
+  })
+  handle('chat:watch-codex-history', async (input, window) => {
     const request = fields(input)
-    const projectId = requiredText(request.projectId, '项目', 100)
-    const chatId = requiredText(request.chatId, '角色聊天', 100)
-    const role = projects.roles(projectId).find((candidate) => candidate.chatId === chatId)
-    if (!role?.codexThreadId || !role.codexStorageNamespace) {
-      throw new UserError('该角色尚未绑定 Codex 会话。')
+    const binding = boundChat(request)
+    const id = requiredText(request.watchId, '会话订阅', 100)
+    historyWatch?.controller.abort()
+    const controller = new AbortController()
+    historyWatch = { id, controller }
+    const closeWindow = () => stopHistoryWatch(id)
+    window.once('closed', closeWindow)
+    controller.signal.addEventListener('abort', () => window.off('closed', closeWindow), { once: true })
+    try {
+      await watchCodexHistory(binding, process.env.DEVRELAY_CODEX_SOCKET, app.getVersion(), controller.signal, () => {
+        if (!controller.signal.aborted && !window.isDestroyed()) window.webContents.send('chat:codex-history-changed', id)
+      })
+    } catch (error) {
+      stopHistoryWatch(id)
+      throw error
     }
-    return readCodexHistory({ threadId: role.codexThreadId, storageDirectory: role.codexStorageNamespace },
-      process.env.DEVRELAY_CODEX_SOCKET, app.getVersion())
+  })
+  handle('chat:stop-codex-history', (input) => {
+    stopHistoryWatch(requiredText(input, '会话订阅', 100))
   })
 
   handle('simulation:set', (input) => {
