@@ -326,6 +326,14 @@ private struct ConversationView: View {
     @State private var refreshing = false
     @State private var historyReload = 0
     @State private var confirmArchive = false
+    // 用户是否在底部附近：在底部附近时新消息才自动滚到底，上翻后不自动滚，改由“回到最新”按钮。
+    @State private var isNearBottom = true
+    @State private var viewportHeight: CGFloat = 0
+
+    private struct ScrollEndKey: PreferenceKey {
+        static var defaultValue: CGFloat = 0
+        static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = nextValue() }
+    }
 
     private struct ConversationIdentity: Hashable {
         let session: String?
@@ -355,39 +363,7 @@ private struct ConversationView: View {
 
     private var messages: [RelayMessage] {
         guard loadedConversation == conversationIdentity, !remote.isEmpty else { return role.messages }
-        let local = role.messages
-        let displayedRemote = remote.map { messageText($0).trimmed }
-        var insertions: [Int: [RelayMessage]] = [:]
-        var attached: [Int: [RelayAttachment]] = [:]
-        var remoteEnd = remote.count
-        var localTail: Int?
-        for index in local.indices.reversed() {
-            if local[index].handoffCardIDs != nil {
-                insertions[remoteEnd, default: []].append(local[index])
-            } else if index + 1 < local.count, local[index].isUser, !local[index + 1].isUser,
-                      let match = remote.indices.prefix(remoteEnd).last(where: { candidate in
-                          guard remote[candidate].isUser, displayedRemote[candidate] == local[index].text.trimmed
-                          else { return false }
-                          return local[index].attachments != nil
-                              || (candidate + 1 < remoteEnd && !remote[candidate + 1].isUser
-                                  && displayedRemote[candidate + 1] == local[index + 1].text.trimmed)
-                      }) {
-                if localTail == nil { localTail = index + 2 }
-                attached[match] = local[index].attachments
-                remoteEnd = match
-            }
-        }
-        var transcript = remote.indices.flatMap { index in
-            var message = remote[index]
-            if let attachments = attached[index] { message.attachments = attachments }
-            return Array((insertions[index] ?? []).reversed()) + [message]
-        }
-        if let localTail {
-            transcript.append(contentsOf: local.suffix(from: localTail))
-        } else {
-            transcript.append(contentsOf: (insertions[remote.count] ?? []).reversed())
-        }
-        return transcript
+        return ConversationMerge.merge(local: role.messages, remote: remote, displayText: messageText)
     }
 
     var body: some View {
@@ -485,70 +461,110 @@ private struct ConversationView: View {
     }
 
     private var conversation: some View {
-        ScrollViewReader { proxy in
-            ScrollView {
-                LazyVStack(spacing: 20) {
-                    if messages.isEmpty && !store.isRunning(role.id) && !refreshing {
-                        conversationIntro
-                    }
-                    ForEach(messages) { message in
-                        if let ids = message.handoffCardIDs {
-                            handoffMessage(message, cardIDs: ids)
-                        } else if message.isUser {
-                            userMessage(message)
-                        } else {
-                            AssistantMessage(role: role, message: message, reply: messageText(message))
-                        }
-                    }
-                    if store.isRunning(role.id) || refreshing {
-                        HStack(alignment: .top, spacing: 10) {
-                            if store.isRunning(role.id) {
-                                RelayRoleAvatar(kind: role.kind, size: 31, presence: .working)
-                            } else {
-                                ProgressView().controlSize(.small).frame(width: 31)
+        GeometryReader { outer in
+            ScrollViewReader { proxy in
+                ZStack(alignment: .bottom) {
+                    ScrollView {
+                        LazyVStack(spacing: 20) {
+                            if messages.isEmpty && !store.isRunning(role.id) && !refreshing {
+                                conversationIntro
                             }
-                            VStack(alignment: .leading, spacing: 3) {
-                                Text(store.isRunning(role.id) ? "执行中" : "读取会话历史")
-                                    .font(.system(size: 12))
-                                    .foregroundStyle(RelayPalette.muted)
-                                if store.isRunning(role.id) {
-                                    ForEach(store.turnActivity[role.id] ?? ["AI 正在思考…"], id: \.self) { step in
-                                        Text(step)
-                                            .font(.system(size: 11))
-                                            .foregroundStyle(RelayPalette.muted)
-                                    }
+                            ForEach(messages) { message in
+                                if let ids = message.handoffCardIDs {
+                                    handoffMessage(message, cardIDs: ids)
+                                } else if message.isUser {
+                                    userMessage(message)
+                                } else {
+                                    AssistantMessage(role: role, message: message, reply: messageText(message))
                                 }
                             }
+                            if store.isRunning(role.id) || refreshing {
+                                HStack(alignment: .top, spacing: 10) {
+                                    if store.isRunning(role.id) {
+                                        RelayRoleAvatar(kind: role.kind, size: 31, presence: .working)
+                                    } else {
+                                        ProgressView().controlSize(.small).frame(width: 31)
+                                    }
+                                    VStack(alignment: .leading, spacing: 3) {
+                                        Text(store.isRunning(role.id) ? "执行中" : "读取会话历史")
+                                            .font(.system(size: 12))
+                                            .foregroundStyle(RelayPalette.muted)
+                                        if store.isRunning(role.id) {
+                                            ForEach(store.turnActivity[role.id] ?? ["AI 正在思考…"], id: \.self) { step in
+                                                Text(step)
+                                                    .font(.system(size: 11))
+                                                    .foregroundStyle(RelayPalette.muted)
+                                            }
+                                            // 流式进行中的部分回复：轮次结束或中止后由正式回复或保留的部分文本接替。
+                                            if let partial = store.streamingText[role.id], !partial.trimmed.isEmpty {
+                                                MarkdownMessageView(source: partial)
+                                                    .equatable()
+                                                    .padding(.top, 4)
+                                            }
+                                            Button("停止") { store.cancelTurn(for: role.id) }
+                                                .buttonStyle(.bordered)
+                                                .controlSize(.small)
+                                                .padding(.top, 4)
+                                                .help("中止本轮执行，已流出的回复会保留")
+                                                .accessibilityLabel("停止执行")
+                                        }
+                                    }
+                                }
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                            }
+                            if let historyError {
+                                Text(historyError)
+                                    .font(.system(size: 12))
+                                    .foregroundStyle(RelayPalette.warning)
+                                    .textSelection(.enabled)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                            }
+                            Color.clear.frame(height: 1).id("end-of-conversation")
                         }
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(GeometryReader { geo in
+                            // 量整个内容容器的底端位置：LazyVStack 底部的锚点视图在上翻很远时
+                            // 会被懒加载卸载，量容器本身则任何滚动位置都有值。
+                            Color.clear.preference(
+                                key: ScrollEndKey.self,
+                                value: geo.frame(in: .named("conversation-scroll")).maxY)
+                        })
+                        .frame(maxWidth: 680)
+                        .padding(.horizontal, 22)
+                        .padding(.vertical, 22)
+                        .frame(maxWidth: .infinity)
                     }
-                    if let historyError {
-                        Text(historyError)
-                            .font(.system(size: 12))
-                            .foregroundStyle(RelayPalette.warning)
-                            .textSelection(.enabled)
-                            .frame(maxWidth: .infinity, alignment: .leading)
+                    .coordinateSpace(name: "conversation-scroll")
+                    .onAppear {
+                        // 进对话默认看到最新消息；只在进入时无条件滚到底部。
+                        viewportHeight = outer.size.height
+                        proxy.scrollTo("end-of-conversation", anchor: .bottom)
                     }
-                    Color.clear.frame(height: 1).id("end-of-conversation")
+                    .onChange(of: outer.size.height) { _, height in viewportHeight = height }
+                    .onPreferenceChange(ScrollEndKey.self) { maxY in
+                        isNearBottom = ConversationScroll.isNearBottom(
+                            endMaxY: Double(maxY), viewportHeight: Double(viewportHeight))
+                    }
+                    .onChange(of: historyKey) { _, _ in
+                        if isNearBottom { proxy.scrollTo("end-of-conversation", anchor: .bottom) }
+                    }
+                    .onChange(of: messages.count) { _, _ in
+                        if isNearBottom { proxy.scrollTo("end-of-conversation", anchor: .bottom) }
+                    }
+                    .onChange(of: store.isRunning(role.id)) { _, running in
+                        if running, isNearBottom { proxy.scrollTo("end-of-conversation", anchor: .bottom) }
+                    }
+                    if !isNearBottom {
+                        Button { proxy.scrollTo("end-of-conversation", anchor: .bottom) } label: {
+                            Label("回到最新", systemImage: "arrow.down.to.line")
+                                .font(.system(size: 12, weight: .medium))
+                        }
+                        .buttonStyle(.bordered)
+                        .background(RelayPalette.pane, in: Capsule())
+                        .padding(.bottom, 12)
+                        .help("回到最新消息")
+                        .accessibilityLabel("回到最新消息")
+                    }
                 }
-                .frame(maxWidth: 680)
-                .padding(.horizontal, 22)
-                .padding(.vertical, 22)
-                .frame(maxWidth: .infinity)
-            }
-            .onAppear {
-                // 进对话默认看到最新消息：只在进入、历史加载、消息变化时滚到底部，
-                // 不在每次重绘时强制滚动，方便用户手动上翻看历史。
-                proxy.scrollTo("end-of-conversation", anchor: .bottom)
-            }
-            .onChange(of: historyKey) { _, _ in
-                proxy.scrollTo("end-of-conversation", anchor: .bottom)
-            }
-            .onChange(of: messages.count) { _, _ in
-                proxy.scrollTo("end-of-conversation", anchor: .bottom)
-            }
-            .onChange(of: store.isRunning(role.id)) { _, running in
-                if running { proxy.scrollTo("end-of-conversation", anchor: .bottom) }
             }
         }
     }
@@ -618,8 +634,8 @@ private struct ConversationView: View {
     private var composer: some View {
         let handoff = ConversationMentions.handoff(in: prompt, recipients: mentionRecipients)
         let preparesCards = !handoff.targetIDs.isEmpty
-        // 主业务/子需求的 @提及由当前 AI 先理解再生成待确认卡，其他角色仍直接建卡。
-        let aiMediatedHandoff = preparesCards && (role.kind == .business || role.kind == .requirement)
+        // 任何角色的 @提及都由当前 AI 先理解再生成待确认卡。
+        let aiMediatedHandoff = preparesCards
         return VStack(alignment: .leading, spacing: 5) {
             if let query = activeMention, !sendingAttachments {
                 mentionSuggestions(query)
@@ -676,16 +692,16 @@ private struct ConversationView: View {
                 }
                 quickModelMenu
                 Button(action: sendPrompt) {
-                    Label(aiMediatedHandoff ? "让 AI 生成交接" : preparesCards ? "生成交接" : "发送",
+                    Label(preparesCards ? "让 AI 生成交接" : "发送",
                           systemImage: preparesCards ? "arrow.up.right" : "arrow.up")
                         .fixedSize()
                 }
                 .relayAction(prominent: true)
                 .disabled(store.isRunning(role.id) || attachmentLoads > 0 || (attachmentDrafts.isEmpty
-                    && (prompt.trimmed.isEmpty || (!aiMediatedHandoff && preparesCards && handoff.brief.isEmpty))))
+                    && prompt.trimmed.isEmpty))
                 .help(aiMediatedHandoff
                     ? "让当前 AI 理解请求后生成待确认交接，仍需你审核卡内容、确认后才发送（回车发送，Ctrl+回车换行）"
-                    : preparesCards ? "为提及的会话生成待确认交接（回车发送，Ctrl+回车换行）" : "发送消息（回车发送，Ctrl+回车换行）")
+                    : "发送消息（回车发送，Ctrl+回车换行）")
             }
             .padding([.horizontal, .bottom], 10)
         }
@@ -756,9 +772,7 @@ private struct ConversationView: View {
 
     private func mentionSuggestions(_ query: ConversationMentions.Query) -> some View {
         VStack(alignment: .leading, spacing: 3) {
-            Text(role.kind == .business || role.kind == .requirement
-                ? "提及会话后，由当前 AI 理解请求再生成待确认交接"
-                : "提及会话后生成待确认交接")
+            Text("提及会话后，由当前 AI 理解请求再生成待确认交接")
                 .font(.system(size: 11, weight: .medium))
                 .foregroundStyle(RelayPalette.muted)
                 .padding(.horizontal, 8)
@@ -955,12 +969,15 @@ private struct ConversationView: View {
     }
 }
 
-// AI 回复：复制按钮只在鼠标移到本条回复上时显示，思路与工具调用可折叠查看。
+// AI 回复：复制按钮只在鼠标移到本条回复上或本条回复获得键盘焦点时显示，思路与工具调用可折叠查看。
+// 聚焦本条回复后按 ⌘C 复制整条回复（选中了文本时仍按系统行为复制选中部分）。
 struct AssistantMessage: View {
     let role: RelayRole
     let message: RelayMessage
     let reply: String
     @State private var hovering = false
+    @FocusState private var focused: Bool
+    @State private var keyboardCopied = false
 
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
@@ -984,12 +1001,30 @@ struct AssistantMessage: View {
                     .font(.system(size: 11, weight: .medium))
                     .foregroundStyle(RelayPalette.muted)
                 }
-                CopyReplyButton(source: reply, visible: hovering)
+                HStack(spacing: 6) {
+                    CopyReplyButton(source: reply, visible: hovering || focused)
+                    if keyboardCopied {
+                        Text("已复制")
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(RelayPalette.sent)
+                    }
+                }
             }
             .padding(.top, 2)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .onHover { hovering = $0 }
+        .focusable()
+        .focused($focused)
+        .onKeyPress(keys: [KeyPress(key: KeyEquivalent("c"), modifiers: .command)], phases: .down) { _ in
+            keyboardCopied = copyMessageText(reply)
+            return .handled
+        }
+        .task(id: keyboardCopied) {
+            guard keyboardCopied, (try? await Task.sleep(for: .seconds(2))) != nil, !Task.isCancelled else { return }
+            keyboardCopied = false
+        }
+        .help("聚焦本条回复后按 ⌘C 复制整条回复")
     }
 }
 

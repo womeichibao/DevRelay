@@ -50,6 +50,12 @@ private final class CodexConnection {
         }
     }
 
+    /// 中止等待：关闭传输，阻塞中的 receive 会抛错，轮次随即结束。
+    /// 注意：socket 连接只断开本地等待，服务端轮次可能继续跑，见 README 的说明。
+    func close() {
+        transport.close()
+    }
+
     func nextMessage(deadline: DispatchTime) throws -> CodexObject {
         let raw = try transport.receive(deadline: deadline)
         guard let message = try JSONSerialization.jsonObject(with: raw) as? CodexObject else {
@@ -122,7 +128,8 @@ enum CodexAdapter {
         }
     }
 
-    static func run(role: RelayRole, directory: String, prompt: String, attachments: [RelayInputFile]) throws -> AgentReply {
+    static func run(role: RelayRole, directory: String, prompt: String, attachments: [RelayInputFile],
+                    context: TurnContext = .inactive) throws -> AgentReply {
         let directory = canonical(directory)
         var isDirectory: ObjCBool = false
         guard FileManager.default.fileExists(atPath: directory, isDirectory: &isDirectory), isDirectory.boolValue else {
@@ -141,6 +148,8 @@ enum CodexAdapter {
         }
 
         let connection = try connect(directory: directory)
+        // 中止时关闭传输，让阻塞中的 receive 抛错，轮次随即结束。
+        context.cancellation.register { [weak connection] in connection?.close() }
         let readOnly = role.kind == .tester && role.allowTestWorkspaceWrites != true
         var options: CodexObject = ["cwd": directory, "sandbox": readOnly ? "read-only" : "workspace-write", "approvalPolicy": "never"]
         let model = role.model.trimmed
@@ -200,13 +209,17 @@ enum CodexAdapter {
         if let status = turn["status"] as? String, status != "inProgress" {
             delivery.completed = turn
         }
+        context.progress(AgentProgress(text: delivery.partialText(), activity: delivery.activity))
 
         do {
             let deadline = DispatchTime.now() + .seconds(30 * 60)
             while delivery.completed == nil {
+                if context.cancellation.isCancelled { throw CancellationError() }
                 delivery.consume(try connection.nextMessage(deadline: deadline))
+                context.progress(AgentProgress(text: delivery.partialText(), activity: delivery.activity))
             }
         } catch {
+            if context.cancellation.isCancelled || error is CancellationError { throw CancellationError() }
             throw PartiallySent(message: "Codex 已接收任务，暂未取得执行结果。请在会话历史中核对。\(error.localizedDescription)", sessionID: threadID)
         }
 
@@ -370,5 +383,10 @@ private struct CodexDelivery {
         }
         let selected = finalMessages.isEmpty ? messages.filter { $0["phase"] as? String != "commentary" } : finalMessages
         return selected.compactMap { ($0["text"] as? String)?.trimmed }.filter { !$0.isEmpty }.joined(separator: "\n\n")
+    }
+
+    /// 流式展示用：本轮目前为止收到的 AI 回复文本（含过程性消息，不只最终答案）。
+    func partialText() -> String {
+        items.compactMap { ($0["text"] as? String)?.trimmed }.filter { !$0.isEmpty }.joined(separator: "\n\n")
     }
 }

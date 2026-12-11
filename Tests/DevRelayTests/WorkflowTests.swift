@@ -19,7 +19,12 @@ struct WorkflowTests {
         try await tests.userMessageAppearsBeforeReply()
         try await tests.mentionsAskAIBeforeCreatingCards()
         try await tests.activityIsStoredWithReply()
-        print("工作流、模型、项目设置、附件与 Markdown 14 项检查通过。")
+        try await tests.mentionsAskAIForEveryRole()
+        try tests.toolActivityFromRealCalls()
+        try await tests.streamingShowsPartialTextAndCancelKeepsIt()
+        try tests.localUserMessageAppearsOnceAfterHistoryMerge()
+        try tests.scrollStaysPutWhenScrolledUp()
+        print("工作流、模型、项目设置、附件与 Markdown 19 项检查通过。")
     }
 
     func routesApprovedTaskAndResult() async throws {
@@ -27,7 +32,7 @@ struct WorkflowTests {
         defer { try? FileManager.default.removeItem(at: directory) }
         let storage = directory.appending(path: "local.json")
         let calls = Calls()
-        let store = RelayStore(dataURL: storage) { role, _, prompt, _ in
+        let store = RelayStore(dataURL: storage) { role, _, prompt, _, _ in
             await calls.record(role.kind, prompt)
             if role.kind == .business && prompt.contains("分派开发") {
                 let id = try require(prompt.split(separator: "\n")
@@ -73,7 +78,7 @@ struct WorkflowTests {
         let directory = try fixture()
         defer { try? FileManager.default.removeItem(at: directory) }
         let calls = Calls()
-        let store = RelayStore(dataURL: directory.appending(path: "local.json")) { role, _, prompt, _ in
+        let store = RelayStore(dataURL: directory.appending(path: "local.json")) { role, _, prompt, _, _ in
             await calls.record(role.kind, prompt)
             return AgentReply(text: "已合并 PRD。")
         }
@@ -100,7 +105,7 @@ struct WorkflowTests {
         let directory = try fixture()
         defer { try? FileManager.default.removeItem(at: directory) }
         let calls = Calls()
-        let store = RelayStore(dataURL: directory.appending(path: "local.json")) { role, _, prompt, _ in
+        let store = RelayStore(dataURL: directory.appending(path: "local.json")) { role, _, prompt, _, _ in
             await calls.record(role.kind, prompt)
             throw PartiallySent(message: "连接在确认前中断", sessionID: "native-session")
         }
@@ -133,7 +138,7 @@ struct WorkflowTests {
         try JSONEncoder().encode(RelayData(projects: [project], lastProject: project.id)).write(to: storage)
 
         let calls = Calls()
-        let reopened = RelayStore(dataURL: storage) { role, _, prompt, _ in
+        let reopened = RelayStore(dataURL: storage) { role, _, prompt, _, _ in
             await calls.record(role.kind, prompt)
             return AgentReply(text: "测试不应发送。")
         }
@@ -147,7 +152,7 @@ struct WorkflowTests {
         defer { try? FileManager.default.removeItem(at: directory) }
         let storage = directory.appending(path: "local.json")
         let calls = ModelCalls()
-        let store = RelayStore(dataURL: storage) { role, _, prompt, _ in
+        let store = RelayStore(dataURL: storage) { role, _, prompt, _, _ in
             await calls.record(role, prompt: prompt)
             return AgentReply(text: "收到。")
         }
@@ -248,13 +253,26 @@ struct WorkflowTests {
         defer { try? FileManager.default.removeItem(at: directory) }
         let storage = directory.appending(path: "local.json")
         let calls = Calls()
-        let store = RelayStore(dataURL: storage) { role, _, prompt, _ in
+        let store = RelayStore(dataURL: storage) { role, _, prompt, _, _ in
             await calls.record(role.kind, prompt)
-            return AgentReply(text: "已核对。")
+            // 开发角色的 @提及也先由当前 AI 理解请求，再用 <relay_tasks> 生成待确认卡。
+            try check(prompt.contains("交接意向"))
+            guard prompt.contains("核对退款规则") else {
+                return AgentReply(text: "请补充要交给所提及会话的内容。")
+            }
+            let fixerID = try require(prompt.split(separator: "\n")
+                .first { $0.hasSuffix("：改 Bug") }?.split(separator: " ").last?.split(separator: "：").first)
+            let testerID = try require(prompt.split(separator: "\n")
+                .first { $0.hasSuffix("：测试") }?.split(separator: " ").last?.split(separator: "：").first)
+            return AgentReply(text: """
+                已确认要核对退款规则。
+                <relay_tasks>
+                [{"target":"\(fixerID)","title":"核对退款规则","brief":"核对退款规则","acceptance":""},
+                 {"target":"\(testerID)","title":"核对退款规则","brief":"核对退款规则","acceptance":""}]
+                </relay_tasks>
+                """)
         }
         store.addProject(name: "示例", directory: directory.path)
-        // 主业务/子需求的 @提及走 AI 先想再建卡（见 mentionsAskAIBeforeCreatingCards），
-        // 这里用开发角色覆盖非主业务角色仍直接按原文建卡的路径。
         let source = try require(store.project?.roles.first { $0.kind == .developer })
         store.addRole(kind: .fixer, name: "改 Bug")
         store.selectRole(source.id)
@@ -267,27 +285,33 @@ struct WorkflowTests {
         try check(query.recipients.map(\.name) == ["改 Bug"])
         try check(query.range.location == "🧪请 ".utf16.count)
         try check(ConversationMentions.handoff(in: "team@开发.example", recipients: recipients).targetIDs.isEmpty)
-        try check(!store.send("@测试"))
+        try check(store.send("@测试"))
+        try await waitForTurns(store)
         try check(store.project?.cards.isEmpty == true)
+        try check(await calls.kinds == [.developer])
         store.errorMessage = nil
 
         try check(store.send("@改 Bug @测试 @测试：核对退款规则"))
+        // @提及没有直接建卡，而是先走了一轮开发角色的 AI。
+        try check(store.project?.cards.isEmpty == true)
+        try await waitForTurns(store)
         let cards = try require(store.project?.cards)
         try check(cards.count == 2)
         try check(cards.allSatisfy { $0.source == source.id && $0.status == .pending && $0.brief == "核对退款规则" })
-        try check(store.role?.messages.last?.handoffCardIDs == cards.map(\.id))
-        try check(await calls.kinds.isEmpty)
+        try check(await calls.kinds == [.developer, .developer])
+        try check(store.role?.messages.last?.text == "已确认要核对退款规则。")
+        try check(store.role?.messages.count == 4)
 
         try store.saveNativeModels(["native-model"], for: .codex)
         store.switchModel(ModelSelection(model: "native-model"), for: source.id)
-        try check(store.role?.messages.last?.handoffCardIDs == cards.map(\.id))
-        let reopened = RelayStore(dataURL: storage) { role, _, prompt, _ in
+        try check(store.role?.messages.count == 4)
+        let reopened = RelayStore(dataURL: storage) { role, _, prompt, _, _ in
             await calls.record(role.kind, prompt)
             return AgentReply(text: "已核对。")
         }
         reopened.confirmCard(cards[0].id)
         try await waitForTurns(reopened)
-        try check(await calls.kinds == [.fixer])
+        try check(await calls.kinds == [.developer, .developer, .fixer])
         try check(reopened.project?.cards.first?.status == .sent)
     }
 
@@ -309,7 +333,7 @@ struct WorkflowTests {
         try JSONSerialization.data(withJSONObject: legacy).write(to: file)
 
         let calls = ModelCalls()
-        let store = RelayStore(dataURL: file) { role, cwd, prompt, _ in
+        let store = RelayStore(dataURL: file) { role, cwd, prompt, _, _ in
             await calls.record(role, directory: cwd, prompt: prompt)
             return AgentReply(text: "已核对。")
         }
@@ -337,7 +361,7 @@ struct WorkflowTests {
         let original = directory.appending(path: "退款规则.txt")
         try Data("结账后十分钟内可取消".utf8).write(to: original)
         let calls = AttachmentCalls()
-        let store = RelayStore(dataURL: file) { _, _, prompt, files in
+        let store = RelayStore(dataURL: file) { _, _, prompt, files, _ in
             try await calls.record(prompt, files: files)
             if await calls.requests.count == 1 { throw RelayError("接入暂时失败。") }
             return AgentReply(text: "已读取退款规则。")
@@ -371,28 +395,46 @@ struct WorkflowTests {
         let directory = try fixture()
         defer { try? FileManager.default.removeItem(at: directory) }
         let file = directory.appending(path: "workspace.json")
-        let store = RelayStore(dataURL: file) { _, _, _, _ in
-            throw RelayError("确认前不应发送。")
+        let calls = Calls()
+        let store = RelayStore(dataURL: file) { role, _, prompt, _, _ in
+            await calls.record(role.kind, prompt)
+            // 开发角色的 @提及也先由当前 AI 理解请求，再用 <relay_tasks> 生成待确认卡。
+            try check(prompt.contains("交接意向"))
+            let testerID = try require(prompt.split(separator: "\n")
+                .first { $0.hasSuffix("：测试") }?.split(separator: " ").last?.split(separator: "：").first)
+            let businessID = try require(prompt.split(separator: "\n")
+                .first { $0.hasSuffix("：主业务") }?.split(separator: " ").last?.split(separator: "：").first)
+            return AgentReply(text: """
+                已按附件整理交接。
+                <relay_tasks>
+                [{"target":"\(testerID)","title":"核对附件","brief":"按验收.md 核对","acceptance":"验收通过"},
+                 {"target":"\(businessID)","title":"核对附件","brief":"按验收.md 核对","acceptance":"验收通过"}]
+                </relay_tasks>
+                """)
         }
         store.addProject(name: "交接附件样本", directory: directory.path)
-        // 主业务的 @提及走 AI（见 mentionsAskAIBeforeCreatingCards），这里用开发角色覆盖直接建卡带附件的路径。
+        // 附件随 AI 生成的卡带上，卡仍需确认后才发送。
         let role = try require(store.project?.roles.first { $0.kind == .developer })
         store.selectRole(role.id)
         try store.addAttachment(to: role.id) { try AttachmentDraft(name: "验收.md", data: Data("验收条件".utf8)) }
         try check(store.send("@测试 @主业务"))
+        // @提及没有直接建卡，而是先走了一轮开发角色的 AI。
+        try check(store.project?.cards.isEmpty == true)
+        try await waitForTurns(store)
+        try check(await calls.kinds == [.developer])
         let cards = try require(store.project?.cards)
         try check(cards.count == 2 && cards.allSatisfy { $0.status == .pending && $0.attachments?.count == 1 })
-        try check(store.role?.messages.last?.attachments?.first?.name == "验收.md")
+        try check(store.role?.messages.first(where: \.isUser)?.attachments?.first?.name == "验收.md")
 
-        let calls = AttachmentCalls()
-        let reopened = RelayStore(dataURL: file) { _, _, prompt, files in
-            try await calls.record(prompt, files: files)
+        let attachmentCalls = AttachmentCalls()
+        let reopened = RelayStore(dataURL: file) { _, _, prompt, files, _ in
+            try await attachmentCalls.record(prompt, files: files)
             return AgentReply(text: "附件确认有效。")
         }
-        try check(await calls.requests.isEmpty)
+        try check(await attachmentCalls.requests.isEmpty)
         reopened.confirmCard(cards[0].id)
         try await waitForTurns(reopened)
-        try check(await calls.requests.first?.contents == ["验收条件"])
+        try check(await attachmentCalls.requests.first?.contents == ["验收条件"])
         try check(reopened.project?.role(cards[0].target)?.messages.first?.attachments?.first?.name == "验收.md")
         try check(reopened.project?.cards.dropFirst().first?.status == .pending)
     }
@@ -440,7 +482,7 @@ struct WorkflowTests {
     func userMessageAppearsBeforeReply() async throws {
         let directory = try fixture()
         defer { try? FileManager.default.removeItem(at: directory) }
-        let store = RelayStore(dataURL: directory.appending(path: "local.json")) { _, _, _, _ in
+        let store = RelayStore(dataURL: directory.appending(path: "local.json")) { _, _, _, _, _ in
             AgentReply(text: "已核对。")
         }
         store.addProject(name: "示例", directory: directory.path)
@@ -460,7 +502,7 @@ struct WorkflowTests {
         defer { try? FileManager.default.removeItem(at: directory) }
         let storage = directory.appending(path: "local.json")
         let calls = Calls()
-        let store = RelayStore(dataURL: storage) { role, _, prompt, _ in
+        let store = RelayStore(dataURL: storage) { role, _, prompt, _, _ in
             await calls.record(role.kind, prompt)
             try check(prompt.contains("第一阶段"))
             try check(prompt.contains("交接意向"))
@@ -495,7 +537,7 @@ struct WorkflowTests {
         let directory = try fixture()
         defer { try? FileManager.default.removeItem(at: directory) }
         let storage = directory.appending(path: "local.json")
-        let store = RelayStore(dataURL: storage) { _, _, _, _ in
+        let store = RelayStore(dataURL: storage) { _, _, _, _, _ in
             AgentReply(text: "已完成。", activity: ["思考：先看 PRD", "执行命令：npm test"])
         }
         store.addProject(name: "示例", directory: directory.path)
@@ -505,6 +547,138 @@ struct WorkflowTests {
         try check(store.role?.messages.last?.activity == ["思考：先看 PRD", "执行命令：npm test"])
         let reopened = RelayStore(dataURL: storage)
         try check(reopened.role?.messages.last?.activity == ["思考：先看 PRD", "执行命令：npm test"])
+    }
+
+    func mentionsAskAIForEveryRole() async throws {
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let calls = Calls()
+        let store = RelayStore(dataURL: directory.appending(path: "local.json")) { role, _, prompt, _, _ in
+            await calls.record(role.kind, prompt)
+            // 测试角色的 @提及也先由当前 AI 理解请求，再用 <relay_tasks> 生成待确认卡。
+            try check(prompt.contains("交接意向"))
+            let developerID = try require(prompt.split(separator: "\n")
+                .first { $0.hasSuffix("：开发") }?.split(separator: " ").last?.split(separator: "：").first)
+            return AgentReply(text: """
+                已查到登录模块的回归范围。
+                <relay_tasks>
+                [{"target":"\(developerID)","title":"回归登录模块","brief":"按回归范围验证登录模块","acceptance":"登录回归通过"}]
+                </relay_tasks>
+                """)
+        }
+        store.addProject(name: "示例", directory: directory.path)
+        let tester = try require(store.project?.roles.first { $0.kind == .tester })
+        store.selectRole(tester.id)
+        try check(store.send("登录回归发给@开发"))
+        try check(store.project?.cards.isEmpty == true)
+        try await waitForTurns(store)
+        try check(await calls.kinds == [.tester])
+        let card = try require(store.project?.cards.first)
+        try check(card.status == .pending)
+        try check(card.title == "回归登录模块")
+        try check(card.brief == "按回归范围验证登录模块")
+        try check(card.acceptance == "登录回归通过")
+    }
+
+    func toolActivityFromRealCalls() throws {
+        // Claude：stream-json 里 assistant 事件的 tool_use 是真实工具调用。
+        let claude = """
+            {"type":"system","subtype":"init","session_id":"00000000-0000-0000-0000-000000000000"}
+            {"type":"assistant","message":{"id":"msg-1","content":[{"type":"text","text":"先看登录代码。"},{"type":"tool_use","id":"toolu-1","name":"Read","input":{"file_path":"src/login.ts"}}]}}
+            {"type":"assistant","message":{"id":"msg-1","content":[{"type":"text","text":"先看登录代码，再跑测试。"},{"type":"tool_use","id":"toolu-1","name":"Read","input":{"file_path":"src/login.ts"}},{"type":"tool_use","id":"toolu-2","name":"Bash","input":{"command":"npm test"}}]}}
+            {"type":"assistant","message":{"id":"msg-2","content":[{"type":"text","text":"测试通过。"}]}}
+            {"type":"result","result":"测试通过。","session_id":"00000000-0000-0000-0000-000000000000"}
+            """.data(using: .utf8) ?? Data()
+        try check(ClaudeAdapter.toolActivity(from: claude) == ["调用工具：Read", "调用工具：Bash"])
+        try check(ClaudeAdapter.streamEvents(from: claude).text == "先看登录代码，再跑测试。\n\n测试通过。")
+        try check(ClaudeAdapter.toolActivity(from: Data("{\"type\":\"result\",\"result\":\"ok\"}\n".utf8)).isEmpty)
+
+        // 自配模型：SSE 事件里 delta.tool_calls 是真实工具调用；没有工具调用时不编造。
+        let first = CompatibleAdapter.parseSSELine("data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call-1\",\"function\":{\"name\":\"get_weather\",\"arguments\":\"\"}}]}}]}")
+        try check(first.toolCall?.name == "get_weather")
+        try check(first.content == nil)
+        let second = CompatibleAdapter.parseSSELine("data: {\"choices\":[{\"delta\":{\"content\":\"今天晴。\"},\"finish_reason\":\"stop\"}]}")
+        try check(second.content == "今天晴。")
+        try check(second.done)
+        try check(CompatibleAdapter.parseSSELine("data: [DONE]").done)
+        try check(CompatibleAdapter.parseSSELine(": ping").content == nil)
+        let fallback = CompatibleAdapter.parseSSELine("data: {\"choices\":[{\"message\":{\"content\":\"完整回复\"}}]}")
+        try check(fallback.completion == "完整回复")
+    }
+
+    func streamingShowsPartialTextAndCancelKeepsIt() async throws {
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let attempts = Attempts()
+        let store = RelayStore(dataURL: directory.appending(path: "local.json")) { _, _, _, _, context in
+            if await attempts.next() > 1 { return AgentReply(text: "第二条已收到。") }
+            // 模拟流式：先上报一部分，再等中止。
+            context.progress(AgentProgress(text: "部分回复", activity: ["思考：先看 PRD"]))
+            for _ in 0..<200 {
+                if context.cancellation.isCancelled { throw CancellationError() }
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            return AgentReply(text: "完整回复")
+        }
+        store.addProject(name: "示例", directory: directory.path)
+        let role = try require(store.role)
+        try check(store.send("慢慢写"))
+        // 等流式进度落到主线程，再中止。
+        for _ in 0..<100 {
+            if store.streamingText[role.id] == "部分回复" { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        try check(store.streamingText[role.id] == "部分回复")
+        try check(store.turnActivity[role.id] == ["思考：先看 PRD"])
+        try check(store.isRunning(role.id))
+        store.cancelTurn(for: role.id)
+        try await waitForTurns(store)
+        try check(!store.isRunning(role.id))
+        try check(store.streamingText[role.id] == nil)
+        // 中止后保留已流出的部分文本和用户消息，状态恢复为可继续发送。
+        try check(store.role?.messages.count == 2)
+        try check(store.role?.messages.first?.isUser == true)
+        try check(store.role?.messages.last?.text == "部分回复")
+        try check(store.role?.messages.last?.activity == ["思考：先看 PRD"])
+        try check(store.send("再发一条"))
+        try await waitForTurns(store)
+        try check(store.role?.messages.count == 4)
+        try check(store.role?.messages.last?.text == "第二条已收到。")
+    }
+
+    func localUserMessageAppearsOnceAfterHistoryMerge() throws {
+        let firstUser = RelayMessage(isUser: true, text: "你好")
+        let firstReply = RelayMessage(isUser: false, text: "已核对")
+        let secondUser = RelayMessage(isUser: true, text: "第二条")
+        // 原生历史已有第一轮，本地刚发的第二条尚未写入原生历史：合并后只出现一次。
+        let merged = ConversationMerge.merge(
+            local: [firstUser, firstReply, secondUser],
+            remote: [firstUser, firstReply], displayText: \.text)
+        try check(merged.count == 3)
+        try check(merged.map(\.text) == ["你好", "已核对", "第二条"])
+        try check(merged.filter { $0.text == "第二条" }.count == 1)
+
+        // 两次相同的提问：按文本+下一条回复匹配，不会错位或重复。
+        let repeated = ConversationMerge.merge(
+            local: [RelayMessage(isUser: true, text: "重复"), RelayMessage(isUser: false, text: "答一"),
+                    RelayMessage(isUser: true, text: "重复"), RelayMessage(isUser: false, text: "答二")],
+            remote: [RelayMessage(isUser: true, text: "重复"), RelayMessage(isUser: false, text: "答一"),
+                     RelayMessage(isUser: true, text: "重复"), RelayMessage(isUser: false, text: "答二")],
+            displayText: \.text)
+        try check(repeated.count == 4)
+        try check(repeated.map(\.text) == ["重复", "答一", "重复", "答二"])
+
+        // 原生历史为空时直接用本地记录。
+        try check(ConversationMerge.merge(local: [firstUser], remote: [], displayText: \.text).count == 1)
+    }
+
+    func scrollStaysPutWhenScrolledUp() throws {
+        // 内容底端在可视区域内或刚超出一点时可以自动滚到底；已上翻很远时不能自动滚。
+        try check(ConversationScroll.isNearBottom(endMaxY: 700, viewportHeight: 700))
+        try check(ConversationScroll.isNearBottom(endMaxY: 800, viewportHeight: 700))
+        try check(!ConversationScroll.isNearBottom(endMaxY: 1200, viewportHeight: 700))
+        try check(ConversationScroll.isNearBottom(endMaxY: 820, viewportHeight: 700, threshold: 120))
+        try check(!ConversationScroll.isNearBottom(endMaxY: 821, viewportHeight: 700, threshold: 120))
     }
 
     private func fixture() throws -> URL {
@@ -519,6 +693,15 @@ struct WorkflowTests {
             try await Task.sleep(for: .milliseconds(10))
         }
         throw RelayError("等待测试轮次完成超时。")
+    }
+}
+
+private actor Attempts {
+    private(set) var count = 0
+
+    func next() -> Int {
+        count += 1
+        return count
     }
 }
 

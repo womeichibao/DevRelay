@@ -220,6 +220,43 @@ struct AgentReply: Sendable {
     var activity: [String] = []
 }
 
+/// 一轮执行中流出的部分结果：已出的回复文本和当前的思路与工具调用摘要。
+struct AgentProgress: Sendable {
+    var text: String
+    var activity: [String]
+}
+
+/// 一轮执行的中止令牌。适配器在令牌上登记中止动作（如结束子进程、关闭连接），
+/// 工作台取消轮次时调用 cancel()，适配器据此尽快停下并抛出 CancellationError。
+final class TurnCancellation: @unchecked Sendable {
+    private let lock = NSLock()
+    private var handlers: [() -> Void] = []
+    private(set) var isCancelled = false
+
+    func register(_ handler: @escaping () -> Void) {
+        lock.lock()
+        defer { lock.unlock() }
+        if isCancelled { handler() } else { handlers.append(handler) }
+    }
+
+    func cancel() {
+        lock.lock()
+        let pending = handlers
+        handlers.removeAll()
+        isCancelled = true
+        lock.unlock()
+        for handler in pending { handler() }
+    }
+}
+
+/// 一轮执行传给适配器的上下文：流式进度回调和中止令牌。
+struct TurnContext: Sendable {
+    var progress: @Sendable (AgentProgress) -> Void
+    var cancellation: TurnCancellation
+
+    static let inactive = TurnContext(progress: { _ in }, cancellation: TurnCancellation())
+}
+
 extension String {
     var trimmed: String { trimmingCharacters(in: .whitespacesAndNewlines) }
 

@@ -63,6 +63,49 @@ enum CompatibleAdapter {
         var choices: [Choice]
     }
 
+    /// 流式事件块：delta.content 是新出的正文，delta.tool_calls 是工具调用增量
+    ///（工具名通常只在该下标的第一块里出现，后续块只有 arguments）。
+    private struct StreamChunk: Decodable {
+        struct Choice: Decodable {
+            struct Delta: Decodable {
+                struct ToolCall: Decodable {
+                    struct Function: Decodable { var name: String?; var arguments: String? }
+                    var index: Int?
+                    var id: String?
+                    var function: Function?
+                }
+                var content: String?
+                var tool_calls: [ToolCall]?
+            }
+            var delta: Delta?
+            var finish_reason: String?
+        }
+        var choices: [Choice]
+    }
+
+    /// 解析一行 SSE 事件：返回本行新出的正文、工具调用（下标与工具名）和是否结束。
+    /// 非 data: 行或无法解析的行返回空结果；整行就是完整 Completion 对象时返回 completion。
+    static func parseSSELine(_ line: String) -> (content: String?, toolCall: (index: Int, name: String)?,
+                                                 done: Bool, completion: String?) {
+        guard line.hasPrefix("data:") else { return (nil, nil, false, nil) }
+        let payload = line.dropFirst("data:".count).trimmingCharacters(in: .whitespaces)
+        if payload == "[DONE]" { return (nil, nil, true, nil) }
+        guard let data = payload.data(using: .utf8) else { return (nil, nil, false, nil) }
+        if let chunk = try? JSONDecoder().decode(StreamChunk.self, from: data) {
+            let delta = chunk.choices.first?.delta
+            let call = delta?.tool_calls?.compactMap { call -> (index: Int, name: String)? in
+                guard let name = call.function?.name?.trimmed, !name.isEmpty else { return nil }
+                return (call.index ?? 0, name)
+            }.first
+            return (delta?.content, call, chunk.choices.first?.finish_reason != nil, nil)
+        }
+        if let completion = try? JSONDecoder().decode(Completion.self, from: data),
+           let text = completion.choices.first?.message.text?.trimmed, !text.isEmpty {
+            return (nil, nil, true, text)
+        }
+        return (nil, nil, false, nil)
+    }
+
     private struct ErrorBody: Decodable {
         struct Detail: Decodable { var message: String }
         var error: Detail
@@ -114,19 +157,20 @@ enum CompatibleAdapter {
         return modelIDs(result.data.map(\.id))
     }
 
-    static func run(role: RelayRole, prompt: String, attachments: [RelayInputFile]) async throws -> AgentReply {
+    static func run(role: RelayRole, prompt: String, attachments: [RelayInputFile],
+                    context: TurnContext = .inactive) async throws -> AgentReply {
         let model = role.model.trimmed
         guard !model.isEmpty else { throw RelayError("请在分支设置选择已启用的模型。") }
         let url = try apiURL(role.endpoint, resource: "chat/completions")
         let key = try loadKey(for: role.modelConnectionID ?? role.id, url: url)
 
-        var context = [Message]()
+        var contextMessages = [Message]()
         var remaining = 100_000
         for message in role.messages.lazy.filter({ $0.handoffCardIDs == nil }).suffix(32).reversed() {
             guard remaining > 0 else { break }
             let names = (message.attachments ?? []).map(\.name).joined(separator: "、")
             let text = names.isEmpty ? message.text : message.text + "\n附件：\(names)"
-            context.append(Message(role: message.isUser ? "user" : "assistant", content: .text(text.capped(remaining))))
+            contextMessages.append(Message(role: message.isUser ? "user" : "assistant", content: .text(text.capped(remaining))))
             remaining -= text.count
         }
 
@@ -142,22 +186,24 @@ enum CompatibleAdapter {
             }
         }
         let content: Message.Content = images.isEmpty ? .text(text) : .parts([.text(text)] + images)
-        let messages = context.reversed() + [Message(role: "user", content: content)]
+        let messages = contextMessages.reversed() + [Message(role: "user", content: content)]
         var request = authorizedRequest(url: url, key: key)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.httpBody = try JSONEncoder().encode(Request(model: model, messages: messages))
+        request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
+        request.httpBody = try JSONEncoder().encode(Request(model: model, messages: messages, stream: true))
 
         let session = makeSession(timeout: 180, resourceTimeout: 600)
         defer { session.finishTasksAndInvalidate() }
 
-        let data: Data
+        let bytes: URLSession.AsyncBytes
         let response: URLResponse
         do {
-            (data, response) = try await session.data(for: request)
+            (bytes, response) = try await session.bytes(for: request)
         } catch let error as URLError where [.cannotFindHost, .cannotConnectToHost, .notConnectedToInternet].contains(error.code) {
             throw RelayError("无法连接兼容模型服务，请检查地址和网络。\n\(error.localizedDescription)")
         } catch {
+            if error is CancellationError { throw error }
             throw PartiallySent(message: "兼容模型连接中断，请核对服务端请求记录。\n\(error.localizedDescription)")
         }
 
@@ -166,17 +212,58 @@ enum CompatibleAdapter {
         }
 
         if !(200..<300).contains(http.statusCode) {
-            let message = serviceError(status: http.statusCode, data: data, key: key)
+            var errorData = Data()
+            do { for try await byte in bytes { errorData.append(byte) } } catch { }
+            let message = serviceError(status: http.statusCode, data: errorData, key: key)
             if http.statusCode >= 500 { throw PartiallySent(message: message) }
             throw RelayError(message)
         }
-        guard let result = try? JSONDecoder().decode(Completion.self, from: data),
-              let reply = result.choices.first?.message.text?.trimmed, !reply.isEmpty
-        else {
+
+        // 在子任务里消费事件流：中止时令牌取消该任务，流随即中断；正文和工具调用边收边上报。
+        let streamTask = Task {
+            var replyText = ""
+            var toolNames: [Int: String] = [:]
+            var toolOrder: [Int] = []
+            var lastProgress = AgentProgress(text: "", activity: [])
+            func report() {
+                let activity = toolOrder.compactMap { toolNames[$0] }.map { "调用工具：\($0)" }
+                let update = AgentProgress(text: replyText, activity: activity)
+                if update.text != lastProgress.text || update.activity != lastProgress.activity {
+                    lastProgress = update
+                    context.progress(update)
+                }
+            }
+            for try await line in bytes.lines {
+                if context.cancellation.isCancelled { throw CancellationError() }
+                let parsed = Self.parseSSELine(line)
+                if let content = parsed.content, !content.isEmpty {
+                    replyText += content
+                    report()
+                }
+                if let call = parsed.toolCall {
+                    if toolNames[call.index] == nil { toolOrder.append(call.index) }
+                    toolNames[call.index] = call.name
+                    report()
+                }
+                if let completion = parsed.completion {
+                    replyText = completion
+                    break
+                }
+                if parsed.done { break }
+            }
+            return (replyText, toolOrder.compactMap { toolNames[$0] })
+        }
+        context.cancellation.register { streamTask.cancel() }
+        let (replyText, toolNames) = try await streamTask.value
+
+        guard !replyText.trimmed.isEmpty else {
             throw PartiallySent(message: "兼容模型服务已应答，回执里找不到消息正文。请检查响应是否兼容 Chat Completions。")
         }
-        // 自配模型用非流式 Chat Completions，没有工具调用事件，这里只记真实的执行阶段，不编造工具名。
-        return AgentReply(text: reply, sessionID: nil, activity: ["正在调用兼容模型", "已返回结果"])
+        // 工具调用来自响应里的 tool_calls；没有工具调用时才回退到执行阶段摘要，不编造工具名。
+        return AgentReply(text: replyText.trimmed, sessionID: nil,
+                          activity: toolNames.isEmpty
+                            ? ["正在调用兼容模型", "已返回结果"]
+                            : toolNames.map { "调用工具：\($0)" })
     }
 
     private static func authorizedRequest(url: URL, key: String?) -> URLRequest {

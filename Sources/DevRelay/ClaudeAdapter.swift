@@ -77,7 +77,8 @@ enum ClaudeAdapter {
         }.suffix(100).map { $0 }
     }
 
-    static func run(role: RelayRole, directory: String, prompt: String, attachments: [RelayInputFile]) throws -> AgentReply {
+    static func run(role: RelayRole, directory: String, prompt: String, attachments: [RelayInputFile],
+                    context: TurnContext = .inactive) throws -> AgentReply {
         var isDirectory: ObjCBool = false
         guard directory.hasPrefix("/"),
               FileManager.default.fileExists(atPath: directory, isDirectory: &isDirectory),
@@ -97,7 +98,8 @@ enum ClaudeAdapter {
 
         let target = try LaunchSupport.command(.claude)
         let images = attachments.filter(\.attachment.isImage)
-        var arguments = ["--print", "--output-format", images.isEmpty ? "json" : "stream-json",
+        // 始终用 stream-json：既能读到 assistant 事件里的 tool_use，也能在执行中轮询输出做流式展示。
+        var arguments = ["--print", "--output-format", "stream-json",
                          "--no-chrome", sessionOption, sessionID]
         if !images.isEmpty { arguments += ["--input-format", "stream-json", "--verbose"] }
         if role.kind == .tester {
@@ -152,13 +154,41 @@ enum ClaudeAdapter {
         process.terminationHandler = { _ in finished.signal() }
         try process.run()
 
-        if finished.wait(timeout: .now() + 1800) == .timedOut {
-            process.terminate()
-            throw PartiallySent(message: "Claude Code 运行超时，请到会话历史核对本轮。",
-                                sessionID: knownSessionID(sessionID, directory: directory))
+        // 轮询输出文件：200ms 读一次新内容，流式上报已出的回复文本和工具调用；
+        // 收到中止时结束进程并抛 CancellationError；1800 秒仍未结束按超时处理。
+        let deadline = DispatchTime.now() + .seconds(1800)
+        var offset: UInt64 = 0
+        var streamed = Data()
+        var lastProgress = AgentProgress(text: "", activity: [])
+        while true {
+            if context.cancellation.isCancelled {
+                process.terminate()
+                throw CancellationError()
+            }
+            let outcome = finished.wait(timeout: .now() + .milliseconds(200))
+            if let length = try? outputReader.seekToEnd(), length > offset {
+                try? outputReader.seek(toOffset: offset)
+                if let chunk = try? outputReader.read(upToCount: Int(length - offset)), !chunk.isEmpty {
+                    offset += UInt64(chunk.count)
+                    streamed.append(chunk)
+                    let events = Self.streamEvents(from: streamed)
+                    let update = AgentProgress(text: events.text,
+                                               activity: events.toolNames.map { "调用工具：\($0)" })
+                    if update.text != lastProgress.text || update.activity != lastProgress.activity {
+                        lastProgress = update
+                        context.progress(update)
+                    }
+                }
+            }
+            if outcome != .timedOut { break }
+            if DispatchTime.now() >= deadline {
+                process.terminate()
+                throw PartiallySent(message: "Claude Code 运行超时，请到会话历史核对本轮。",
+                                    sessionID: knownSessionID(sessionID, directory: directory))
+            }
         }
 
-        let result = readResult(outputReader, streaming: !images.isEmpty)
+        let result = readResult(outputReader, streaming: true)
         if process.terminationStatus != 0 || result?.isError == true {
             let stderrData = (try? diagnosticsReader.read(upToCount: 4096)) ?? Data()
             let stderr = String(decoding: stderrData, as: UTF8.self)
@@ -180,8 +210,57 @@ enum ClaudeAdapter {
             throw PartiallySent(message: "Claude Code 回执的会话与绑定不一致，请核对会话。",
                                 sessionID: knownSessionID(sessionID, directory: directory))
         }
-        // Claude Code --print 只返回最终结果，没有逐条工具调用事件，这里只记真实的执行阶段，不编造工具名。
-        return AgentReply(text: text, sessionID: sessionID, activity: ["Claude Code 正在执行", "已返回结果"])
+        // 工具调用来自 stream-json 里的 assistant 事件；解析不到时才回退到执行阶段摘要，不编造工具名。
+        var activityData = streamed
+        if activityData.isEmpty, let length = try? outputReader.seekToEnd(), length > 0 {
+            try? outputReader.seek(toOffset: 0)
+            activityData = (try? outputReader.read(upToCount: 8 * 1024 * 1024)) ?? Data()
+        }
+        let toolNames = Self.streamEvents(from: activityData).toolNames
+        return AgentReply(text: text, sessionID: sessionID,
+                          activity: toolNames.isEmpty
+                            ? ["Claude Code 正在执行", "已返回结果"]
+                            : toolNames.map { "调用工具：\($0)" })
+    }
+
+    /// 解析 stream-json 输出：按消息 ID 累积各条 assistant 回复的文本，并按顺序收集 tool_use 的工具名。
+    /// 同一条消息多次出现时取最新一次的完整文本（CLI 重发的是累计内容）；最终文本以 result 事件为准。
+    static func streamEvents(from data: Data) -> (text: String, toolNames: [String]) {
+        var texts: [String: String] = [:]
+        var order: [String] = []
+        var toolNames: [String] = []
+        for line in data.split(separator: 0x0A) {
+            guard let event = try? JSONSerialization.jsonObject(with: Data(line)) as? [String: Any],
+                  event["type"] as? String == "assistant",
+                  let message = event["message"] as? [String: Any],
+                  let blocks = message["content"] as? [[String: Any]] else { continue }
+            let id = (message["id"] as? String) ?? ""
+            var text = ""
+            for block in blocks {
+                switch block["type"] as? String {
+                case "text":
+                    if let piece = (block["text"] as? String)?.trimmed, !piece.isEmpty {
+                        text += text.isEmpty ? piece : "\n" + piece
+                    }
+                case "tool_use":
+                    if let name = (block["name"] as? String)?.trimmed, !name.isEmpty,
+                       toolNames.last != name, toolNames.count < 20 { toolNames.append(name) }
+                default:
+                    break
+                }
+            }
+            if !text.isEmpty {
+                if texts[id] == nil { order.append(id) }
+                texts[id] = text
+            }
+        }
+        let combined = order.compactMap { texts[$0] }.filter { !$0.isEmpty }.joined(separator: "\n\n")
+        return (combined, toolNames)
+    }
+
+    /// stream-json 里的真实工具调用摘要；没有工具调用时返回空数组，由调用方回退到执行阶段摘要。
+    static func toolActivity(from data: Data) -> [String] {
+        streamEvents(from: data).toolNames.map { "调用工具：\($0)" }
     }
 
     private static func readResult(_ reader: FileHandle, streaming: Bool) -> PrintResult? {

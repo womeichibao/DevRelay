@@ -51,7 +51,7 @@ struct CopyReplyButton: View {
 }
 
 @MainActor @discardableResult
-private func copyMessageText(_ source: String) -> Bool {
+func copyMessageText(_ source: String) -> Bool {
     let clipboard = NSPasteboard.general
     clipboard.clearContents()
     return clipboard.setString(source, forType: .string)
