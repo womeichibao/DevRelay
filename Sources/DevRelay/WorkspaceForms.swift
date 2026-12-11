@@ -542,6 +542,9 @@ struct CardReviewSheet: View {
     @State private var editing: RelayCard?
     @State private var confirmation: ReviewConfirmation?
     @State private var error: String?
+    // 复制口令后的“已复制”提示：两秒后恢复，避免一直停在已复制上。
+    @State private var copiedPrompt = false
+    @State private var promptCopyCount = 0
 
     private enum ReviewConfirmation {
         case cancel
@@ -668,6 +671,22 @@ struct CardReviewSheet: View {
                         .accessibilityHidden(true)
                     FormLabel("发送口令")
                     Spacer(minLength: 4)
+                    // 复制口令（Linear / GitHub 的复制按钮思路）：口令要贴到别处核对时，
+                    // 不用全选再复制，点一下就带走；已复制两秒后恢复。
+                    Button(copiedPrompt ? "已复制" : "复制口令") {
+                        copiedPrompt = copyMessageText(RelayProtocol.delivery(card, project: project, nickname: targetName))
+                        if copiedPrompt { promptCopyCount += 1 }
+                    }
+                    .buttonStyle(.borderless)
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(copiedPrompt ? RelayPalette.sent : RelayPalette.accent)
+                    .help("复制这张卡的发送口令")
+                    .accessibilityLabel(copiedPrompt ? "已复制口令" : "复制口令")
+                    .task(id: promptCopyCount) {
+                        guard copiedPrompt, (try? await Task.sleep(for: .seconds(2))) != nil,
+                              !Task.isCancelled else { return }
+                        copiedPrompt = false
+                    }
                     if recipient != nil {
                         Text(project.directory)
                             .font(.system(size: 10, design: .monospaced))
