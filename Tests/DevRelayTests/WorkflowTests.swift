@@ -32,7 +32,13 @@ struct WorkflowTests {
         try tests.relativeTimeStrings()
         try await tests.retryRegeneratesLastReply()
         try tests.duplicateProposalsAreDeduped()
-        print("工作流、模型、项目设置、附件与 Markdown 27 项检查通过。")
+        try tests.decodeKeepsValidCardsAndReportsLoss()
+        try tests.claudeNativeIDsMatchByContent()
+        try tests.codexHistoryKeepsOnlyRecentMessages()
+        try tests.awaitingCardsAreOldestFirst()
+        try await tests.retryAfterFailedTurn()
+        try tests.dataBackupKeepsPreviousSave()
+        print("工作流、模型、项目设置、附件与 Markdown 33 项检查通过。")
     }
 
     func routesApprovedTaskAndResult() async throws {
@@ -818,6 +824,146 @@ struct WorkflowTests {
         try check(store.send("再想想"))
         try check(!store.retryLastTurn(for: role.id))
         try await waitForTurns(store)
+    }
+
+    func dataBackupKeepsPreviousSave() throws {
+        // 每次保存先把上一份数据拷到 .bak：新文件写坏或下次读不出来时还能恢复。
+        let first = try fixture()
+        let second = try fixture()
+        defer {
+            try? FileManager.default.removeItem(at: first)
+            try? FileManager.default.removeItem(at: second)
+        }
+        let storage = first.appending(path: "local.json")
+        let store = RelayStore(dataURL: storage) { _, _, _, _, _ in AgentReply(text: "x") }
+        store.addProject(name: "一", directory: first.path)
+        try check(!FileManager.default.fileExists(atPath: storage.appendingPathExtension("bak").path))
+        store.addProject(name: "二", directory: second.path)
+        let backup = storage.appendingPathExtension("bak")
+        try check(FileManager.default.fileExists(atPath: backup.path))
+        let saved = try JSONDecoder().decode(RelayData.self, from: Data(contentsOf: backup))
+        try check(saved.projects.map(\.name) == ["一"])
+        try check(store.data.projects.map(\.name) == ["一", "二"])
+    }
+
+    func retryAfterFailedTurn() async throws {
+        // 轮次失败后最后一条是用户消息，之前只有 AI 回复旁才有“重新生成”，失败就没地方点；
+        // 现在 canRetry 为真，用户消息旁的重新生成能把同一条口令再跑一次。
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let attempts = Attempts()
+        let store = RelayStore(dataURL: directory.appending(path: "local.json")) { _, _, _, _, _ in
+            if await attempts.next() == 1 { throw RelayError("模拟失败。") }
+            return AgentReply(text: "第二次好了。")
+        }
+        store.addProject(name: "示例", directory: directory.path)
+        let role = try require(store.role)
+        try check(store.send("核对退款规则"))
+        try await waitForTurns(store)
+        try check(store.role?.messages.map(\.text) == ["核对退款规则"])
+        try check(store.canRetry(for: role.id))
+        try check(store.retryLastTurn(for: role.id))
+        try await waitForTurns(store)
+        try check(store.role?.messages.map(\.text) == ["核对退款规则", "第二次好了。"])
+    }
+
+    func awaitingCardsAreOldestFirst() throws {
+        // 待处理按最老优先：审批是先来先办的队列，最老的卡不能沉底；记录仍按最新优先。
+        var project = RelayProject(name: "示例", directory: "/tmp")
+        let business = try require(project.business)
+        let developer = try require(project.roles.first { $0.kind == .developer })
+        let now = Date()
+        var old = RelayCard(source: business.id, target: developer.id, title: "老卡", brief: "老卡")
+        old.created = now.addingTimeInterval(-86400)
+        var mid = RelayCard(source: business.id, target: developer.id, title: "中卡", brief: "中卡")
+        mid.created = now.addingTimeInterval(-3600)
+        var fresh = RelayCard(source: business.id, target: developer.id, title: "新卡", brief: "新卡")
+        fresh.created = now
+        var done = RelayCard(source: business.id, target: developer.id, title: "已发", brief: "已发", status: .sent)
+        done.created = now.addingTimeInterval(-10)
+        project.cards = [fresh, done, old, mid]
+        try check(project.awaitingCards().map(\.title) == ["老卡", "中卡", "新卡"])
+        try check(project.historyCards().map(\.title) == ["已发"])
+    }
+
+    func codexHistoryKeepsOnlyRecentMessages() throws {
+        // Codex 历史只保留最近 100 条（和 Claude 一致），长会话不会把几百条全塞进界面。
+        // 轮次按 API 的倒序（sortDirection=desc）传入，解析后按时间正序输出，保留最近 100 条。
+        var turns: [CodexObject] = []
+        for index in (1...60).reversed() {
+            turns.append([
+                "id": "turn-\(index)",
+                "items": [
+                    ["type": "userMessage", "id": "u\(index)", "content": "问\(index)"],
+                    ["type": "agentMessage", "id": "a\(index)", "text": "答\(index)"],
+                ],
+            ])
+        }
+        let parsed = CodexAdapter.historyMessages(from: turns)
+        try check(parsed.count == 100)
+        try check(parsed.first?.text == "问11")
+        try check(parsed.last?.text == "答60")
+    }
+
+    func claudeNativeIDsMatchByContent() throws {
+        // Claude 原生 ID 按内容取：尾部最后一条不一定是本轮的，内容对得上的优先；
+        // 对不上的时候再回退到最后一条。
+        let userID = UUID(), replyID = UUID(), staleID = UUID()
+        let candidates: [(uuid: UUID?, type: String, text: String?)] = [
+            (userID, "user", "核对退款规则"),
+            (replyID, "assistant", "已核对。"),
+            (staleID, "assistant", "本轮摘要：已完成核对。"),
+        ]
+        let picked = ClaudeAdapter.pickTurnNativeIDs(
+            candidates: candidates, userText: "核对退款规则", replyText: "已核对。")
+        try check(picked.user == userID.uuidString)
+        try check(picked.reply == replyID.uuidString)
+        let fallback = ClaudeAdapter.pickTurnNativeIDs(
+            candidates: candidates, userText: "另一件事", replyText: "另一条回复")
+        try check(fallback.user == userID.uuidString)
+        try check(fallback.reply == staleID.uuidString)
+        try check(ClaudeAdapter.pickTurnNativeIDs(candidates: [], userText: "x", replyText: "y") == (nil, nil))
+    }
+
+    func decodeKeepsValidCardsAndReportsLoss() throws {
+        // 交接解析不再全盘丢弃：一张卡无效只跳过那张，有效的照常出卡；块后还有文字也不丢卡。
+        let project = RelayProject(name: "示例", directory: "/tmp")
+        let business = try require(project.business)
+        let developer = try require(project.roles.first { $0.kind == .developer })
+        let mixed = """
+            已确认。
+            <relay_tasks>
+            [{"target":"not-a-uuid","title":"坏卡","brief":"坏卡","acceptance":""},
+             {"target":"\(developer.id)","title":"好卡","brief":"好卡","acceptance":""}]
+            </relay_tasks>
+            另外请注意回归范围。
+            """
+        let (mixedText, mixedCards) = RelayProtocol.decode(mixed, from: business, in: project)
+        try check(mixedCards.count == 1)
+        try check(mixedCards.first?.title == "好卡")
+        try check(mixedText.contains("另外请注意回归范围。"))
+        // 块在但 JSON 读不懂：不悄悄丢卡，正文里告诉用户重新生成。
+        let broken = "已确认。\n<relay_tasks>\n不是 JSON\n</relay_tasks>\n"
+        let (brokenText, brokenCards) = RelayProtocol.decode(broken, from: business, in: project)
+        try check(brokenCards.isEmpty)
+        try check(brokenText.contains("交接解析失败"))
+        // 每张卡都无效：同样告诉用户，而不是只剩一段没卡的回复。
+        let allBad = """
+            已确认。
+            <relay_tasks>
+            [{"target":"not-a-uuid","title":"坏卡","brief":"坏卡","acceptance":""}]
+            </relay_tasks>
+            """
+        let (allBadText, allBadCards) = RelayProtocol.decode(allBad, from: business, in: project)
+        try check(allBadCards.isEmpty)
+        try check(allBadText.contains("交接解析失败"))
+        // 超过 8 张只保留前 8 张，并告诉用户分批生成。
+        let many = (1...9).map { #"{"target":"\#(developer.id)","title":"任务\#($0)","brief":"任务\#($0)","acceptance":""}"# }
+            .joined(separator: ",\n")
+        let (manyText, manyCards) = RelayProtocol.decode(
+            "已确认。\n<relay_tasks>\n[\(many)]\n</relay_tasks>\n", from: business, in: project)
+        try check(manyCards.count == 8)
+        try check(manyText.contains("最多保留 8 张"))
     }
 
     func duplicateProposalsAreDeduped() throws {

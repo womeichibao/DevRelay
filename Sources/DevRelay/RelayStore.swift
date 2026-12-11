@@ -56,7 +56,9 @@ final class RelayStore {
             selectedRoleID = project?.business?.id
         } catch {
             storageBlocked = true
-            errorMessage = "无法读取 DevRelay 数据。\(error.localizedDescription)"
+            let backupExists = FileManager.default.fileExists(atPath: url.appendingPathExtension("bak").path)
+            let backupHint = backupExists ? "已保留上一份数据的备份（.bak），可手动恢复。" : ""
+            errorMessage = "无法读取 DevRelay 数据。\(error.localizedDescription)\(backupHint)"
         }
     }
 
@@ -443,6 +445,15 @@ final class RelayStore {
         }
     }
 
+    /// 失败的轮次能不能重新生成：最近一次普通对话的口令还在内存里、且当前没在执行。
+    /// 轮次失败后最后一条是用户消息，之前只有最后一条 AI 回复旁才有“重新生成”，
+    /// 失败时就没地方点了；现在失败后用户消息旁也能重新生成。
+    func canRetry(for roleID: UUID) -> Bool {
+        guard let role = project?.role(roleID), !role.archived, !isRunning(roleID),
+              let prompt = lastPrompt[roleID], !prompt.isEmpty else { return false }
+        return true
+    }
+
     /// 用最近一次普通对话的口令重新生成最后一条 AI 回复：不重复写用户消息，
     /// 新回复追加在原来那条之后。派单、交接轮次没有记口令时返回 false。
     @discardableResult
@@ -714,6 +725,13 @@ final class RelayStore {
         do {
             let encoder = JSONEncoder()
             encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+            // 先把上一份数据留个备份：万一新文件写坏或下次读不出来，还能从 .bak 恢复。
+            // 备份失败不拦保存，尽力而为。
+            if FileManager.default.fileExists(atPath: dataURL.path) {
+                let backup = dataURL.appendingPathExtension("bak")
+                try? FileManager.default.removeItem(at: backup)
+                try? FileManager.default.copyItem(at: dataURL, to: backup)
+            }
             try encoder.encode(next).write(to: dataURL, options: .atomic)
             data = next
             return true

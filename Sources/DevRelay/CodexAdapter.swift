@@ -114,8 +114,10 @@ enum CodexAdapter {
 
     /// 把 thread/turns/list 返回的轮次解析成消息：供 history() 使用，也供测试用样本数据验证。
     /// 未知 item 类型直接跳过，不编造内容；userMessage 的 content 可能是字符串也可能是文本块数组。
+    /// 只保留最近 100 条（和 Claude 一致）：长会话的轮次全量解析会把几百上千条消息
+    /// 都塞进界面和合并逻辑，旧消息在原生历史里本来也翻不到。
     static func historyMessages(from turns: [CodexObject]) -> [RelayMessage] {
-        turns.reversed().flatMap { turn in
+        Array(turns.reversed().flatMap { turn in
             (turn["items"] as? [CodexObject] ?? []).compactMap { item in
                 // item 自带的 id 是原生历史里的稳定标识，合并时优先按它匹配。
                 let nativeID = item["id"] as? String
@@ -141,7 +143,7 @@ enum CodexAdapter {
                     return nil
                 }
             }
-        }
+        }.suffix(100))
     }
 
     static func run(role: RelayRole, directory: String, prompt: String, attachments: [RelayInputFile],
