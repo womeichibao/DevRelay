@@ -44,6 +44,7 @@ struct WorkflowTests {
         try tests.slashCommandsMatchAndExpand()
         try tests.cardFilterAppliesStatusTargetQuery()
         try tests.conversationExportMarkdown()
+        try tests.conversationExportIncludesAnswerModel()
         try tests.quickSwitchFiltersAndSorts()
         try tests.roleOrderingPutsPinnedFirst()
         try tests.roleOrderingMoveKeepsGroups()
@@ -172,7 +173,7 @@ struct WorkflowTests {
         try tests.roleLastMessageAgoText()
         try tests.globalSearchSortsNewestFirst()
         try tests.claudeSessionsCarryLastActive()
-        print("工作流、模型、项目设置、附件与 Markdown 167 项检查通过。")
+        print("工作流、模型、项目设置、附件与 Markdown 168 项检查通过。")
     }
 
     func routesApprovedTaskAndResult() async throws {
@@ -1444,6 +1445,47 @@ struct WorkflowTests {
         try check(markdown.contains("- 附件：截图.png"))
         try check(markdown.contains("思路与工具调用：\n- 思路：读了退款代码"))
         try check(markdown.hasSuffix("\n") && !markdown.hasSuffix("\n\n"))
+    }
+
+    func conversationExportIncludesAnswerModel() throws {
+        // 导出带回答模型：第二十四轮只在界面上标了模型，导出里还是只有分支
+        // 当前用的模型；分支中途换过模型时，导出里也要写清这句是谁答的。
+        // 用户消息和没记模型的旧回复不写模型。
+        let project = RelayProject(name: "示例", directory: "/tmp")
+        let role = try require(project.business)
+        let messages = [
+            RelayMessage(isUser: true, text: "核对退款规则"),
+            RelayMessage(isUser: false, text: "已核对。", model: "gpt-5"),
+            RelayMessage(isUser: false, text: "旧回复，没记模型。"),
+        ]
+        let markdown = ConversationExport.markdown(projectName: project.name, role: role,
+                                                   messages: messages, displayText: \.text)
+        try check(markdown.contains(" · 模型：gpt-5\n"))
+        try check(!markdown.contains("## 用户 · 模型"))
+        try check(markdown.components(separatedBy: "模型：gpt-5").count == 2)
+
+        let text = ConversationExport.plainText(projectName: project.name, role: role,
+                                                messages: messages, displayText: \.text)
+        try check(text.contains(" · 模型：gpt-5："))
+
+        let json = ConversationExport.json(projectName: project.name, role: role,
+                                           messages: messages, displayText: \.text)
+        struct Decoded: Decodable {
+            struct Message: Decodable { var speaker: String; var model: String? }
+            var messages: [Message]
+        }
+        let decoded = try JSONDecoder().decode(Decoded.self, from: json.data(using: .utf8)!)
+        try check(decoded.messages.map(\.model) == [nil, "gpt-5", nil])
+
+        let html = ConversationExport.html(projectName: project.name, role: role,
+                                           messages: messages, displayText: \.text)
+        try check(html.contains(" · 模型：gpt-5"))
+
+        var projectWithMessages = project
+        addMessage("核对退款规则", to: role.id, in: &projectWithMessages)
+        addMessage("已核对。", to: role.id, in: &projectWithMessages, isUser: false, model: "gpt-5")
+        let whole = ConversationExport.projectMarkdown(project: projectWithMessages)
+        try check(whole.contains(" · 模型：gpt-5\n"))
     }
 
     func quickSwitchFiltersAndSorts() throws {
@@ -3497,9 +3539,9 @@ struct WorkflowTests {
 
     private func addMessage(_ text: String, to roleID: UUID,
                             in project: inout RelayProject, isUser: Bool = true,
-                            created: Date = Date()) {
+                            created: Date = Date(), model: String? = nil) {
         guard var role = project.role(roleID) else { return }
-        role.messages.append(RelayMessage(isUser: isUser, text: text, created: created))
+        role.messages.append(RelayMessage(isUser: isUser, text: text, created: created, model: model))
         project.roles.replaceByID(role)
     }
 
@@ -3728,9 +3770,19 @@ struct WorkflowTests {
         let decoded = try JSONDecoder().decode(TurnRecord.self, from: Data(json.utf8))
         try check(decoded.outcome == .failed)
         try check(decoded.duration == 5)
+        try check(decoded.error == nil)
         let empty = try JSONDecoder().decode(TurnRecord.self, from: Data("{}".utf8))
         try check(empty.outcome == .success)
         try check(empty.duration == 0)
+        try check(empty.error == nil)
+        // 失败原因跟着记录走：只留最近 10 条时也不丢，编解码一圈还在。
+        let withError = TurnRecord(started: Date(timeIntervalSince1970: 100), duration: 2,
+                                   outcome: .failed, error: "模拟失败。")
+        let kept = TurnLog.appending(withError, to: records)
+        try check(kept.last?.error == "模拟失败。")
+        let encoded = try JSONEncoder().encode(withError)
+        let roundTripped = try JSONDecoder().decode(TurnRecord.self, from: encoded)
+        try check(roundTripped.error == "模拟失败。")
     }
 
     func recentTurnsRecordSuccessAndFailure() async throws {
@@ -3752,6 +3804,7 @@ struct WorkflowTests {
         let failed = try require(store.role?.recentTurns)
         try check(failed.count == 1)
         try check(failed.first?.outcome == .failed)
+        try check(failed.first?.error == "模拟失败。")
         try check((failed.first?.duration ?? -1) >= 0)
         try check((failed.first?.started ?? .distantPast) >= started)
         try check(store.retryLastTurn(for: role.id))
@@ -3759,6 +3812,7 @@ struct WorkflowTests {
         let records = try require(store.role?.recentTurns)
         try check(records.count == 2)
         try check(records.map(\.outcome) == [.failed, .success])
+        try check(records.last?.error == nil)
         try check((records.last?.duration ?? -1) >= 0)
     }
 

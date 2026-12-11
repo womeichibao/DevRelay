@@ -45,6 +45,15 @@ enum ConversationExport {
         return message.text
     }
 
+    /// AI 回复旁的回答模型（ChatGPT / Claude 桌面端每条回复旁都写模型名，
+    /// 第二十四轮只在界面上标了，导出里还是只有分支当前用的模型）：分支
+    /// 中途换过模型时，导出里也要写清这句是谁答的；用户消息和没记模型的
+    /// 旧回复不写，免得编造。
+    static func modelLabel(for message: RelayMessage) -> String? {
+        guard !message.isUser, let model = message.model?.trimmed, !model.isEmpty else { return nil }
+        return model
+    }
+
     /// 导出整个项目为 Markdown（Notion 的导出整个工作区思路）：数据备份
     /// 是 JSON、只给恢复用，归档留底或发给别人看时要一份能直接读的；
     /// 全部支的对话按分支分节写进一个文件，交接卡跟在各自的分支后面。
@@ -66,7 +75,8 @@ enum ConversationExport {
             for message in role.messages {
                 let text = displayText(for: message, from: role, in: project)
                 guard !text.trimmed.isEmpty || !(message.attachments ?? []).isEmpty else { continue }
-                lines.append("### \(message.isUser ? "用户" : role.name) · \(timestamp(for: message, after: previous))")
+                let model = modelLabel(for: message).map { " · 模型：\($0)" } ?? ""
+                lines.append("### \(message.isUser ? "用户" : role.name) · \(timestamp(for: message, after: previous))\(model)")
                 previous = message
                 lines.append("")
                 if !text.trimmed.isEmpty { lines.append(text) }
@@ -107,7 +117,8 @@ enum ConversationExport {
         for message in messages {
             let text = displayText(message)
             guard !text.trimmed.isEmpty || !(message.attachments ?? []).isEmpty else { continue }
-            lines.append("## \(message.isUser ? "用户" : role.name) · \(timestamp(for: message, after: previous))")
+            let model = modelLabel(for: message).map { " · 模型：\($0)" } ?? ""
+            lines.append("## \(message.isUser ? "用户" : role.name) · \(timestamp(for: message, after: previous))\(model)")
             previous = message
             lines.append("")
             if !text.trimmed.isEmpty { lines.append(text) }
@@ -198,8 +209,9 @@ enum ConversationExport {
             let text = displayText(message)
             guard !text.trimmed.isEmpty || !(message.attachments ?? []).isEmpty else { continue }
             let who = message.isUser ? "用户" : role.name
+            let model = modelLabel(for: message).map { " · 模型：\(escaping($0))" } ?? ""
             parts.append("<div class=\"message\(message.isUser ? " user" : "")\">")
-            parts.append("<div class=\"head\">\(escaping(who)) · \(escaping(timestamp(for: message, after: previous)))"
+            parts.append("<div class=\"head\">\(escaping(who)) · \(escaping(timestamp(for: message, after: previous)))\(model)"
                 + (message.starred ? " <span class=\"star\">★ 已收藏</span>" : "") + "</div>")
             previous = message
             if !text.trimmed.isEmpty { parts.append("<div class=\"body\">\(escaping(text))</div>") }
@@ -266,7 +278,8 @@ enum ConversationExport {
         for message in messages {
             let text = displayText(message)
             guard !text.trimmed.isEmpty || !(message.attachments ?? []).isEmpty else { continue }
-            lines.append("\(message.isUser ? "用户" : role.name) · \(timestamp(for: message, after: previous))：")
+            let model = modelLabel(for: message).map { " · 模型：\($0)" } ?? ""
+            lines.append("\(message.isUser ? "用户" : role.name) · \(timestamp(for: message, after: previous))\(model)：")
             previous = message
             if !text.trimmed.isEmpty { lines.append(text) }
             if message.starred { lines.append("已收藏") }
@@ -299,6 +312,7 @@ enum ConversationExport {
             var starred: Bool
             var attachments: [String]
             var activity: [String]
+            var model: String?
         }
         struct ExportedCard: Codable {
             var title: String
@@ -334,7 +348,7 @@ enum ConversationExport {
                     speaker: message.isUser ? "用户" : role.name,
                     text: text, created: isoString(from: message.created), starred: message.starred,
                     attachments: (message.attachments ?? []).map(\.name),
-                    activity: message.activity ?? [])
+                    activity: message.activity ?? [], model: modelLabel(for: message))
             },
             cards: relatedCards(for: role, in: cards).map { card in
                 ExportedCard(title: card.title, status: card.status.title,
