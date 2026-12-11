@@ -44,6 +44,43 @@ enum BranchAttachments {
         return entries.filter { $0.attachment.name.localizedCaseInsensitiveContains(query) }
     }
 
+    /// 附件一览的排序（Finder 的排序思路）：默认按消息顺序，大文件多的
+    /// 时候按大小找最大的、按名字找某个文件，比一条一条翻快；
+    /// 大小相同时保持消息顺序，Swift 的 sorted 本来就是稳定的。
+    enum Sort: String, CaseIterable {
+        case messageOrder, size, name
+
+        var title: String {
+            switch self {
+            case .messageOrder: "按消息顺序"
+            case .size: "按大小"
+            case .name: "按名字"
+            }
+        }
+    }
+
+    /// 按指定方式排附件：大小是大的在前、没有大小的旧数据按 0 算沉底；
+    /// 名字不区分大小写；消息顺序原样返回。
+    static func sorted(entries: [BranchAttachmentEntry], by sort: Sort) -> [BranchAttachmentEntry] {
+        switch sort {
+        case .messageOrder:
+            return entries
+        case .size:
+            return entries.sorted { ($0.attachment.size ?? 0) > ($1.attachment.size ?? 0) }
+        case .name:
+            return entries.sorted {
+                $0.attachment.name.localizedCaseInsensitiveCompare($1.attachment.name) == .orderedAscending
+            }
+        }
+    }
+
+    /// 附件一览的总计：共几张、合计多大；旧数据都没有大小时只写张数，不编造。
+    static func summary(entries: [BranchAttachmentEntry]) -> String {
+        let known = entries.compactMap(\.attachment.size)
+        if known.isEmpty { return "共 \(entries.count) 个附件" }
+        return "共 \(entries.count) 个附件 · 合计 \(AttachmentSize.string(bytes: known.reduce(0, +)))"
+    }
+
     /// 附件所在消息的 id：条目只记了第几条消息，按下标取 id，越界返回 nil；
     /// 附件一览的“定位到消息”靠它跳回对话。
     static func messageID(of entry: BranchAttachmentEntry, in messages: [RelayMessage]) -> UUID? {

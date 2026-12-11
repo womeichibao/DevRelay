@@ -518,22 +518,31 @@ struct WorkspaceView: View {
         // 切项目之前就知道哪个项目有卡等着审，不用一个个点进去看。
         let pending = PendingOverview.totalPending(in: [project])
         return Button { store.selectProject(project.id) } label: {
-            HStack {
-                if store.project?.id == project.id {
-                    Label(project.name, systemImage: "checkmark")
-                } else {
-                    Text(project.name)
+            VStack(alignment: .leading, spacing: 1) {
+                HStack {
+                    if store.project?.id == project.id {
+                        Label(project.name, systemImage: "checkmark")
+                    } else {
+                        Text(project.name)
+                    }
+                    Spacer(minLength: 8)
+                    if pending > 0 {
+                        Text("\(pending)")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(RelayPalette.paper)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(RelayPalette.accent, in: Capsule())
+                            .accessibilityLabel("\(pending) 张待确认交接")
+                    }
                 }
-                Spacer(minLength: 8)
-                if pending > 0 {
-                    Text("\(pending)")
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(RelayPalette.paper)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background(RelayPalette.accent, in: Capsule())
-                        .accessibilityLabel("\(pending) 张待确认交接")
-                }
+                // 工作目录写在名字下面：同名项目、多个 worktree 时一眼分清
+                // 指的是哪个目录，不用先进去再看项目设置。
+                Text(project.directory)
+                    .font(.system(size: 10))
+                    .foregroundStyle(RelayPalette.muted)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
             }
         }
     }
@@ -871,7 +880,13 @@ private struct ConversationView: View {
     @State private var copiedConversation = false
 
     private var searchMatches: [RelayMessage] {
-        ConversationSearch.matches(in: displayedMessages, query: searchText, text: messageText)
+        ConversationSearch.matches(in: displayedMessages, query: searchText, text: searchableMessageText)
+    }
+
+    /// 对话内搜索用的正文：正文加附件名；复制和引用仍用 messageText，
+    /// 不把文件名拼进引用块和剪贴板。
+    private func searchableMessageText(_ message: RelayMessage) -> String {
+        ConversationSearch.searchableText(for: message, displayText: messageText)
     }
 
     /// 当前显示的消息：先按发言人筛，再只看收藏；搜索也在显示的消息里找。
@@ -1339,7 +1354,7 @@ private struct ConversationView: View {
                 .font(.system(size: 12, weight: .medium))
                 .foregroundStyle(RelayPalette.muted)
                 .accessibilityHidden(true)
-            TextField("搜索对话…", text: $searchText)
+            TextField("搜索对话与附件名…", text: $searchText)
                 .textFieldStyle(.plain)
                 .font(.system(size: 13))
                 .focused($searchFocused)
@@ -1347,7 +1362,7 @@ private struct ConversationView: View {
                 .onExitCommand { searching = false }
                 .onChange(of: searchText) { _, newValue in
                     matchIndex = 0
-                    let found = ConversationSearch.matches(in: messages, query: newValue, text: messageText)
+                    let found = ConversationSearch.matches(in: messages, query: newValue, text: searchableMessageText)
                     if let first = found.first { proxy.scrollTo(first.id, anchor: .top) }
                 }
             if !searchText.trimmed.isEmpty {
@@ -1700,12 +1715,21 @@ private struct ConversationView: View {
                     .padding([.horizontal, .top], 10)
             }
             if !attachmentDrafts.isEmpty {
-                DraftAttachmentStrip(drafts: attachmentDrafts,
-                                     remove: { store.removeAttachment($0, from: role.id) },
-                                     removeAll: { store.clearAttachments(for: role.id) })
-                    .disabled(sendingAttachments)
-                    .padding(.horizontal, 11)
-                    .padding(.top, 9)
+                VStack(alignment: .leading, spacing: 4) {
+                    DraftAttachmentStrip(drafts: attachmentDrafts,
+                                         remove: { store.removeAttachment($0, from: role.id) },
+                                         removeAll: { store.clearAttachments(for: role.id) })
+                        .disabled(sendingAttachments)
+                    // 草稿附件总计：贴了几张、共多大、离 40 MB 上限还有多远，
+                    // 快到上限用警告色，别等到发送时才报超了。
+                    Text(AttachmentSize.draftSummary(count: attachmentDrafts.count,
+                                                     totalBytes: draftAttachmentTotalBytes))
+                        .font(.system(size: 11))
+                        .foregroundStyle(AttachmentSize.isNearLimit(totalBytes: draftAttachmentTotalBytes)
+                                         ? RelayPalette.warning : RelayPalette.muted)
+                }
+                .padding(.horizontal, 11)
+                .padding(.top, 9)
             }
             if !queued.isEmpty {
                 queuedStrip
@@ -2050,6 +2074,9 @@ private struct ConversationView: View {
     }
 
     private var attachmentDrafts: [AttachmentDraft] { store.attachmentDrafts[role.id] ?? [] }
+
+    /// 草稿附件合计大小：输入框下面写总计，离 40 MB 上限还有多远一眼看到。
+    private var draftAttachmentTotalBytes: Int { attachmentDrafts.reduce(0) { $0 + $1.data.count } }
 
     /// 本分支排队等着发的消息：执行中发出去的都先攒在这里，本轮结束自动接着发。
     private var queued: [QueuedMessage] { store.queuedMessages[role.id] ?? [] }
