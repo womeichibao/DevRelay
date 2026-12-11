@@ -29,14 +29,15 @@ enum CardFilterStatus: String, CaseIterable, Sendable {
 }
 
 enum CardFilter {
-    /// 对传入的卡片列表做筛选：状态、接收分支（nil 为全部）、关键字
+    /// 对传入的卡片列表做筛选：状态、接收分支、来源分支（nil 为全部）、关键字
     /// （标题、口令、来源或接收分支名，忽略大小写）。空查询不限制。
     static func apply(cards: [RelayCard], status: CardFilterStatus, target: UUID?,
-                      query: String, roleName: (UUID) -> String?) -> [RelayCard] {
+                      source: UUID? = nil, query: String, roleName: (UUID) -> String?) -> [RelayCard] {
         let needle = query.trimmed.lowercased()
         return cards.filter { card in
             if let statuses = status.statuses, !statuses.contains(card.status) { return false }
             if let target, card.target != target { return false }
+            if let source, card.source != source { return false }
             guard !needle.isEmpty else { return true }
             let haystack = [
                 card.title, card.brief,

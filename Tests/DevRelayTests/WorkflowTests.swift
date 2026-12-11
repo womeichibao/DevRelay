@@ -97,7 +97,13 @@ struct WorkflowTests {
         try tests.turnDurationStrings()
         try await tests.turnDurationIsRecordedAfterSuccessfulTurn()
         try tests.conversationExportIncludesRelatedCards()
-        print("工作流、模型、项目设置、附件与 Markdown 92 项检查通过。")
+        try tests.sendQueueCapsAtFiveAndKeepsOrder()
+        try await tests.queuedMessageSendsAfterCurrentTurnFinishes()
+        try await tests.queuedMessageCanBeCancelledBeforeItSends()
+        try tests.roleStatusShowsQueuedWhenNotRunning()
+        try await tests.markAllReadClearsUnreadForEveryRole()
+        try tests.cardFilterAppliesSource()
+        print("工作流、模型、项目设置、附件与 Markdown 98 项检查通过。")
     }
 
     func routesApprovedTaskAndResult() async throws {
@@ -2194,6 +2200,120 @@ struct WorkflowTests {
         let empty = ConversationExport.markdown(projectName: project.name, role: business,
                                                 messages: messages, displayText: \.text)
         try check(!empty.contains("交接卡"))
+    }
+
+    func sendQueueCapsAtFiveAndKeepsOrder() throws {
+        // 排队：先进先出，最多 5 条，满了不再收；空队列没有下一条。
+        var queue: [QueuedMessage] = []
+        for index in 1...5 {
+            queue = try require(SendQueue.enqueue(
+                QueuedMessage(text: "第\(index)句", files: [], handoffTargets: []), into: queue))
+        }
+        try check(queue.count == 5)
+        try check(SendQueue.enqueue(QueuedMessage(text: "第6句", files: [], handoffTargets: []),
+                                    into: queue) == nil)
+        let (first, rest) = try require(SendQueue.dequeue(from: queue))
+        try check(first.text == "第1句")
+        try check(rest.count == 4)
+        try check(SendQueue.dequeue(from: []) == nil)
+    }
+
+    func queuedMessageSendsAfterCurrentTurnFinishes() async throws {
+        // 排队发送：第一轮还没跑完时发第二句，返回成功、进队列不丢；
+        // 第一轮结束自动接着发，两句都发出去、顺序不变，队列清空。
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let storage = directory.appending(path: "local.json")
+        let attempts = Attempts()
+        let store = RelayStore(dataURL: storage) { _, _, _, _, _ in
+            if await attempts.next() == 1 { try await Task.sleep(for: .milliseconds(300)) }
+            return AgentReply(text: "已完成。")
+        }
+        store.addProject(name: "示例", directory: directory.path)
+        let roleID = try require(store.role?.id)
+        try check(store.send("第一句"))
+        try check(store.isRunning(roleID))
+        try check(store.send("第二句"))
+        try check(store.queuedCount(for: roleID) == 1)
+        try await waitForTurns(store)
+        try check(store.queuedCount(for: roleID) == 0)
+        let userMessages = store.project?.role(roleID)?.messages.filter(\.isUser) ?? []
+        try check(userMessages.map(\.text) == ["第一句", "第二句"])
+    }
+
+    func queuedMessageCanBeCancelledBeforeItSends() async throws {
+        // 排队的消息还没轮到它时可以撤回：撤了之后本轮结束也不会再发。
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let storage = directory.appending(path: "local.json")
+        let attempts = Attempts()
+        let store = RelayStore(dataURL: storage) { _, _, _, _, _ in
+            if await attempts.next() == 1 { try await Task.sleep(for: .milliseconds(300)) }
+            return AgentReply(text: "已完成。")
+        }
+        store.addProject(name: "示例", directory: directory.path)
+        let roleID = try require(store.role?.id)
+        try check(store.send("第一句"))
+        try check(store.send("第二句"))
+        try check(store.queuedCount(for: roleID) == 1)
+        store.removeQueuedMessage(at: 0, for: roleID)
+        try check(store.queuedCount(for: roleID) == 0)
+        try await waitForTurns(store)
+        let userMessages = store.project?.role(roleID)?.messages.filter(\.isUser) ?? []
+        try check(userMessages.map(\.text) == ["第一句"])
+    }
+
+    func roleStatusShowsQueuedWhenNotRunning() throws {
+        // 分支状态排队：没在跑、排了消息时显示排队；正在执行优先于排队显示；
+        // 没排队、没在跑、没等回传就是空闲。
+        let role = RelayRole(kind: .developer)
+        let now = Date()
+        try check(RoleStatus.status(for: role, running: false, startedAt: nil, cards: [],
+                                    queuedCount: 2, now: now) == .queued(count: 2))
+        let started = now.addingTimeInterval(-30)
+        try check(RoleStatus.status(for: role, running: true, startedAt: started, cards: [],
+                                    queuedCount: 2, now: now) == .running(startedAt: started))
+        try check(RoleStatus.status(for: role, running: false, startedAt: nil, cards: [],
+                                    queuedCount: 0, now: now) == .idle)
+    }
+
+    func markAllReadClearsUnreadForEveryRole() async throws {
+        // 全部标为已读：消息送到没在看的分支攒了未读，一键清掉，不用逐个点开。
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let storage = directory.appending(path: "local.json")
+        let store = RelayStore(dataURL: storage) { _, _, _, _, _ in AgentReply(text: "已核对。") }
+        store.addProject(name: "样本项目", directory: directory.path)
+        let business = try require(store.project?.business)
+        let developer = try require(store.project?.roles.first { $0.kind == .developer })
+        store.selectRole(developer.id)
+        let card = RelayCard(source: developer.id, target: business.id, title: "核对", brief: "核对一下")
+        store.saveCard(card)
+        let saved = try require(store.project?.cards.first)
+        store.confirmCard(saved.id)
+        try await waitForTurns(store)
+        try check(store.project?.role(business.id)?.unreadCount == 2)
+        store.markAllRead()
+        try check(store.project?.role(business.id)?.unreadCount == 0)
+        try check(store.project?.role(developer.id)?.unreadCount == 0)
+    }
+
+    func cardFilterAppliesSource() throws {
+        // 交接筛选加来源分支：只看某个分支发出的卡；来源和接收可以叠加筛。
+        let project = RelayProject(name: "示例", directory: "/tmp")
+        let business = try require(project.business)
+        let developer = try require(project.roles.first { $0.kind == .developer })
+        let tester = try require(project.roles.first { $0.kind == .tester })
+        let name = { (id: UUID) in project.role(id)?.name }
+        let fromBusiness = RelayCard(source: business.id, target: developer.id, title: "派活", brief: "做")
+        let fromDeveloper = RelayCard(source: developer.id, target: business.id, title: "回传", brief: "做完")
+        let cards = [fromBusiness, fromDeveloper]
+        try check(CardFilter.apply(cards: cards, status: .all, target: nil, source: developer.id,
+                                   query: "", roleName: name).map(\.title) == ["回传"])
+        try check(CardFilter.apply(cards: cards, status: .all, target: business.id, source: developer.id,
+                                   query: "", roleName: name).map(\.title) == ["回传"])
+        try check(CardFilter.apply(cards: cards, status: .all, target: nil, source: tester.id,
+                                   query: "", roleName: name).isEmpty)
     }
 
     private func fixture() throws -> URL {
