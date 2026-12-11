@@ -663,6 +663,14 @@ struct WorkspaceView: View {
         .padding(.horizontal, 4)
     }
 
+    /// 等回传的文案：只写“等待回传”不知道等了多久，取最早一张已送达未回传卡
+    /// 的送达时间拼上“已等 3 小时”；旧数据没有 updated 时用创建时间兜底，
+    /// 一张这样的卡都没有时只写“等待回传”。
+    private func awaitingReturnText(for roleID: UUID, cards: [RelayCard]) -> String {
+        guard let since = RoleStatus.awaitingReturnSince(cards: cards, for: roleID) else { return "等待回传" }
+        return "等待回传 · 已等 \(RelayTime.elapsedString(from: since))"
+    }
+
     private func roleButton(_ role: RelayRole) -> some View {
         let selected = store.selectedRoleID == role.id
         let running = store.isRunning(role.id)
@@ -762,7 +770,7 @@ struct WorkspaceView: View {
                                 .font(.system(size: 9, weight: .semibold))
                                 .foregroundStyle(RelayPalette.muted)
                                 .accessibilityHidden(true)
-                            Text("等待回传")
+                            Text(awaitingReturnText(for: role.id, cards: store.project?.cards ?? []))
                                 .font(.system(size: 11))
                                 .foregroundStyle(RelayPalette.muted)
                         }
@@ -1028,6 +1036,10 @@ private struct ConversationView: View {
     // 输入框 Markdown 预览：口令里常带代码块和列表，发出前看一眼渲染效果，
     // 围栏没闭合、列表缩进错了一眼看到；预览时只读，发送按钮照常能用。
     @State private var showingComposerPreview = false
+    // 全部展开长消息（ChatGPT / Slack 的展开全部思路）：长对话里每条超 1200 字的
+    // 回复都要逐条点“展开全文”，翻旧对话复盘时太费事；这里一次全展开，再点收回。
+    // ConversationView 按分支建，切分支就清掉。
+    @State private var expandAllLongMessages = false
 
     private var searchMatches: [RelayMessage] {
         ConversationSearch.matches(in: displayedMessages, query: searchText, text: searchableMessageText,
@@ -1045,6 +1057,14 @@ private struct ConversationView: View {
     private var displayedMessages: [RelayMessage] {
         let bySpeaker = MessageSpeakerFilter.apply(messages: messages, speaker: speakerFilter)
         return showingStarredOnly ? bySpeaker.filter(\.starred) : bySpeaker
+    }
+
+    /// 当前显示的消息里有没有需要折叠的长消息：没有时“展开全部长消息”不用给入口。
+    /// 折叠用的正文和渲染时同一份：交接消息是原文，用户消息和 AI 回复是 messageText。
+    private var hasFoldableMessage: Bool {
+        displayedMessages.contains { message in
+            MessageFold.needsFold(message.handoffCardIDs == nil ? messageText(message) : message.text)
+        }
     }
 
     private var searchMatchIDs: Set<UUID> {
@@ -1257,6 +1277,17 @@ private struct ConversationView: View {
             .relayAction()
             .keyboardShortcut("f", modifiers: .command)
             .help("在对话内搜索 (⌘F)")
+            // 展开全部长消息：超 1200 字的回复默认只看开头，逐条点开太费事，
+            // 这里一次全展开；没有长消息时不给入口，免得点了没反应。
+            Button { expandAllLongMessages.toggle() } label: {
+                Label(expandAllLongMessages ? "收起长消息" : "展开全部长消息",
+                      systemImage: expandAllLongMessages ? "rectangle.compress.vertical" : "rectangle.expand.vertical")
+                    .labelStyle(.iconOnly)
+            }
+            .relayAction()
+            .disabled(!hasFoldableMessage)
+            .help(expandAllLongMessages ? "把长消息收回只看开头" : "把当前对话里的长消息一次展开完")
+            .accessibilityLabel(expandAllLongMessages ? "收起长消息" : "展开全部长消息")
             Menu {
                 Button("导出为 Markdown") { exportConversation(format: .markdown) }
                 Button("导出为纯文本") { exportConversation(format: .plainText) }
@@ -1373,7 +1404,8 @@ private struct ConversationView: View {
                                                              starred: message.starred,
                                                              toggleStar: { store.toggleStarred(messageID: message.id, for: role.id) },
                                                              turnDuration: message.id == messages.last?.id
-                                                                ? store.lastTurnDuration[role.id] : nil)
+                                                                ? store.lastTurnDuration[role.id] : nil,
+                                                             forceExpanded: expandAllLongMessages)
                                         }
                                     }
                                     .id(message.id)
@@ -1856,7 +1888,7 @@ private struct ConversationView: View {
                 .accessibilityLabel("跳到引用的原文")
             }
             if !text.isEmpty {
-                FoldableMessage(source: text, inverted: true)
+                FoldableMessage(source: text, inverted: true, forceExpanded: expandAllLongMessages)
             }
             SentAttachmentStrip(attachments: message.attachments ?? [], store: store)
             HStack(spacing: 10) {
@@ -1925,7 +1957,7 @@ private struct ConversationView: View {
 
     private func handoffMessage(_ message: RelayMessage, cardIDs: [UUID]) -> some View {
         VStack(alignment: .leading, spacing: 7) {
-            FoldableMessage(source: message.text)
+            FoldableMessage(source: message.text, forceExpanded: expandAllLongMessages)
             SentAttachmentStrip(attachments: message.attachments ?? [], store: store)
             ForEach(cardIDs, id: \.self) { id in
                 if let card = project.cards.first(where: { $0.id == id }),
@@ -2424,6 +2456,15 @@ private struct ConversationView: View {
                                                 .foregroundStyle(RelayPalette.accent)
                                         }
                                     }
+                                    // 待确认数（⌘K 快速切换行同款）：提过去之前就知道这个
+                                    // 分支有没有卡等着审，有卡先审卡再提新口令，不用提过去
+                                    // 才发现前面还有没审的；没有时不占地方。
+                                    let pending = project.pendingCardCount(for: target.id)
+                                    if pending > 0 {
+                                        Text("\(pending) 待确认")
+                                            .font(.system(size: 11, weight: .medium))
+                                            .foregroundStyle(RelayPalette.accent)
+                                    }
                                     // 提供方和模型写在行尾：同名分支、或一个分支换过模型时，
                                     // 只看名字分不清提及的是哪个，行尾一眼看到底。
                                     Text("\(target.provider.title) · \(target.model.isEmpty ? "默认模型" : target.model)")
@@ -2736,14 +2777,19 @@ private struct ConversationView: View {
 private struct FoldableMessage: View {
     let source: String
     var inverted = false
+    /// 全部展开时由父视图传 true：长消息一次全展开，逐条的“展开全文”按钮
+    /// 先藏起来，免得点一下收起又被全局展开盖回去、看起来像没反应。
+    var forceExpanded = false
     @State private var expanded = false
 
     var body: some View {
+        // 全局展开优先于本条的收起状态；收回全局展开后，本条之前展开过的仍展开。
+        let showingFull = expanded || forceExpanded
         VStack(alignment: .leading, spacing: 6) {
-            MarkdownMessageView(source: expanded || !MessageFold.needsFold(source)
+            MarkdownMessageView(source: showingFull || !MessageFold.needsFold(source)
                                 ? source : MessageFold.preview(source), inverted: inverted)
                 .equatable()
-            if MessageFold.needsFold(source) {
+            if !forceExpanded, MessageFold.needsFold(source) {
                 Button(expanded ? "收起" : "展开全文（共 \(source.count) 字）") { expanded.toggle() }
                     .buttonStyle(.borderless)
                     .font(.system(size: 11, weight: .medium))
@@ -2772,9 +2818,12 @@ struct AssistantMessage: View {
     // 上一轮用时（Linear / GitHub Actions 的耗时思路）：只有最后一条 AI 回复才传，
     // 写在名字旁边，下次同样口令等多久心里有数。
     var turnDuration: TimeInterval? = nil
+    // 全部展开长消息时由父视图传 true，和 FoldableMessage 的 forceExpanded 同一条线。
+    var forceExpanded = false
     @State private var hovering = false
     @FocusState private var focused: Bool
     @State private var keyboardCopied = false
+    @State private var activityCopied = false
 
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
@@ -2806,19 +2855,31 @@ struct AssistantMessage: View {
                             .accessibilityLabel("本轮用时 \(RelayTime.durationString(seconds: Int(turnDuration)))")
                     }
                 }
-                FoldableMessage(source: reply)
+                FoldableMessage(source: reply, forceExpanded: forceExpanded)
                 if let activity = message.activity, !activity.isEmpty {
-                    DisclosureGroup("思路与工具调用（\(activity.count)）") {
-                        VStack(alignment: .leading, spacing: 3) {
-                            ForEach(activity, id: \.self) { step in
-                                Text(step)
-                                    .font(.system(size: 11))
-                                    .foregroundStyle(RelayPalette.muted)
+                    // 思路与工具调用复制（GitHub Actions 的日志复制思路）：复盘或写
+                    // 文档时，AI 这轮查了什么、跑了什么命令，直接整段带走，不用逐行选。
+                    HStack(alignment: .top, spacing: 6) {
+                        DisclosureGroup("思路与工具调用（\(activity.count)）") {
+                            VStack(alignment: .leading, spacing: 3) {
+                                ForEach(activity, id: \.self) { step in
+                                    Text(step)
+                                        .font(.system(size: 11))
+                                        .foregroundStyle(RelayPalette.muted)
+                                }
                             }
                         }
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(RelayPalette.muted)
+                        Button { activityCopied = copyMessageText(activity.joined(separator: "\n")) } label: {
+                            Text(activityCopied ? "已复制" : "复制")
+                                .font(.system(size: 11, weight: .medium))
+                                .foregroundStyle(activityCopied ? RelayPalette.sent : RelayPalette.muted)
+                        }
+                        .buttonStyle(.borderless)
+                        .help("把思路与工具调用整段复制到剪贴板")
+                        .accessibilityLabel(activityCopied ? "已复制思路与工具调用" : "复制思路与工具调用")
                     }
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(RelayPalette.muted)
                 }
                 HStack(spacing: 6) {
                     // 已中止：这句是按 ⌘. 或“停止”停下来的半截回复，不是 AI
@@ -2900,6 +2961,10 @@ struct AssistantMessage: View {
         .task(id: keyboardCopied) {
             guard keyboardCopied, (try? await Task.sleep(for: .seconds(2))) != nil, !Task.isCancelled else { return }
             keyboardCopied = false
+        }
+        .task(id: activityCopied) {
+            guard activityCopied, (try? await Task.sleep(for: .seconds(2))) != nil, !Task.isCancelled else { return }
+            activityCopied = false
         }
         .help("聚焦本条回复后按 ⌘C 复制整条回复")
     }

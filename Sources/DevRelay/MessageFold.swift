@@ -8,6 +8,9 @@ enum MessageFold {
 
     static func needsFold(_ text: String) -> Bool { text.count > threshold }
 
+    /// 一组正文里有没有需要折叠的长消息：没有时“展开全部长消息”不用给入口。
+    static func anyNeedsFold(_ texts: [String]) -> Bool { texts.contains(where: needsFold) }
+
     /// 折叠时显示的前半部分：优先在段落边界断开，Markdown 不会被拦腰截断；
     /// 没有合适断点时硬切。预览里被截断的代码块要补一个结束标记，否则渲染会乱。
     static func preview(_ text: String) -> String {

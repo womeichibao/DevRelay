@@ -96,6 +96,7 @@ struct WorkflowTests {
         try tests.messageClockStringShowsTime()
         try tests.messageFullTimeStringShowsDateAndTime()
         try tests.roleStatusRunningAwaitingIdle()
+        try tests.roleStatusAwaitingReturnSince()
         try tests.cardFilterCountsPerStatus()
         try tests.cardFilterAppliesOverdue()
         try tests.messageSpeakerFilterApplies()
@@ -103,12 +104,14 @@ struct WorkflowTests {
         try tests.messageFoldNeedsFoldAndPreview()
         try tests.messageFoldPreviewHardCutsLongParagraph()
         try tests.messageFoldPreviewClosesCodeFence()
+        try tests.messageFoldAnyNeedsFold()
         try tests.cardOverdueCountsPendingOlderThanADay()
         try tests.cardOverdueFlagsSingleCard()
         try tests.cardGroupingGroupsByTargetInOrder()
         try tests.cardGroupingGroupsByStatusInOrder()
         try tests.adapterDiagnosticsKeepsRecentEntries()
         try tests.adapterDiagnosticsFiltersBySource()
+        try tests.diagnosticExportTextAndFilename()
         try tests.projectAdjacentIndexWrapsAround()
         try tests.projectSwitchShortcutsMoveBetweenProjects()
         try tests.conversationStartersForEachRole()
@@ -231,7 +234,7 @@ struct WorkflowTests {
         try tests.appearancePreferenceMapsAndPersists()
         try tests.sidebarWidthClampsAndPersists()
         try tests.claudeSessionsCarryLastActive()
-        print("工作流、模型、项目设置、附件与 Markdown 225 项检查通过。")
+        print("工作流、模型、项目设置、附件与 Markdown 228 项检查通过。")
     }
 
     func routesApprovedTaskAndResult() async throws {
@@ -2397,6 +2400,29 @@ struct WorkflowTests {
         try check(RoleStatus.status(for: role, running: false, startedAt: nil, cards: [other], now: now) == .idle)
     }
 
+    func roleStatusAwaitingReturnSince() throws {
+        // 等回传等了多久：取最早一张已送达未回传卡的送达时间；没有 updated 的
+        // 旧数据用创建时间兜底；已回传、发给别人的卡不算；一张都没有时返回 nil。
+        let role = RelayRole(kind: .developer)
+        let base = Date(timeIntervalSince1970: 1_767_000_000)
+        let older = RelayCard(source: role.id, target: UUID(), title: "一", brief: "一",
+                              status: .sent, created: base, updated: base.addingTimeInterval(60))
+        let newer = RelayCard(source: role.id, target: UUID(), title: "二", brief: "二",
+                              status: .sent, created: base.addingTimeInterval(3600),
+                              updated: base.addingTimeInterval(3660))
+        let returned = RelayCard(source: role.id, target: UUID(), title: "三", brief: "三", status: .returned,
+                                 created: base, updated: base.addingTimeInterval(30))
+        let other = RelayCard(source: UUID(), target: role.id, title: "四", brief: "四", status: .sent,
+                              created: base, updated: base.addingTimeInterval(10))
+        try check(RoleStatus.awaitingReturnSince(cards: [newer, older, returned, other], for: role.id)
+            == base.addingTimeInterval(60))
+        let legacy = RelayCard(source: role.id, target: UUID(), title: "五", brief: "五",
+                               status: .sent, created: base.addingTimeInterval(120))
+        try check(RoleStatus.awaitingReturnSince(cards: [legacy], for: role.id) == base.addingTimeInterval(120))
+        try check(RoleStatus.awaitingReturnSince(cards: [returned, other], for: role.id) == nil)
+        try check(RoleStatus.awaitingReturnSince(cards: [], for: role.id) == nil)
+    }
+
     func cardFilterCountsPerStatus() throws {
         // 筛选药丸上的计数：每个状态有几张一眼看到，全部就是总数；空列表全是 0。
         let source = UUID()
@@ -2495,6 +2521,16 @@ struct WorkflowTests {
         // 围栏本来就成对时不补。
         let closed = "```\ncode\n```\n" + String(repeating: "y", count: 1300)
         try check(!MessageFold.preview(closed).hasSuffix("\n```"))
+    }
+
+    func messageFoldAnyNeedsFold() throws {
+        // 展开全部长消息的入口：对话里只要有一条超 1200 字就给入口，全是短消息不给。
+        let short = String(repeating: "字", count: 800)
+        let long = String(repeating: "字", count: 2000)
+        try check(!MessageFold.anyNeedsFold([]))
+        try check(!MessageFold.anyNeedsFold([short, short]))
+        try check(MessageFold.anyNeedsFold([short, long]))
+        try check(MessageFold.anyNeedsFold([long]))
     }
 
     func cardOverdueCountsPendingOlderThanADay() throws {
@@ -2604,6 +2640,22 @@ struct WorkflowTests {
         try check(AdapterDiagnostics.filtered(entries, source: "Claude").map(\.label) == ["Claude 未知 B"])
         try check(AdapterDiagnostics.filtered(entries, source: nil).count == 3)
         try check(AdapterDiagnostics.filtered(entries, source: "没有这个来源").isEmpty)
+    }
+
+    func diagnosticExportTextAndFilename() throws {
+        // 诊断日志导出到文件：正文和“复制全部”是同一份文本，一行一条、前面带时刻；
+        // 文件名带导出日期；空日志导出来是空文本。基准时间取当天中午 12 点（UTC），
+        // 避开午夜边界，文件名里的年月日不受时区影响。
+        let first = Date(timeIntervalSince1970: 1_767_268_800)
+        let second = first.addingTimeInterval(60)
+        let entries = [
+            DiagnosticEntry(date: first, label: "未知 A", source: "Codex"),
+            DiagnosticEntry(date: second, label: "未知 B", source: "Claude"),
+        ]
+        try check(DiagnosticExport.text(entries: entries)
+            == "\(RelayTime.clockString(from: first)) 未知 A\n\(RelayTime.clockString(from: second)) 未知 B")
+        try check(DiagnosticExport.text(entries: []).isEmpty)
+        try check(DiagnosticExport.filename(date: first) == "DevRelay-诊断日志-20260101.txt")
     }
 
     func conversationStartersForEachRole() throws {
