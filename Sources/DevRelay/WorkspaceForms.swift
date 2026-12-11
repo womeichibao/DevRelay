@@ -493,6 +493,18 @@ struct RoleSettingsSheet: View {
                     store.errorMessage = nil
                 }
             }
+            // 保留收藏并清空：星标的消息是对话里的要点，清空时留下来，
+            // 不用先取消收藏再清、清完再重新找回来；没有收藏时不显示这个按钮。
+            if role.messages.contains(where: \.starred) {
+                Button("保留收藏并清空") {
+                    if store.clearMessages(for: role.id, keepStarred: true) {
+                        dismiss()
+                    } else {
+                        error = store.errorMessage ?? "无法清空对话。"
+                        store.errorMessage = nil
+                    }
+                }
+            }
             Button("取消", role: .cancel) {}
         } message: {
             Text(ClearConversation.message(roleName: role.name,
@@ -1424,6 +1436,8 @@ struct AttachmentsSheet: View {
     @State private var query = ""
     // 附件排序：默认按消息顺序，大文件多时按大小找最大的、按名字找某个文件。
     @State private var sort: BranchAttachments.Sort = .messageOrder
+    // 导出结果：拷好几个、跳过几个，导完写一句话，失败的也写清楚。
+    @State private var exportResult: String?
 
     private var entries: [BranchAttachmentEntry] { BranchAttachments.collect(from: messages) }
     private var filtered: [BranchAttachmentEntry] {
@@ -1483,6 +1497,12 @@ struct AttachmentsSheet: View {
                         .foregroundStyle(RelayPalette.muted)
                         .accessibilityLabel("附件排序")
                     }
+                    if let exportResult {
+                        Text(exportResult)
+                            .font(.system(size: 11))
+                            .foregroundStyle(RelayPalette.muted)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
                     if filtered.isEmpty {
                         Text(query.trimmed.isEmpty ? "没有\(kind.title)附件。" : "没有匹配「\(query.trimmed)」的附件。")
                             .font(.system(size: 13))
@@ -1501,6 +1521,25 @@ struct AttachmentsSheet: View {
                 .padding(24)
             }
         } actions: {
+            // 导出当前列出的附件（Finder 的批量导出思路）：附件在磁盘上是
+            // 原文件，拷到一个文件夹里就能直接发给别人或归档；筛着的时候
+            // 只导筛出来的，找不到文件的跳过，导完写一句话。
+            Button("导出…") {
+                let panel = NSOpenPanel()
+                panel.canChooseDirectories = true
+                panel.canChooseFiles = false
+                panel.canCreateDirectories = true
+                panel.message = "选择一个文件夹，把当前列出的附件原文件拷过去。"
+                panel.prompt = "导出"
+                guard panel.runModal() == .OK, let folder = panel.url else { return }
+                let result = store.exportAttachments(filtered, to: folder)
+                exportResult = result.skipped == 0
+                    ? "已导出 \(result.copied) 个附件。"
+                    : "已导出 \(result.copied) 个附件，\(result.skipped) 个找不到文件已跳过。"
+            }
+            .relayAction()
+            .disabled(filtered.isEmpty)
+            .help("把当前列出的附件原文件拷到一个文件夹")
             Button("关闭") { dismiss() }
                 .relayAction(prominent: true)
                 .keyboardShortcut(.cancelAction)
@@ -1762,6 +1801,9 @@ struct GlobalSearchSheet: View {
     let store: RelayStore
     @State private var query = ""
     @State private var sort: GlobalSearch.Sort = .branchOrder
+    // 结果类型（Slack / Linear 的搜索类型筛选思路）：同句话在分支、卡片、
+    // 消息、附件里都出现过时，只想看其中一类；默认全部，和以前一样。
+    @State private var kind: GlobalSearch.Kind = .all
     // 时间范围（Slack / GitHub 的搜索时间筛选思路）：对话攒久了同句话
     // 在好几个月前都出现过，只想看最近的；分支结果没有时间，不参与筛选。
     @State private var timeRange: GlobalSearch.TimeRange = .all
@@ -1772,25 +1814,38 @@ struct GlobalSearchSheet: View {
     // 最近搜过的词：同一句话隔几天又要搜时，点一下填进搜索框。
     @State private var recents: [String] = RecentSearches.load()
 
-    private var hits: [GlobalSearch.Hit] {
+    // 四区先按查询各算一份，再按类型筛：筛掉的分区为空，计数行与
+    // 键盘导航自动跟着走（四区都走同一份 sections 计算属性）。
+    private var sections: (roles: [GlobalSearch.RoleHit], cards: [GlobalSearch.CardHit],
+                          messages: [GlobalSearch.Hit], attachments: [GlobalSearch.AttachmentHit]) {
+        GlobalSearch.sections(roles: allRoleHits, cards: allCardHits, messages: allHits,
+                              attachments: allAttachmentHits, kind: kind)
+    }
+
+    private var hits: [GlobalSearch.Hit] { sections.messages }
+    private var cardHits: [GlobalSearch.CardHit] { sections.cards }
+    private var attachmentHits: [GlobalSearch.AttachmentHit] { sections.attachments }
+    private var roleHits: [GlobalSearch.RoleHit] { sections.roles }
+
+    private var allHits: [GlobalSearch.Hit] {
         GlobalSearch.filtered(
             GlobalSearch.sorted(GlobalSearch.search(in: store.data.projects, query: query), by: sort),
             range: timeRange)
     }
 
-    private var cardHits: [GlobalSearch.CardHit] {
+    private var allCardHits: [GlobalSearch.CardHit] {
         GlobalSearch.filtered(
             GlobalSearch.sorted(GlobalSearch.searchCards(in: store.data.projects, query: query), by: sort),
             range: timeRange)
     }
 
-    private var attachmentHits: [GlobalSearch.AttachmentHit] {
+    private var allAttachmentHits: [GlobalSearch.AttachmentHit] {
         GlobalSearch.filtered(
             GlobalSearch.sorted(GlobalSearch.searchAttachments(in: store.data.projects, query: query), by: sort),
             range: timeRange)
     }
 
-    private var roleHits: [GlobalSearch.RoleHit] {
+    private var allRoleHits: [GlobalSearch.RoleHit] {
         // 正在执行的分支集合：面板按 store.isRunning 填，搜出来的分支行
         // 就能先看到谁在跑，和 ⌘K 行、@ 提及建议行同一条线。
         let runningIDs = Set(store.data.projects.flatMap { project in
@@ -1929,6 +1984,30 @@ struct GlobalSearchSheet: View {
                             .font(.system(size: 11, weight: .medium))
                             .foregroundStyle(RelayPalette.muted)
                         Spacer()
+                        // 结果类型：同句话在分支、卡片、消息、附件里都出现过时，
+                        // 只想看其中一类；筛掉的分区计数是 0，键盘导航也只在留下的区里走。
+                        Menu {
+                            ForEach(GlobalSearch.Kind.allCases) { option in
+                                Button { kind = option } label: {
+                                    if kind == option {
+                                        Label(option.title, systemImage: "checkmark")
+                                    } else {
+                                        Text(option.title)
+                                    }
+                                }
+                            }
+                        } label: {
+                            HStack(spacing: 3) {
+                                Image(systemName: "square.stack.3d.up")
+                                    .font(.system(size: 9, weight: .medium))
+                                Text(kind.title)
+                            }
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(RelayPalette.muted)
+                        }
+                        .menuStyle(.borderlessButton)
+                        .help("只看某一类搜索结果")
+                        .accessibilityLabel("搜索结果类型，当前\(kind.title)")
                         // 结果排序：同句话在好几个分支出现过时，最新优先先看到
                         // 最近那条；默认按分支顺序，和对话里的顺序一致。
                         Menu {
@@ -2087,6 +2166,14 @@ struct GlobalSearchSheet: View {
                                             Text(hit.message.isUser ? "我的消息" : "AI 回复")
                                                 .font(.system(size: 11))
                                                 .foregroundStyle(RelayPalette.muted)
+                                            // 收藏标记：星标的消息是对话里的要点，全局搜到时
+                                            // 也标出来，跳过去之前就知道这条留过；没收藏时不占地方。
+                                            if hit.message.starred {
+                                                Image(systemName: "star.fill")
+                                                    .font(.system(size: 9, weight: .semibold))
+                                                    .foregroundStyle(RelayPalette.accent)
+                                                    .accessibilityLabel("已收藏")
+                                            }
                                             Text(hit.projectName)
                                                 .font(.system(size: 11))
                                                 .foregroundStyle(RelayPalette.muted)
@@ -2193,6 +2280,7 @@ struct GlobalSearchSheet: View {
             .padding(24)
             .onChange(of: query) { _, _ in selectedIndex = 0 }
             .onChange(of: sort) { _, _ in selectedIndex = 0 }
+            .onChange(of: kind) { _, _ in selectedIndex = 0 }
             .onChange(of: timeRange) { _, _ in selectedIndex = 0 }
             // 键盘导航（⌘K 快速切换同款）：搜索框获焦时上下键在结果之间
             // 移动，回车打开当前行；没结果时不拦截，免得挡住别的按键。

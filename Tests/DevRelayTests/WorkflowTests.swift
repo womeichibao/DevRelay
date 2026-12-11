@@ -90,6 +90,7 @@ struct WorkflowTests {
         try tests.messageFullTimeStringShowsDateAndTime()
         try tests.roleStatusRunningAwaitingIdle()
         try tests.cardFilterCountsPerStatus()
+        try tests.cardFilterAppliesOverdue()
         try tests.messageSpeakerFilterApplies()
         try tests.projectNoteIsSavedWithProject()
         try tests.messageFoldNeedsFoldAndPreview()
@@ -116,6 +117,7 @@ struct WorkflowTests {
         try tests.projectDeleteMessageCountsBranchesMessagesAndCards()
         try tests.clearConversationMessageWarnsAboutStarred()
         try tests.clearMessagesKeepsArchives()
+        try tests.clearMessagesKeepsStarredWhenAsked()
         try tests.cardExportMarkdownListsStatusRouteAndBrief()
         try tests.branchAttachmentsFilterSplitsImagesAndFiles()
         try tests.branchAttachmentsSearchByName()
@@ -148,6 +150,7 @@ struct WorkflowTests {
         try tests.globalSearchRoleHitShowsPendingCount()
         try tests.globalSearchRoleHitShowsRunning()
         try tests.globalSearchNavigationFlattensSectionsInPanelOrder()
+        try tests.globalSearchKindFiltersSections()
         try tests.sessionChoiceFilterMatchesTitleDirectoryAndID()
         try tests.sessionChoiceSortedByRecency()
         try tests.composerDraftMarksUnsentText()
@@ -184,6 +187,8 @@ struct WorkflowTests {
         try tests.draftAttachmentSummaryAndNearLimit()
         try tests.branchAttachmentsSortedAndSummarized()
         try tests.branchAttachmentsEntryHasMessageDate()
+        try tests.attachmentExportUniqueNameDedupes()
+        try tests.attachmentExportPlanSkipsMissingFiles()
         try tests.conversationExportHTMLStructuresPage()
         try tests.conversationExportProjectMarkdown()
         try tests.cardNoteDecodesFromOldDataAndSaves()
@@ -212,7 +217,7 @@ struct WorkflowTests {
         try tests.appearancePreferenceMapsAndPersists()
         try tests.sidebarWidthClampsAndPersists()
         try tests.claudeSessionsCarryLastActive()
-        print("工作流、模型、项目设置、附件与 Markdown 202 项检查通过。")
+        print("工作流、模型、项目设置、附件与 Markdown 211 项检查通过。")
     }
 
     func routesApprovedTaskAndResult() async throws {
@@ -2266,6 +2271,26 @@ struct WorkflowTests {
         try check(CardFilter.counts(cards: []).values.allSatisfy { $0 == 0 })
     }
 
+    func cardFilterAppliesOverdue() throws {
+        // 交接卡只看超期：只留待确认里放超过一天的卡；待确认的新卡和
+        // 已送达的旧卡都不命中；计数里的超期数也要对得上。
+        var project = RelayProject(name: "示例", directory: "/tmp")
+        let business = try require(project.business)
+        let developer = try require(project.roles.first { $0.kind == .developer })
+        let now = Date(timeIntervalSince1970: 1_700_000_000)
+        let old = now.addingTimeInterval(-2 * 24 * 60 * 60)
+        let recent = now.addingTimeInterval(-60 * 60)
+        project.cards = [
+            RelayCard(source: business.id, target: developer.id, title: "超期的卡", brief: "放了两天", created: old),
+            RelayCard(source: business.id, target: developer.id, title: "刚发的卡", brief: "一小时前", created: recent),
+            RelayCard(source: business.id, target: developer.id, title: "已送达的旧卡", brief: "放了两天", status: .sent, created: old),
+        ]
+        let name = { (id: UUID) in project.role(id)?.name }
+        let overdue = CardFilter.apply(cards: project.cards, status: .overdue, target: nil, query: "", roleName: name, now: now)
+        try check(overdue.map(\.title) == ["超期的卡"])
+        try check(CardFilter.counts(cards: project.cards, now: now)[.overdue] == 1)
+    }
+
     func messageSpeakerFilterApplies() throws {
         // 按发言人筛选：我的消息、AI 回复、交接消息各一类；交接消息以卡片为准，
         // 不混进 AI 回复里。
@@ -2755,7 +2780,7 @@ struct WorkflowTests {
         // 清空对话确认框写清收藏数：收藏的消息是对话里的要点，清空会
         // 一起删掉；有收藏时补一句，没有时不写多余的话。
         try check(ClearConversation.message(roleName: "开发", messageCount: 12, starredCount: 2)
-            == "会删除「开发」当前对话里的全部消息（共 12 条）。其中 2 条已收藏，也会一起删掉。归档的旧会话记录不受影响，换个会话绑定还能再读回来。")
+            == "会删除「开发」当前对话里的全部消息（共 12 条）。其中 2 条已收藏，也会一起删掉。选「保留收藏并清空」可把已收藏的消息留下来。归档的旧会话记录不受影响，换个会话绑定还能再读回来。")
         try check(ClearConversation.message(roleName: "开发", messageCount: 12, starredCount: 0)
             == "会删除「开发」当前对话里的全部消息（共 12 条）。归档的旧会话记录不受影响，换个会话绑定还能再读回来。")
     }
@@ -2812,6 +2837,34 @@ struct WorkflowTests {
             .first?.text == "保留旧对话")
         let reopened = RelayStore(dataURL: storage)
         try check(reopened.project?.role(business.id)?.messages.isEmpty == true)
+    }
+
+    func clearMessagesKeepsStarredWhenAsked() throws {
+        // 清空对话保留收藏：星标的消息是对话里的要点，清空时留下来，
+        // 未读数按留下的条数算；不保留时全部清掉，和以前一样。
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let storage = directory.appending(path: "local.json")
+        var project = RelayProject(name: "示例", directory: directory.path)
+        var business = try require(project.business)
+        business.messages = [
+            RelayMessage(isUser: true, text: "先聊这个"),
+            RelayMessage(isUser: false, text: "要点", starred: true),
+            RelayMessage(isUser: false, text: "好的"),
+        ]
+        business.readCount = 3
+        project.roles = [business]
+        try JSONEncoder().encode(RelayData(projects: [project], lastProject: project.id)).write(to: storage)
+        let store = RelayStore(dataURL: storage)
+        try check(store.clearMessages(for: business.id, keepStarred: true))
+        let kept = try require(store.project?.role(business.id))
+        try check(kept.messages.map(\.text) == ["要点"])
+        try check(kept.readCount == 1)
+        let reopened = RelayStore(dataURL: storage)
+        try check(reopened.project?.role(business.id)?.messages.map(\.text) == ["要点"])
+        try check(store.clearMessages(for: business.id))
+        try check(store.project?.role(business.id)?.messages.isEmpty == true)
+        try check(store.project?.role(business.id)?.readCount == 0)
     }
 
     func cardExportMarkdownListsStatusRouteAndBrief() throws {
@@ -3474,6 +3527,38 @@ struct WorkflowTests {
         try check(GlobalSearch.flattened(roles: [], cards: [], messages: [], attachments: []).isEmpty)
     }
 
+    func globalSearchKindFiltersSections() throws {
+        // 全局搜索按类型筛选：选了某一类时只留对应分区，其余为空；
+        // 全部时原样返回；计数行与键盘导航走同一份分区，自动跟着走。
+        let project = RelayProject(name: "示例", directory: "/tmp")
+        let business = try require(project.business)
+        let message = RelayMessage(isUser: true, text: "登录怎么做")
+        let role = GlobalSearch.RoleHit(roleID: business.id, roleName: business.name, model: "gpt-5",
+                                        note: "", projectID: project.id, projectName: project.name,
+                                        pending: 0, running: false)
+        let card = GlobalSearch.CardHit(
+            card: RelayCard(source: business.id, target: business.id, title: "落地登录", brief: "实现登录"),
+            targetID: business.id, targetName: business.name, sourceName: business.name,
+            projectID: project.id, projectName: project.name)
+        let hit = GlobalSearch.Hit(roleID: business.id, roleName: business.name, projectID: project.id,
+                                   projectName: project.name, message: message)
+        let attachment = GlobalSearch.AttachmentHit(
+            attachment: RelayAttachment(name: "登录页.png", isImage: true), messageID: message.id,
+            messageCreated: message.created, isUser: true, roleID: business.id, roleName: business.name,
+            projectID: project.id, projectName: project.name, snippet: "登录怎么做")
+        let roles = [role], cards = [card], messages = [hit], attachments = [attachment]
+        let all = GlobalSearch.sections(roles: roles, cards: cards, messages: messages, attachments: attachments, kind: .all)
+        try check(all.roles.count == 1 && all.cards.count == 1 && all.messages.count == 1 && all.attachments.count == 1)
+        let onlyRoles = GlobalSearch.sections(roles: roles, cards: cards, messages: messages, attachments: attachments, kind: .roles)
+        try check(onlyRoles.roles.count == 1 && onlyRoles.cards.isEmpty && onlyRoles.messages.isEmpty && onlyRoles.attachments.isEmpty)
+        let onlyCards = GlobalSearch.sections(roles: roles, cards: cards, messages: messages, attachments: attachments, kind: .cards)
+        try check(onlyCards.cards.count == 1 && onlyCards.roles.isEmpty && onlyCards.messages.isEmpty && onlyCards.attachments.isEmpty)
+        let onlyMessages = GlobalSearch.sections(roles: roles, cards: cards, messages: messages, attachments: attachments, kind: .messages)
+        try check(onlyMessages.messages.count == 1 && onlyMessages.roles.isEmpty && onlyMessages.cards.isEmpty && onlyMessages.attachments.isEmpty)
+        let onlyAttachments = GlobalSearch.sections(roles: roles, cards: cards, messages: messages, attachments: attachments, kind: .attachments)
+        try check(onlyAttachments.attachments.count == 1 && onlyAttachments.roles.isEmpty && onlyAttachments.cards.isEmpty && onlyAttachments.messages.isEmpty)
+    }
+
     func sessionChoiceFilterMatchesTitleDirectoryAndID() throws {
         // 会话选择器搜索：按标题、目录或会话 id 筛，不区分大小写；
         // 空查询返回全部。
@@ -4131,6 +4216,38 @@ struct WorkflowTests {
         let entries = BranchAttachments.collect(from: project.role(business.id)?.messages ?? [])
         try check(entries.count == 1)
         try check(entries.first?.messageCreated == sentAt)
+    }
+
+    func attachmentExportUniqueNameDedupes() throws {
+        // 附件导出同名去重：第二个起加 " (2)"、" (3)"，后缀留在最后；
+        // 没有后缀的直接加序号；名字非法时给“附件”。
+        var used: Set<String> = []
+        try check(AttachmentExport.uniqueName("报告.pdf", used: &used) == "报告.pdf")
+        try check(AttachmentExport.uniqueName("报告.pdf", used: &used) == "报告 (2).pdf")
+        try check(AttachmentExport.uniqueName("报告.pdf", used: &used) == "报告 (3).pdf")
+        try check(AttachmentExport.uniqueName("截图", used: &used) == "截图")
+        try check(AttachmentExport.uniqueName("截图", used: &used) == "截图 (2)")
+        try check(AttachmentExport.uniqueName("  ", used: &used) == "附件")
+    }
+
+    func attachmentExportPlanSkipsMissingFiles() throws {
+        // 附件导出计划：只留磁盘上找得到的，找不到的跳过不报错，
+        // 记一个数；同名文件按传入顺序排，加序号不覆盖。
+        let folder = try fixture()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let real = folder.appending(path: "报告.pdf")
+        try Data("内容".utf8).write(to: real)
+        let entries = [
+            BranchAttachmentEntry(attachment: RelayAttachment(name: "报告.pdf", isImage: false), messageIndex: 0, snippet: "一", isUserMessage: true),
+            BranchAttachmentEntry(attachment: RelayAttachment(name: "报告.pdf", isImage: false), messageIndex: 1, snippet: "二", isUserMessage: true),
+            BranchAttachmentEntry(attachment: RelayAttachment(name: "没了.pdf", isImage: false), messageIndex: 2, snippet: "三", isUserMessage: true),
+        ]
+        let plan = AttachmentExport.plan(entries: entries) { attachment in
+            folder.appending(path: attachment.name)
+        }
+        try check(plan.items.map(\.name) == ["报告.pdf", "报告 (2).pdf"])
+        try check(plan.items.first?.source == real)
+        try check(plan.skipped == 1)
     }
 
     func globalSearchFindsAttachmentsByFilename() throws {

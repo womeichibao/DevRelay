@@ -605,10 +605,13 @@ final class RelayStore {
     /// 正在执行不能清；归档的旧会话记录保留，换个会话绑定还能再读回来。
     /// 清空后未读数归零，侧边栏角标一起清掉。
     @discardableResult
-    func clearMessages(for roleID: UUID) -> Bool {
+    func clearMessages(for roleID: UUID, keepStarred: Bool = false) -> Bool {
         guard let project, var role = project.role(roleID), !isRunning(roleID) else { return false }
-        role.messages = []
-        role.readCount = 0
+        // 保留收藏（Slack / Telegram 的清空确认思路）：星标的消息是对话里的
+        // 要点，清空时留下来，不用先取消收藏再清、清完再重新找回来；
+        // 留下来的都算已读，未读数按留下的条数算，不留时归零。
+        role.messages = keepStarred ? role.messages.filter(\.starred) : []
+        role.readCount = keepStarred ? role.messages.count : 0
         return update(project.id) { $0.roles.replaceByID(role) }
     }
 
@@ -815,6 +818,23 @@ final class RelayStore {
         guard let root = dataURL?.deletingLastPathComponent(), !attachment.name.isEmpty,
               attachment.name != ".", attachment.name != "..", !attachment.name.contains("/") else { return nil }
         return RelayInputFile.url(for: attachment, in: root.appending(path: "Attachments", directoryHint: .isDirectory))
+    }
+
+    /// 把一批附件的原文件拷到选好的文件夹：只拷磁盘上找得到的，
+    /// 找不到的跳过；同名文件加序号不覆盖。返回 (拷好的数, 跳过的数)。
+    func exportAttachments(_ entries: [BranchAttachmentEntry], to folder: URL) -> (copied: Int, skipped: Int) {
+        let plan = AttachmentExport.plan(entries: entries) { attachmentURL($0) }
+        var copied = 0
+        var skipped = plan.skipped
+        for item in plan.items {
+            do {
+                try FileManager.default.copyItem(at: item.source, to: folder.appending(path: item.name))
+                copied += 1
+            } catch {
+                skipped += 1
+            }
+        }
+        return (copied, skipped)
     }
 
     private func inputFiles(for attachments: [RelayAttachment]) throws -> [RelayInputFile] {
