@@ -240,6 +240,21 @@ struct WorkspaceView: View {
                     .padding(.vertical, 5)
                     .background(RelayPalette.pane, in: Capsule())
                     .overlay { Capsule().strokeBorder(RelayPalette.line).allowsHitTesting(false) }
+                    // 全部标为已读（Slack / Telegram 的思路）：好几个分支都有未读角标时，
+                    // 不用一个一个点开清，一键全清掉；没有未读时不显示，别让侧边栏变吵。
+                    if project.roles.contains(where: { $0.unreadCount > 0 }) {
+                        HStack {
+                            Spacer()
+                            Button("全部标为已读") { store.markAllRead() }
+                                .buttonStyle(.plain)
+                                .font(.system(size: 11, weight: .medium))
+                                .foregroundStyle(RelayPalette.muted)
+                                .help("把本项目所有分支的未读角标一次清掉")
+                                .accessibilityLabel("全部标为已读")
+                        }
+                        .padding(.horizontal, 4)
+                        .padding(.top, 2)
+                    }
                     ScrollView {
                         LazyVStack(alignment: .leading, spacing: 4) {
                             // 置顶的分支排在前面（Slack / Linear 的钉选），组内保持原有顺序。
@@ -388,11 +403,12 @@ struct WorkspaceView: View {
                             .foregroundStyle(RelayPalette.muted)
                             .lineLimit(1)
                     }
-                    // 分支状态（Slack 的在线状态思路）：正在跑一轮、还是派出去的任务等回传，
-                    // 不用点进分支就知道；空闲时不显示，别让侧边栏变吵。
+                    // 分支状态（Slack 的在线状态思路）：正在跑一轮、排了消息等着发、
+                    // 还是派出去的任务等回传，不用点进分支就知道；空闲时不显示，别让侧边栏变吵。
                     switch RoleStatus.status(for: role, running: running,
                                             startedAt: store.turnStartedAt[role.id],
-                                            cards: store.project?.cards ?? []) {
+                                            cards: store.project?.cards ?? [],
+                                            queuedCount: store.queuedCount(for: role.id)) {
                     case .running(let startedAt):
                         TimelineView(.periodic(from: startedAt, by: 1)) { context in
                             HStack(spacing: 5) {
@@ -404,6 +420,16 @@ struct WorkspaceView: View {
                                     .font(.system(size: 11))
                                     .foregroundStyle(RelayPalette.muted)
                             }
+                        }
+                    case .queued(let count):
+                        HStack(spacing: 5) {
+                            Image(systemName: "tray.full")
+                                .font(.system(size: 9, weight: .semibold))
+                                .foregroundStyle(RelayPalette.muted)
+                                .accessibilityHidden(true)
+                            Text("排队 \(count) 条")
+                                .font(.system(size: 11))
+                                .foregroundStyle(RelayPalette.muted)
                         }
                     case .awaitingReturn:
                         HStack(spacing: 5) {
@@ -580,6 +606,8 @@ private struct ConversationView: View {
     // 输入框高度（Slack / ChatGPT 的自适应输入框）：内容长了框跟着长高，
     // 56 到 180 之间，超过 180 在框内滚动。
     @State private var composerHeight: CGFloat = 56
+    // 复制对话全文后的“已复制”提示：点一下就变，两秒后恢复，别一直占着按钮。
+    @State private var copiedConversation = false
 
     private var searchMatches: [RelayMessage] {
         ConversationSearch.matches(in: displayedMessages, query: searchText, text: messageText)
@@ -760,6 +788,15 @@ private struct ConversationView: View {
             }
             .relayAction()
             .help("把当前对话导出成 Markdown、纯文本或 JSON 文件")
+            // 复制对话全文（ChatGPT 桌面端的复制对话）：导出要走保存面板选文件，
+            // 只是想贴到别处核对时，点一下直接进剪贴板更快。
+            Button { copyConversation() } label: {
+                Label(copiedConversation ? "已复制" : "复制对话",
+                      systemImage: copiedConversation ? "checkmark" : "doc.on.doc").labelStyle(.iconOnly)
+            }
+            .relayAction()
+            .help("把当前对话全文（Markdown，带时间与交接卡）复制到剪贴板")
+            .accessibilityLabel("复制对话全文")
             Button { showAttachments = true } label: {
                 Label("附件", systemImage: "paperclip").labelStyle(.iconOnly)
             }
@@ -1078,6 +1115,21 @@ private struct ConversationView: View {
         }
     }
 
+    /// 把当前对话全文复制到剪贴板：和导出 Markdown 是同一份内容（带时间、
+    /// 收藏标记、思路与交接卡），只是不走保存面板，贴到别处核对更快。
+    private func copyConversation() {
+        let text = ConversationExport.markdown(projectName: project.name, role: role,
+                                               messages: messages, displayText: messageText,
+                                               cards: project.cards,
+                                               roleName: { project.role($0)?.name ?? "" })
+        copiedConversation = copyMessageText(text)
+        guard copiedConversation else { return }
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(2))
+            copiedConversation = false
+        }
+    }
+
     private func userMessage(_ message: RelayMessage) -> some View {
         let text = messageText(message)
         return VStack(alignment: .leading, spacing: 7) {
@@ -1253,6 +1305,11 @@ private struct ConversationView: View {
                     .padding(.horizontal, 11)
                     .padding(.top, 9)
             }
+            if !queued.isEmpty {
+                queuedStrip
+                    .padding(.horizontal, 11)
+                    .padding(.top, 9)
+            }
             ZStack(alignment: .topLeading) {
                 if prompt.isEmpty {
                     Text("发给\(role.name)…")
@@ -1311,16 +1368,18 @@ private struct ConversationView: View {
                 }
                 quickModelMenu
                 Button(action: sendPrompt) {
-                    Label(preparesCards ? "让 AI 生成交接" : "发送",
+                    Label(store.isRunning(role.id) ? "排队发送" : (preparesCards ? "让 AI 生成交接" : "发送"),
                           systemImage: preparesCards ? "arrow.up.right" : "arrow.up")
                         .fixedSize()
                 }
                 .relayAction(prominent: true)
-                .disabled(store.isRunning(role.id) || attachmentLoads > 0 || (attachmentDrafts.isEmpty
+                .disabled(attachmentLoads > 0 || (attachmentDrafts.isEmpty
                     && prompt.trimmed.isEmpty))
-                .help(aiMediatedHandoff
-                    ? "让当前 AI 理解请求后生成待确认交接，仍需你审核卡内容、确认后才发送（回车发送，Ctrl+回车换行）"
-                    : "发送消息（回车发送，Ctrl+回车换行）")
+                .help(store.isRunning(role.id)
+                    ? "当前轮次结束后自动发送，不用等在原地（回车排队，Ctrl+回车换行）"
+                    : (aiMediatedHandoff
+                        ? "让当前 AI 理解请求后生成待确认交接，仍需你审核卡内容、确认后才发送（回车发送，Ctrl+回车换行）"
+                        : "发送消息（回车发送，Ctrl+回车换行）"))
             }
             .padding([.horizontal, .bottom], 10)
         }
@@ -1585,6 +1644,46 @@ private struct ConversationView: View {
     }
 
     private var attachmentDrafts: [AttachmentDraft] { store.attachmentDrafts[role.id] ?? [] }
+
+    /// 本分支排队等着发的消息：执行中发出去的都先攒在这里，本轮结束自动接着发。
+    private var queued: [QueuedMessage] { store.queuedMessages[role.id] ?? [] }
+
+    /// 排队条（ChatGPT / Slack 的排队提示）：执行中发出去的消息不会凭空消失，
+    /// 在输入框上方看得见、撤得掉；排队的顺序就是发送的顺序。
+    private var queuedStrip: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 6) {
+                Image(systemName: "tray.full")
+                    .font(.system(size: 11, weight: .medium))
+                    .accessibilityHidden(true)
+                Text("排队中 · \(queued.count) 条，本轮结束后自动发送")
+                Spacer()
+                if queued.count > 1 {
+                    Button("清空") { store.clearQueue(for: role.id) }
+                        .buttonStyle(.plain)
+                        .help("撤回全部排队的消息")
+                }
+            }
+            .font(.system(size: 11, weight: .medium))
+            .foregroundStyle(RelayPalette.muted)
+            ForEach(Array(queued.enumerated()), id: \.offset) { index, item in
+                HStack(spacing: 6) {
+                    Text(item.text.isEmpty ? "附件消息" : item.text)
+                        .lineLimit(1)
+                        .font(.system(size: 12))
+                    Spacer()
+                    Button { store.removeQueuedMessage(at: index, for: role.id) } label: {
+                        Label("撤回这条", systemImage: "xmark").labelStyle(.iconOnly)
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(RelayPalette.muted)
+                    .help("撤回这条排队的消息")
+                }
+            }
+        }
+        .padding(8)
+        .background(RelayPalette.pane, in: RoundedRectangle(cornerRadius: 11))
+    }
 
     private func chooseAttachments() {
         let panel = NSOpenPanel()
@@ -1915,10 +2014,11 @@ private struct HandoffPane: View {
     let newCard: () -> Void
     let canCreate: Bool
     @State private var showingHistory = false
-    // 待处理卡片的筛选（Linear 的 F 过滤）：状态药丸 + 接收分支 + 关键字，
+    // 待处理卡片的筛选（Linear 的 F 过滤）：状态药丸 + 接收分支 + 来源分支 + 关键字，
     // 卡多的时候不用一眼一眼翻。
     @State private var filterStatus: CardFilterStatus = .all
     @State private var filterTarget: UUID?
+    @State private var filterSource: UUID?
     @State private var filterQuery = ""
     // 交接卡分组（Linear 的分组视图）：待处理卡多时按接收分支或按状态分段列出，
     // 找某个分支或某类状态的卡不用在整列里扫；分组在筛选之后做，只分筛出来的卡。
@@ -1934,7 +2034,7 @@ private struct HandoffPane: View {
     }
 
     private var filtering: Bool {
-        filterStatus != .all || filterTarget != nil || !filterQuery.trimmed.isEmpty
+        filterStatus != .all || filterTarget != nil || filterSource != nil || !filterQuery.trimmed.isEmpty
     }
 
     var body: some View {
@@ -1984,6 +2084,7 @@ private struct HandoffPane: View {
 
             let base = showingHistory ? history : awaiting
             let visible = CardFilter.apply(cards: base, status: filterStatus, target: filterTarget,
+                                           source: filterSource,
                                            query: filterQuery, roleName: { project.role($0)?.name })
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 9) {
@@ -2101,7 +2202,7 @@ private struct HandoffPane: View {
     }
 
     /// 筛选条：状态药丸（选中是实心墨色药丸，Grokbot 的单色点缀思路）、
-    /// 接收分支菜单、关键字搜索。只筛当前在看的待处理或记录，不跨页。
+    /// 接收分支菜单、来源分支菜单、关键字搜索。只筛当前在看的待处理或记录，不跨页。
     /// 每个药丸上写该状态有几张卡，不用点进去才知道。
     private var filterBar: some View {
         let counts = CardFilter.counts(cards: showingHistory ? history : awaiting)
@@ -2144,6 +2245,22 @@ private struct HandoffPane: View {
                     .foregroundStyle(RelayPalette.muted)
                 }
                 .menuStyle(.borderlessButton)
+                Menu {
+                    Button("全部来源") { filterSource = nil }
+                    ForEach(project.roles, id: \.id) { role in
+                        Button(role.name) { filterSource = role.id }
+                    }
+                } label: {
+                    HStack(spacing: 3) {
+                        Text(filterSource.flatMap { project.role($0)?.name } ?? "全部来源")
+                        Image(systemName: "chevron.up.chevron.down")
+                            .font(.system(size: 9, weight: .medium))
+                    }
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(RelayPalette.muted)
+                }
+                .menuStyle(.borderlessButton)
+                .help("只看某个分支发出的交接")
                 Menu {
                     ForEach(CardGroupingMode.allCases) { mode in
                         Button { grouping = mode } label: {

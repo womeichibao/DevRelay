@@ -22,6 +22,10 @@ final class RelayStore {
     private(set) var lastTurnError: [UUID: String] = [:]
     private var runningTasks: [UUID: Task<Void, Never>] = [:]
     private var cancelTokens: [UUID: TurnCancellation] = [:]
+    /// 各分支排队等着发的消息（只记内存，不进磁盘）：轮次执行中发出去的
+    /// 消息先排在这里，本轮结束自动接着发。附件在入队时已存到磁盘，
+    /// 草稿随之清掉，用户能接着加新附件。
+    private(set) var queuedMessages: [UUID: [QueuedMessage]] = [:]
     /// 各分支最近一次普通对话的口令（不含任务卡派单和 @提及交接）：用于“重新生成”，
     /// 只记内存，不进磁盘。派单/交接轮次不记，避免重新生成时重复派单或重复建卡。
     private var lastPrompt: [UUID: String] = [:]
@@ -367,6 +371,8 @@ final class RelayStore {
             }
             current.roles.removeAll { $0.id == id }
         }) else { return false }
+        // 分支删了，排队等着发给它的消息也不再发。
+        queuedMessages[id] = nil
         if selectedRoleID == id { selectedRoleID = project.business?.id }
         return true
     }
@@ -587,20 +593,37 @@ final class RelayStore {
     @discardableResult
     func send(_ message: String, from roleID: UUID? = nil, onDelivery: ((Bool) -> Void)? = nil) -> Bool {
         guard let project, let role, roleID == nil || roleID == role.id,
-              !role.archived, !isRunning(role.id) else { return false }
+              !role.archived else { return false }
         let message = message.trimmed
         let drafts = attachmentDrafts[role.id] ?? []
         guard !message.isEmpty || !drafts.isEmpty else { return false }
         let attachments = drafts.isEmpty ? nil : drafts.map(\.attachment)
         let recipients = ConversationMentions.eligible(in: project, excluding: role.id)
         let handoff = ConversationMentions.handoff(in: message, recipients: recipients)
+        // 同一个会话 @ 两次只算一次，避免交接列表和生成的卡里出现重复目标。
+        var seenTargets: Set<UUID> = []
+        let targets = handoff.targetIDs.filter { seenTargets.insert($0).inserted }
+            .compactMap { project.role($0) }
 
         do {
-            if !handoff.targetIDs.isEmpty {
-                // 同一个会话 @ 两次只算一次，避免交接列表和生成的卡里出现重复目标。
-                var seenTargets: Set<UUID> = []
-                let targets = handoff.targetIDs.filter { seenTargets.insert($0).inserted }
-                    .compactMap { project.role($0) }
+            if isRunning(role.id) {
+                // 排队发送：正在执行的轮次结束时自动发，不用等在原地。
+                // 附件在入队时就存到磁盘，草稿随之清掉，用户能接着加新附件。
+                let files = try saveAttachments(drafts)
+                let entry = QueuedMessage(text: message, files: files, handoffTargets: targets,
+                                          handoffAttachments: handoff.targetIDs.isEmpty ? nil : attachments,
+                                          onDelivery: onDelivery)
+                guard let queue = SendQueue.enqueue(entry, into: queuedMessages[role.id] ?? []) else {
+                    errorMessage = "排队已满（最多 \(SendQueue.maximumQueued) 条），等本轮结束再发。"
+                    return false
+                }
+                let sent = Set(drafts.map(\.id))
+                attachmentDrafts[role.id]?.removeAll { sent.contains($0.id) }
+                queuedMessages[role.id] = queue
+                return true
+            }
+
+            if !targets.isEmpty {
                 // 所有角色的 @提及都不直接按原文建卡：先把消息发给当前 AI，
                 // 由它理解请求（例如到 PRD 里查“第一阶段”指什么）再生成待确认卡。
                 let resolved = try resolvedRole(role)
@@ -630,6 +653,46 @@ final class RelayStore {
         } catch {
             errorMessage = error.localizedDescription
             return false
+        }
+    }
+
+    /// 该分支排了几条等着发的消息：侧边栏状态行和输入框上方的排队条都用它。
+    func queuedCount(for roleID: UUID) -> Int { queuedMessages[roleID]?.count ?? 0 }
+
+    /// 撤回一条排队的消息：还没轮到它，本轮结束也不会再发。
+    func removeQueuedMessage(at index: Int, for roleID: UUID) {
+        guard var queue = queuedMessages[roleID], queue.indices.contains(index) else { return }
+        queue.remove(at: index)
+        queuedMessages[roleID] = queue.isEmpty ? nil : queue
+    }
+
+    /// 清空一个分支排队的消息：本轮结束也不会再发。
+    func clearQueue(for roleID: UUID) {
+        queuedMessages[roleID] = nil
+    }
+
+    /// 本轮结束时把排在第一位的消息发出去：口令、附件、@提及目标都在入队时
+    /// 算好了，这里直接进下一轮。分支没了或已归档时，排队的消息不再发。
+    private func drainQueue(for roleID: UUID) {
+        guard let (next, rest) = queuedMessages[roleID].flatMap({ SendQueue.dequeue(from: $0) }),
+              let project, let role = project.role(roleID), !role.archived else {
+            queuedMessages[roleID] = nil
+            return
+        }
+        queuedMessages[roleID] = rest.isEmpty ? nil : rest
+        startTurn(project: project, role: role, message: next.text, files: next.files, cardID: nil,
+                  onDelivery: next.onDelivery,
+                  handoffTargets: next.handoffTargets, handoffAttachments: next.handoffAttachments)
+    }
+
+    /// 全部标为已读（Slack / Telegram 的思路）：回来一看好几个分支都有未读角标，
+    /// 一个一个点开太烦，侧边栏一键全清掉；正在看的分支本来就是已读，不受影响。
+    func markAllRead() {
+        guard let project else { return }
+        _ = update(project.id) { current in
+            for index in current.roles.indices {
+                current.roles[index].readCount = current.roles[index].messages.count
+            }
         }
     }
 
@@ -748,6 +811,9 @@ final class RelayStore {
                 cancelTokens[role.id] = nil
                 // 轮次结束时代次加一：本轮迟到的流式进度会被 applyProgress 丢弃。
                 turnEpoch[role.id, default: 0] += 1
+                // 本轮结束，把排在第一位的消息发出去（有的话）；那一轮结束时
+                // 再发下一条，队列自己一轮一轮往下走。
+                drainQueue(for: role.id)
             }
             do {
                 let reply = try await run(role, directory, prompt, files, context)
