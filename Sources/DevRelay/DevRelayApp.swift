@@ -17,6 +17,8 @@ struct DevRelayApp: App {
             CommandMenu("前往") {
                 Button("快速切换分支…") { store.showQuickSwitcher = true }
                     .keyboardShortcut("k", modifiers: .command)
+                Button("全局搜索…") { store.showGlobalSearch = true }
+                    .keyboardShortcut("f", modifiers: [.command, .shift])
                 Divider()
                 Button("上一个项目") { store.selectAdjacentProject(step: -1) }
                     .keyboardShortcut(.leftArrow, modifiers: [.command, .option])
@@ -24,6 +26,11 @@ struct DevRelayApp: App {
                 Button("下一个项目") { store.selectAdjacentProject(step: 1) }
                     .keyboardShortcut(.rightArrow, modifiers: [.command, .option])
                     .disabled(store.data.projects.count < 2)
+            }
+            CommandMenu("模型") {
+                Button("下一个模型") { store.cycleModel() }
+                    .keyboardShortcut("m", modifiers: [.command, .option])
+                    .disabled(store.role == nil || store.role.map { store.isRunning($0.id) } == true)
             }
             CommandMenu("帮助") {
                 Button("快捷键一览…") { store.showShortcuts = true }

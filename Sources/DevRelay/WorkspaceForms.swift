@@ -310,6 +310,17 @@ struct RoleSettingsSheet: View {
                             .textSelection(.enabled)
                     }
 
+                    // 轮次耗时统计（Linear / GitHub Actions 的运行耗时思路）：本会话
+                    // 跑了几轮、平均多久、最长多久，分支设置里看一眼；没跑过轮次时不显示。
+                    if let summary = store.turnStats[role.id]?.summary {
+                        VStack(alignment: .leading, spacing: 7) {
+                            FormLabel("轮次耗时")
+                            Text(summary)
+                                .font(.system(size: 12))
+                                .foregroundStyle(RelayPalette.muted)
+                        }
+                    }
+
                     Picker("会话提供方", selection: $role.provider) {
                         ForEach(Provider.allCases) { provider in
                             Text(provider.title).tag(provider)
@@ -828,10 +839,41 @@ struct CardReviewSheet: View {
                 }
             }
             timeline(card: card)
+            relatedCards(card: card, in: project)
             acceptanceChecklist(card: card)
             if let error { Text(error).font(.caption).foregroundStyle(RelayPalette.warning) }
         }
         .padding(24)
+    }
+
+    /// 关联卡片（Linear 关联议题的思路）：回传卡能跳回原任务卡，任务卡能跳到
+    /// 回传卡，不用关掉详情、回列表里翻那条链；没有关联时这一行不显示。
+    @ViewBuilder
+    private func relatedCards(card: RelayCard, in project: RelayProject) -> some View {
+        let related = CardLinks.related(for: card, in: project.cards)
+        if related.original != nil || related.result != nil {
+            VStack(alignment: .leading, spacing: 8) {
+                FormLabel("关联卡片")
+                if let original = related.original {
+                    Button { advance?(original.id) } label: {
+                        Label("查看原任务卡：\(original.title)", systemImage: "arrow.uturn.left")
+                            .font(.system(size: 12, weight: .medium))
+                    }
+                    .buttonStyle(.borderless)
+                    .foregroundStyle(RelayPalette.accent)
+                    .accessibilityLabel("查看原任务卡：\(original.title)")
+                }
+                if let result = related.result {
+                    Button { advance?(result.id) } label: {
+                        Label("查看回传卡：\(result.title)", systemImage: "arrow.uturn.right")
+                            .font(.system(size: 12, weight: .medium))
+                    }
+                    .buttonStyle(.borderless)
+                    .foregroundStyle(RelayPalette.accent)
+                    .accessibilityLabel("查看回传卡：\(result.title)")
+                }
+            }
+        }
     }
 
     /// 验收清单（Linear / GitHub 的任务清单思路）：验收条件按行拆成可勾选的项，
@@ -1344,6 +1386,93 @@ struct DiagnosticsSheet: View {
             }
             .relayAction()
             .disabled(entries.isEmpty)
+            Button("关闭", role: .cancel) { dismiss() }
+                .relayAction(prominent: true)
+                .keyboardShortcut(.cancelAction)
+        }
+    }
+}
+
+/// 全局搜索面板（Slack 全局搜索的思路）：记得一句话、不记得在哪个分支时，
+/// 在整个项目里搜，点一下结果就切到那个分支、滚到那条消息。
+struct GlobalSearchSheet: View {
+    let store: RelayStore
+    @State private var query = ""
+    @Environment(\.dismiss) private var dismiss
+
+    private var hits: [GlobalSearch.Hit] {
+        guard let project = store.project else { return [] }
+        return GlobalSearch.search(in: project, query: query)
+    }
+
+    var body: some View {
+        DialogFrame(title: "全局搜索", symbol: "magnifyingglass", width: 560) {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(spacing: 6) {
+                    Image(systemName: "magnifyingglass")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(RelayPalette.muted)
+                        .accessibilityHidden(true)
+                    TextField("在全部对话分支里搜索…", text: $query)
+                        .textFieldStyle(.plain)
+                        .font(.system(size: 13))
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+                .background(RelayPalette.pane, in: Capsule())
+                .overlay { Capsule().strokeBorder(RelayPalette.line).allowsHitTesting(false) }
+                if query.trimmed.isEmpty {
+                    Text("敲几个字，在当前项目的全部对话分支里找。已归档的分支不搜。")
+                        .font(.system(size: 12))
+                        .foregroundStyle(RelayPalette.muted)
+                } else if hits.isEmpty {
+                    Text("没有找到「\(query)」")
+                        .font(.system(size: 12))
+                        .foregroundStyle(RelayPalette.muted)
+                } else {
+                    Text("共 \(hits.count) 条")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(RelayPalette.muted)
+                    ScrollView {
+                        LazyVStack(alignment: .leading, spacing: 4) {
+                            ForEach(hits) { hit in
+                                Button {
+                                    store.jumpToMessage(hit.message.id, in: hit.roleID)
+                                    dismiss()
+                                } label: {
+                                    VStack(alignment: .leading, spacing: 3) {
+                                        HStack(spacing: 6) {
+                                            Text(hit.roleName)
+                                                .font(.system(size: 11, weight: .semibold))
+                                                .foregroundStyle(RelayPalette.accent)
+                                            Text(hit.message.isUser ? "我的消息" : "AI 回复")
+                                                .font(.system(size: 11))
+                                                .foregroundStyle(RelayPalette.muted)
+                                            Text(RelayTime.agoString(from: hit.message.created))
+                                                .font(.system(size: 11))
+                                                .foregroundStyle(RelayPalette.muted)
+                                        }
+                                        Text(GlobalSearch.snippet(for: hit.message, query: query))
+                                            .font(.system(size: 12))
+                                            .foregroundStyle(RelayPalette.ink)
+                                            .lineLimit(2)
+                                            .frame(maxWidth: .infinity, alignment: .leading)
+                                    }
+                                    .padding(.horizontal, 12)
+                                    .padding(.vertical, 8)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .background(RelayPalette.paper.opacity(0.75), in: RoundedRectangle(cornerRadius: 10))
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel("跳到\(hit.roleName)的消息")
+                            }
+                        }
+                    }
+                    .frame(maxHeight: 380)
+                }
+            }
+            .padding(24)
+        } actions: {
             Button("关闭", role: .cancel) { dismiss() }
                 .relayAction(prominent: true)
                 .keyboardShortcut(.cancelAction)

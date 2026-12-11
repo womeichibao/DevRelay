@@ -11,6 +11,7 @@ struct KeyboardShortcutItem: Identifiable, Sendable {
 enum KeyboardShortcuts {
     static let all: [KeyboardShortcutItem] = [
         KeyboardShortcutItem(id: "search", keys: "⌘F", action: "在对话内搜索"),
+        KeyboardShortcutItem(id: "global-search", keys: "⌘⇧F", action: "在全部对话分支里搜索"),
         KeyboardShortcutItem(id: "switcher", keys: "⌘K", action: "快速切换分支"),
         KeyboardShortcutItem(id: "project-prev", keys: "⌘⌥←", action: "上一个项目"),
         KeyboardShortcutItem(id: "project-next", keys: "⌘⌥→", action: "下一个项目"),
@@ -22,5 +23,6 @@ enum KeyboardShortcuts {
         KeyboardShortcutItem(id: "send-command", keys: "⌘+回车", action: "发送消息"),
         KeyboardShortcutItem(id: "copy", keys: "⌘C", action: "复制获得焦点的 AI 回复"),
         KeyboardShortcutItem(id: "escape", keys: "Esc", action: "关闭搜索或建议列表"),
+        KeyboardShortcutItem(id: "next-model", keys: "⌘⌥M", action: "切换到下一个模型"),
     ]
 }

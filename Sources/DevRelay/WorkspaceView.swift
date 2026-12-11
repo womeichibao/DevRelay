@@ -124,6 +124,12 @@ struct WorkspaceView: View {
         )) {
             DiagnosticsSheet()
         }
+        .sheet(isPresented: Binding(
+            get: { store.showGlobalSearch },
+            set: { store.showGlobalSearch = $0 }
+        )) {
+            GlobalSearchSheet(store: store)
+        }
         .alert("操作未完成", isPresented: Binding(
             get: { store.errorMessage != nil },
             set: { if !$0 { store.errorMessage = nil } }
@@ -442,7 +448,19 @@ struct WorkspaceView: View {
                                 .foregroundStyle(RelayPalette.muted)
                         }
                     case .idle:
-                        EmptyView()
+                        // 超期待确认（Linear 的逾期提醒思路）：空闲时也不用点进交接列表，
+                        // 分支行上直接写最老一张待确认等了几天，漏掉的卡一眼看到。
+                        if let days = CardOverdue.oldestDays(for: role.id, in: store.project?.cards ?? []) {
+                            HStack(spacing: 5) {
+                                Image(systemName: "exclamationmark.circle")
+                                    .font(.system(size: 9, weight: .semibold))
+                                    .foregroundStyle(RelayPalette.warning)
+                                    .accessibilityHidden(true)
+                                Text("最老待确认已等 \(days) 天")
+                                    .font(.system(size: 11))
+                                    .foregroundStyle(RelayPalette.warning)
+                            }
+                        }
                     }
                 }
                 Spacer(minLength: 0)
@@ -961,6 +979,8 @@ private struct ConversationView: View {
                         viewportHeight = outer.size.height
                         proxy.scrollTo("end-of-conversation", anchor: .bottom)
                     }
+                    .onAppear { jumpIfNeeded(proxy: proxy) }
+                    .onChange(of: store.jumpToMessageID) { _, _ in jumpIfNeeded(proxy: proxy) }
                     .onChange(of: outer.size.height) { _, height in viewportHeight = height }
                     .onPreferenceChange(ScrollEndKey.self) { maxY in
                         isNearBottom = ConversationScroll.isNearBottom(
@@ -992,6 +1012,15 @@ private struct ConversationView: View {
                 }
             }
         }
+    }
+
+    /// 全局搜索跳过来时滚到那条消息：目标在当前显示的消息里才滚，
+    /// 滚完把目标清掉，免得下次切分支又滚一次；被发言人筛选或只看收藏
+    /// 藏起来的消息滚不到，先放着，等筛选放开再说。
+    private func jumpIfNeeded(proxy: ScrollViewProxy) {
+        guard let id = store.jumpToMessageID, displayedMessages.contains(where: { $0.id == id }) else { return }
+        proxy.scrollTo(id, anchor: .top)
+        store.jumpToMessageID = nil
     }
 
     /// 对话内搜索条（Grokbot 的满胶囊形态）：敲字即筛，上下键在匹配之间跳，
@@ -1415,6 +1444,9 @@ private struct ConversationView: View {
                 }
             }
             if !choices.isEmpty { Divider() }
+            // 下一个模型（Raycast 循环切换的思路）：不用在列表里一个个找，
+            // 点一下就换到下一个，绕一圈回到开头。
+            Button("下一个模型") { store.cycleModel() }
             Button("分支设置…", action: settings)
         } label: {
             HStack(spacing: 5) {
