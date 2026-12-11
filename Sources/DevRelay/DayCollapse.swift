@@ -28,6 +28,13 @@ enum DayCollapse {
         return next
     }
 
+    /// 一键折起全部旧日子：长对话跨了好几天时，逐条点分隔线太费事，
+    /// 一次把今天以外的天全折起来，只留日期和条数；今天不能折，
+    /// 和 toggle 同一条规则。
+    static func collapseAll(_ days: [Date], now: Date = Date()) -> Set<Date> {
+        Set(days.filter { !Calendar.current.isDate($0, inSameDayAs: now) })
+    }
+
     /// 折叠状态重启后还在（Notion / GitHub 折叠分区重启后还折着的思路）：
     /// 长对话里折起来的旧日子，重启应用又全展开等于白折；按分支记进
     /// UserDefaults，key 里带分支 id，各分支互不干扰。存的是当天零点，
