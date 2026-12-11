@@ -48,7 +48,7 @@ struct WorkspaceView: View {
         HStack(spacing: 0) {
             sidebar.frame(width: 224)
                 .task(id: store.project?.directory) {
-                    gitBranch = store.project.map { GitBranch.current(in: $0.directory) }
+                    gitBranch = store.project.flatMap { GitBranch.current(in: $0.directory) }
                 }
             Divider()
             if let project = store.project {
