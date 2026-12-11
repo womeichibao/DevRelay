@@ -43,6 +43,11 @@ struct DevRelayApp: App {
                 Button("新建对话分支…") { store.showNewRole = true }
                     .keyboardShortcut("n", modifiers: .command)
                     .disabled(store.data.projects.isEmpty)
+                // 聚焦输入框（Raycast / Linear 的回到输入框）：看完历史、点完
+                // 菜单后不用鼠标点回输入框，⌘L 直接把键盘焦点交回去接着打字。
+                Button("聚焦输入框") { store.focusComposerRequest += 1 }
+                    .keyboardShortcut("l", modifiers: .command)
+                    .disabled(store.selectedRoleID == nil)
                 Divider()
                 // 停止当前轮次（macOS 里 ⌘. 是通用的“取消”）：轮次跑太久时
                 // 键盘上直接停，不用摸到鼠标点“停止”。
