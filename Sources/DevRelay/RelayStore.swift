@@ -920,13 +920,14 @@ final class RelayStore {
             let resolved = try resolvedRole(role)
             let files = try saveAttachments(drafts)
             startTurn(project: project, role: resolved, message: message, files: files, cardID: nil,
-                      quoteID: quoteID) { success in
-                if success {
-                    let sent = Set(drafts.map(\.id))
-                    self.attachmentDrafts[role.id]?.removeAll { sent.contains($0.id) }
-                }
-                onDelivery?(success)
-            }
+                      onDelivery: { success in
+                          if success {
+                              let sent = Set(drafts.map(\.id))
+                              self.attachmentDrafts[role.id]?.removeAll { sent.contains($0.id) }
+                          }
+                          onDelivery?(success)
+                      },
+                      quoteID: quoteID)
             return true
         } catch {
             errorMessage = error.localizedDescription
