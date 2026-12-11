@@ -1,0 +1,135 @@
+import SwiftUI
+
+/// ⌘K 快速切换（ChatGPT / Linear / Raycast 的命令面板思路）：输入几个字，
+//  在全部项目的对话分支里找，按回车或点一下就跳过去，不用在侧边栏翻。
+//  未归档的在前、归档的沉底；每行带待确认数，免得跳过去才发现有卡等着。
+struct QuickSwitcherSheet: View {
+    let store: RelayStore
+    @State private var query = ""
+    @State private var selection: UUID?
+    @Environment(\.dismiss) private var dismiss
+
+    private var items: [QuickSwitchItem] {
+        store.data.projects.flatMap { project in
+            project.roles.map { role in
+                QuickSwitchItem(
+                    id: role.id, name: role.name, project: project.name, projectID: project.id,
+                    model: role.model.isEmpty ? role.provider.title : role.model,
+                    pending: store.data.pendingCardCount(for: role.id), archived: role.archived
+                )
+            }
+        }
+    }
+
+    private var filtered: [QuickSwitchItem] { QuickSwitch.filter(items, query: query) }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 8) {
+                Image(systemName: "command")
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(RelayPalette.muted)
+                    .accessibilityHidden(true)
+                TextField("搜索分支、项目或模型…", text: $query)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 14))
+                    .onSubmit { jump(to: selection ?? filtered.first?.id) }
+                    .onExitCommand { dismiss() }
+                if !query.isEmpty {
+                    Button { query = "" } label: {
+                        Label("清空搜索", systemImage: "xmark.circle.fill").labelStyle(.iconOnly)
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(RelayPalette.muted)
+                }
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 11)
+            Divider()
+            if filtered.isEmpty {
+                Text("没有匹配的分支")
+                    .font(.system(size: 13))
+                    .foregroundStyle(RelayPalette.muted)
+                    .frame(maxWidth: .infinity, alignment: .center)
+                    .padding(.vertical, 26)
+            } else {
+                List(filtered, selection: $selection) { item in
+                    Button { jump(to: item.id) } label: {
+                        HStack(spacing: 10) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(item.name)
+                                    .font(.system(size: 13, weight: .medium))
+                                Text("\(item.project) · \(item.model)")
+                                    .font(.system(size: 11))
+                                    .foregroundStyle(RelayPalette.muted)
+                            }
+                            Spacer()
+                            if item.pending > 0 {
+                                Text("\(item.pending) 张待确认")
+                                    .font(.system(size: 11, weight: .semibold))
+                                    .foregroundStyle(RelayPalette.accent)
+                                    .padding(.horizontal, 7)
+                                    .padding(.vertical, 2)
+                                    .background(RelayPalette.accentWash, in: Capsule())
+                            }
+                            if item.archived {
+                                Text("已归档")
+                                    .font(.system(size: 11))
+                                    .foregroundStyle(RelayPalette.muted)
+                            }
+                        }
+                        .padding(.vertical, 3)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .tag(item.id)
+                }
+                .listStyle(.plain)
+                .frame(height: 320)
+            }
+            Divider()
+            HStack(spacing: 12) {
+                Text("↑↓ 移动 · 回车 跳转 · Esc 关闭")
+                    .font(.system(size: 11))
+                    .foregroundStyle(RelayPalette.muted)
+                Spacer()
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 8)
+        }
+        .frame(width: 460)
+        .onAppear { selection = filtered.first?.id }
+        .onKeyPress(phases: .down) { press in
+            guard !filtered.isEmpty else { return .ignored }
+            switch press.key {
+            case .downArrow:
+                moveSelection(by: 1)
+                return .handled
+            case .upArrow:
+                moveSelection(by: -1)
+                return .handled
+            case .return:
+                jump(to: selection ?? filtered.first?.id)
+                return .handled
+            default:
+                return .ignored
+            }
+        }
+    }
+
+    private func moveSelection(by delta: Int) {
+        guard let current = selection, let index = filtered.firstIndex(where: { $0.id == current }) else {
+            selection = filtered.first?.id
+            return
+        }
+        let next = min(max(index + delta, 0), filtered.count - 1)
+        selection = filtered[next].id
+    }
+
+    private func jump(to id: UUID?) {
+        guard let item = filtered.first(where: { $0.id == id }) else { return }
+        store.selectProject(item.projectID)
+        store.selectRole(item.id)
+        dismiss()
+    }
+}
