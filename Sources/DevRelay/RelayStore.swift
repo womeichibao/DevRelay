@@ -1,6 +1,19 @@
 import Foundation
 import Observation
 
+/// 交接面板显隐偏好的持久化：只记一个 Bool，默认显示，重启后还在。
+enum HandoffPaneVisibility {
+    static let defaultsKey = "DevRelay.showHandoffPane"
+
+    static func load() -> Bool {
+        UserDefaults.standard.object(forKey: defaultsKey) as? Bool ?? true
+    }
+
+    static func save(_ visible: Bool) {
+        UserDefaults.standard.set(visible, forKey: defaultsKey)
+    }
+}
+
 @MainActor @Observable
 final class RelayStore {
     private(set) var data = RelayData()
@@ -43,6 +56,15 @@ final class RelayStore {
     var showGlobalSearch = false
     /// 待处理总览是否打开：由侧边栏按钮和“前往”菜单的 ⌘⇧T 控制。
     var showPendingOverview = false
+    /// 右侧交接面板是否显示（VS Code / Slack 的面板开关思路）：14 英寸屏幕上
+    /// 302 宽的面板一直占着，对话区就窄了；藏起来专心看对话，要审卡时再打开。
+    /// 偏好存在 UserDefaults，重启后还在。
+    var showHandoffPane = HandoffPaneVisibility.load()
+
+    func toggleHandoffPane() {
+        showHandoffPane.toggle()
+        HandoffPaneVisibility.save(showHandoffPane)
+    }
     /// 聚焦输入框的请求次数（只记内存）：由应用“对话”菜单的 ⌘L 控制，
     /// 对话视图看到次数变了就把键盘焦点交回输入框，不用鼠标点回去。
     var focusComposerRequest = 0
@@ -160,6 +182,23 @@ final class RelayStore {
         var catalog = modelCatalog
         catalog.nativeModels[provider.rawValue] = modelIDs(names)
         try saveCatalog(catalog)
+    }
+
+    /// 删除 API 接入（Linear / VS Code 的设置删除思路）：接入加进来就该删得掉，
+    /// 但还有分支在用时先拦住，写明是哪些分支，免得删完分支发不出去还不知道为什么。
+    /// 删完顺带清钥匙串里的密钥。
+    func deleteConnection(_ id: UUID) throws {
+        guard let connection = modelCatalog.connection(id) else { throw RelayError("找不到这个 API 接入。") }
+        let users = data.projects.flatMap(\.roles)
+            .filter { $0.provider == .compatible && $0.modelConnectionID == id }
+        guard users.isEmpty else {
+            let names = users.map(\.name).joined(separator: "、")
+            throw RelayError("以下分支还在用这个接入：\(names)。先在分支设置里换掉模型，再删除接入。")
+        }
+        var catalog = modelCatalog
+        catalog.connections.removeAll { $0.id == id }
+        try saveCatalog(catalog)
+        CompatibleAdapter.deleteKey(for: connection)
     }
 
     private func saveCatalog(_ catalog: ModelCatalog) throws {
