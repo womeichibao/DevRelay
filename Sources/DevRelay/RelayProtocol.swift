@@ -85,15 +85,25 @@ enum RelayProtocol {
                        handoffTargets: [RelayRole] = []) -> (String, [RelayCard]) {
         guard source.kind == .business || source.kind == .requirement || !handoffTargets.isEmpty,
               let start = reply.range(of: "<relay_tasks>", options: .backwards),
-              let end = reply.range(of: "</relay_tasks>", range: start.upperBound..<reply.endIndex),
-              reply[end.upperBound...].trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-              let proposals = try? JSONDecoder().decode(
-                  [TaskProposal].self, from: Data(reply[start.upperBound..<end.lowerBound].utf8)
-              ), !proposals.isEmpty, proposals.count <= 8
+              let end = reply.range(of: "</relay_tasks>", range: start.upperBound..<reply.endIndex)
         else { return (reply, []) }
+
+        // 块后面的文字也有意义（比如 AI 在块后补的提醒），别因为它在就整段丢弃。
+        let before = reply[..<start.lowerBound].trimmingCharacters(in: .whitespacesAndNewlines)
+        let after = reply[end.upperBound...].trimmingCharacters(in: .whitespacesAndNewlines)
+        let bodyBase = [before, after].filter { !$0.isEmpty }.joined(separator: "\n")
+        guard let proposals = try? JSONDecoder().decode(
+            [TaskProposal].self, from: Data(reply[start.upperBound..<end.lowerBound].utf8)
+        ), !proposals.isEmpty else {
+            // 块在但 JSON 读不懂：以前会悄悄一张卡都不出，用户只看到一段没卡的回复，
+            // 不知道交接丢了。现在把原因写进正文，让用户知道要让 AI 重新生成。
+            let note = "（交接解析失败：AI 返回的任务卡格式有误，请让它重新生成。）"
+            return (bodyBase.isEmpty ? note : bodyBase + "\n" + note, [])
+        }
 
         var cards: [RelayCard] = []
         var seen: Set<String> = []
+        var truncated = false
         for proposal in proposals {
             // AI 一次返回两张完全相同的卡时只留一张：按目标+标题+口令去重。
             let key = proposal.target + "\n" + proposal.title.trimmed + "\n" + proposal.brief.trimmed
@@ -103,7 +113,11 @@ enum RelayProtocol {
                   let role = project.role(destination), !role.archived,
                   source.kind != .requirement || role.kind == .business,
                   !proposal.title.trimmed.isEmpty, !proposal.brief.trimmed.isEmpty
-            else { return (reply, []) }
+            else {
+                // 以前只要有一张卡无效就整批丢弃；现在只跳过无效的那张，有效的照常出卡。
+                continue
+            }
+            if cards.count == 8 { truncated = true; continue }
             cards.append(RelayCard(
                 source: source.id, target: destination,
                 title: proposal.title.trimmed, brief: proposal.brief.trimmed,
@@ -111,7 +125,13 @@ enum RelayProtocol {
                 kind: source.kind == .requirement ? .requirements : .task
             ))
         }
-        let body = reply[..<start.lowerBound].trimmingCharacters(in: .whitespacesAndNewlines)
-        return (body.isEmpty ? "已生成 \(cards.count) 张待确认任务卡。" : body, cards)
+        if cards.isEmpty {
+            // 块在、JSON 能读，但每张卡都无效：同样别悄悄丢卡，把原因写进正文。
+            let note = "（交接解析失败：任务卡的目标或内容无效，请让 AI 重新生成。）"
+            return (bodyBase.isEmpty ? note : bodyBase + "\n" + note, [])
+        }
+        var body = bodyBase.isEmpty ? "已生成 \(cards.count) 张待确认任务卡。" : bodyBase
+        if truncated { body += "\n（一次最多保留 8 张任务卡，其余的请分批生成。）" }
+        return (body, cards)
     }
 }
