@@ -1626,6 +1626,7 @@ private struct ConversationView: View {
                 Text(RelayTime.clockString(from: message.created))
                     .font(.system(size: 10))
                     .foregroundStyle(RelayPalette.paper.opacity(0.6))
+                    .help(RelayTime.fullString(from: message.created))
                     .accessibilityLabel("发送于 \(RelayTime.clockString(from: message.created))")
             }
         }
@@ -1694,6 +1695,7 @@ private struct ConversationView: View {
                 Text(RelayTime.clockString(from: message.created))
                     .font(.system(size: 10))
                     .foregroundStyle(RelayPalette.muted)
+                    .help(RelayTime.fullString(from: message.created))
                     .accessibilityLabel("发送于 \(RelayTime.clockString(from: message.created))")
             }
         }
@@ -2425,6 +2427,7 @@ struct AssistantMessage: View {
                     Text(RelayTime.clockString(from: message.created))
                         .font(.system(size: 11))
                         .foregroundStyle(RelayPalette.muted)
+                        .help(RelayTime.fullString(from: message.created))
                         .accessibilityLabel("发送于 \(RelayTime.clockString(from: message.created))")
                     // 上一轮用时：这条回复跑了多久写在时刻后面。
                     if let turnDuration {
