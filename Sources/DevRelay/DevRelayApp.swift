@@ -37,6 +37,13 @@ struct DevRelayApp: App {
                     .keyboardShortcut(.rightArrow, modifiers: [.command, .option])
                     .disabled(store.data.projects.count < 2)
             }
+            CommandMenu("显示") {
+                // 隐藏/显示右侧交接面板（VS Code / Slack 的面板开关）：14 英寸屏幕上
+                // 对话区窄了就把面板藏起来，要审卡时再打开；偏好存在 UserDefaults。
+                Button(store.showHandoffPane ? "隐藏交接面板" : "显示交接面板") { store.toggleHandoffPane() }
+                    .keyboardShortcut("i", modifiers: [.command, .option])
+                    .disabled(store.project == nil)
+            }
             CommandMenu("对话") {
                 // 新建对话分支（Raycast / Linear 的键盘建分支）：不用摸到侧边栏
                 // 点加号，⌘N 直接开表单；没有项目时禁用。
