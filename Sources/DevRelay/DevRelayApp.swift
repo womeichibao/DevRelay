@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import UniformTypeIdentifiers
 
 @main
 struct DevRelayApp: App {
@@ -14,6 +15,10 @@ struct DevRelayApp: App {
         }
         .defaultSize(width: 1220, height: 780)
         .commands {
+            CommandMenu("文件") {
+                Button("导出数据备份…") { exportBackup() }
+                Button("从备份恢复…") { importBackup() }
+            }
             CommandMenu("前往") {
                 Button("快速切换分支…") { store.showQuickSwitcher = true }
                     .keyboardShortcut("k", modifiers: .command)
@@ -45,6 +50,44 @@ struct DevRelayApp: App {
                 Button("快捷键一览…") { store.showShortcuts = true }
                 Button("诊断日志…") { store.showDiagnostics = true }
             }
+        }
+    }
+
+    /// 导出数据备份：整份项目、分支、卡片和模板写成一个 JSON 文件，
+    /// 换电脑、重装前先导一份，比只靠 .bak 多一道保险。
+    private func exportBackup() {
+        let panel = NSSavePanel()
+        let formatter = DateFormatter()
+        formatter.dateFormat = "yyyy-MM-dd"
+        panel.nameFieldStringValue = "DevRelay 备份 \(formatter.string(from: Date())).json"
+        panel.allowedContentTypes = [.json]
+        panel.canCreateDirectories = true
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            try store.exportBackup().write(to: url, options: .atomic)
+        } catch {
+            store.errorMessage = "导出备份失败：\(error.localizedDescription)"
+        }
+    }
+
+    /// 从备份恢复：先弹确认框，恢复会把当前全部数据替换成备份里的内容；
+    /// 恢复前 apply 会把现有数据留一份 .bak，恢复错了还能再导回来。
+    private func importBackup() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.json]
+        panel.allowsMultipleSelection = false
+        panel.canChooseDirectories = false
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        let alert = NSAlert()
+        alert.messageText = "从备份恢复数据？"
+        alert.informativeText = "当前全部项目、分支和交接卡会被备份文件里的内容替换。恢复前会把现有数据留一份 .bak。"
+        alert.addButton(withTitle: "恢复")
+        alert.addButton(withTitle: "取消")
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        do {
+            try store.importBackup(Data(contentsOf: url))
+        } catch {
+            store.errorMessage = "恢复备份失败：\(error.localizedDescription)"
         }
     }
 }

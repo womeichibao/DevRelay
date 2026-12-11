@@ -120,7 +120,15 @@ struct WorkflowTests {
         try tests.pendingOverviewJumpSwitchesProjectAndOpensCard()
         try tests.cardGroupingSortsOldestAndNewestFirst()
         try await tests.cancelCurrentTurnStopsRunningTurn()
-        print("工作流、模型、项目设置、附件与 Markdown 106 项检查通过。")
+        try tests.dataBackupRoundTripPreservesData()
+        try tests.dataBackupRestoreRejectsInvalidData()
+        try tests.backupImportReplacesProjectsAndRecoversSendingCards()
+        try tests.globalSearchFindsAcrossProjects()
+        try tests.globalSearchCardsAcrossProjects()
+        try tests.jumpToMessageAcrossProjectsSwitchesProject()
+        try tests.branchAttachmentMessageIDResolves()
+        try tests.cardMarkdownFormatsSingleCard()
+        print("工作流、模型、项目设置、附件与 Markdown 123 项检查通过。")
     }
 
     func routesApprovedTaskAndResult() async throws {
@@ -2701,6 +2709,171 @@ struct WorkflowTests {
         try check(CardOverdue.oldestDays(for: dev, in: cards, now: now) == 3)
         try check(CardOverdue.oldestDays(for: tester, in: cards, now: now) == 4)
         try check(CardOverdue.oldestDays(for: dev, in: [freshDev, sentDev], now: now) == nil)
+    }
+
+    func dataBackupRoundTripPreservesData() throws {
+        // 数据备份导出与恢复：整份数据导成 JSON 再解回来，项目、分支、消息、
+        // 卡片、模板都在，换电脑前导一份不会丢东西。
+        var project = RelayProject(name: "示例", directory: "/tmp", note: "说明")
+        let business = try require(project.business)
+        let developer = try require(project.roles.first { $0.kind == .developer })
+        project.lastRole = developer.id
+        var businessCopy = business
+        businessCopy.messages.append(RelayMessage(
+            isUser: false, text: "回复", attachments: [RelayAttachment(name: "图.png", isImage: true)],
+            starred: true))
+        project.roles.replaceByID(businessCopy)
+        let card = RelayCard(source: business.id, target: developer.id, title: "落地登录",
+                             brief: "做", acceptance: "- 能登录", checkedAcceptance: [0])
+        project.cards = [card]
+        let template = PromptTemplate(title: "派单", body: "给开发派单")
+        let data = RelayData(projects: [project], lastProject: project.id, promptTemplates: [template])
+        let restored = try DataBackup.restore(from: DataBackup.export(data))
+        try check(restored.projects.count == 1)
+        let restoredProject = try require(restored.projects.first)
+        try check(restoredProject.name == "示例")
+        try check(restoredProject.note == "说明")
+        try check(restoredProject.lastRole == developer.id)
+        try check(restoredProject.cards.first?.title == "落地登录")
+        try check(restoredProject.cards.first?.acceptance == "- 能登录")
+        try check(restoredProject.cards.first?.checkedAcceptance == [0])
+        let restoredBusiness = try require(restoredProject.business)
+        try check(restoredBusiness.messages.first?.starred == true)
+        try check(restoredBusiness.messages.first?.attachments?.first?.name == "图.png")
+        try check(restored.lastProject == project.id)
+        try check(restored.promptTemplates.first?.title == "派单")
+        try check(restored.promptTemplates.first?.body == "给开发派单")
+    }
+
+    func dataBackupRestoreRejectsInvalidData() throws {
+        // 恢复备份：不是 JSON、JSON 形状不对时都抛错，调用方不动现有数据。
+        var threwOnGarbage = false
+        do {
+            _ = try DataBackup.restore(from: Data("不是 JSON".utf8))
+        } catch {
+            threwOnGarbage = true
+        }
+        try check(threwOnGarbage)
+        var threwOnWrongShape = false
+        do {
+            _ = try DataBackup.restore(from: Data("[1, 2]".utf8))
+        } catch {
+            threwOnWrongShape = true
+        }
+        try check(threwOnWrongShape)
+    }
+
+    func backupImportReplacesProjectsAndRecoversSendingCards() throws {
+        // 从备份恢复：现有项目被备份里的项目整体替换，正在发送中的卡按启动
+        // 恢复的规矩置为待核对，选中的项目切到备份里的第一个。
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let storage = directory.appending(path: "local.json")
+        let store = RelayStore(dataURL: storage) { _, _, _, _, _ in AgentReply(text: "已核对。") }
+        store.addProject(name: "项目 A", directory: directory.path)
+        var projectB = RelayProject(name: "项目 B", directory: directory.path)
+        let businessB = try require(projectB.business)
+        let developerB = try require(projectB.roles.first { $0.kind == .developer })
+        projectB.cards = [RelayCard(source: businessB.id, target: developerB.id,
+                                    title: "发送中", brief: "做", status: .sending)]
+        let raw = try DataBackup.export(RelayData(projects: [projectB], lastProject: projectB.id))
+        try store.importBackup(raw)
+        try check(store.data.projects.map(\.id) == [projectB.id])
+        try check(store.data.projects.first?.cards.first?.status == .uncertain)
+        try check(store.selectedProjectID == projectB.id)
+        try check(store.selectedRoleID == projectB.business?.id)
+    }
+
+    func globalSearchFindsAcrossProjects() throws {
+        // 全局搜索跨项目：按项目顺序、项目内按分支顺序返回命中，每行带项目名；
+        // 已归档的分支不搜；空查询不返回。
+        var projectA = RelayProject(name: "项目 A", directory: "/tmp")
+        let businessA = try require(projectA.business)
+        addMessage("登录表单要加验证码", to: businessA.id, in: &projectA)
+        var projectB = RelayProject(name: "项目 B", directory: "/tmp")
+        let developerB = try require(projectB.roles.first { $0.kind == .developer })
+        addMessage("验证码接口已接好", to: developerB.id, in: &projectB, isUser: false)
+        let hits = GlobalSearch.search(in: [projectA, projectB], query: "验证码")
+        try check(hits.map(\.projectName) == ["项目 A", "项目 B"])
+        try check(hits.map(\.roleName) == [businessA.name, developerB.name])
+        try check(GlobalSearch.search(in: [projectA, projectB], query: "").isEmpty)
+        var archivedDeveloper = developerB
+        archivedDeveloper.archived = true
+        projectB.roles.replaceByID(archivedDeveloper)
+        let filtered = GlobalSearch.search(in: [projectA, projectB], query: "验证码")
+        try check(filtered.map(\.projectName) == ["项目 A"])
+    }
+
+    func globalSearchCardsAcrossProjects() throws {
+        // 全局搜索跨项目搜卡：按项目顺序返回命中，每张卡带项目名；
+        // 接收分支已归档的卡不搜。
+        var projectA = RelayProject(name: "项目 A", directory: "/tmp")
+        let businessA = try require(projectA.business)
+        let developerA = try require(projectA.roles.first { $0.kind == .developer })
+        projectA.cards = [RelayCard(source: businessA.id, target: developerA.id, title: "落地登录", brief: "做")]
+        var projectB = RelayProject(name: "项目 B", directory: "/tmp")
+        let businessB = try require(projectB.business)
+        let developerB = try require(projectB.roles.first { $0.kind == .developer })
+        projectB.cards = [RelayCard(source: businessB.id, target: developerB.id, title: "落地注册", brief: "做")]
+        let hits = GlobalSearch.searchCards(in: [projectA, projectB], query: "落地")
+        try check(hits.map(\.projectName) == ["项目 A", "项目 B"])
+        try check(hits.map(\.card.title) == ["落地登录", "落地注册"])
+        var archivedDeveloper = developerB
+        archivedDeveloper.archived = true
+        projectB.roles.replaceByID(archivedDeveloper)
+        let filtered = GlobalSearch.searchCards(in: [projectA, projectB], query: "落地")
+        try check(filtered.map(\.projectName) == ["项目 A"])
+    }
+
+    func jumpToMessageAcrossProjectsSwitchesProject() throws {
+        // 全局搜索跨项目跳消息：先切项目、再切分支，再把消息 id 交给对话视图去滚。
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let storage = directory.appending(path: "local.json")
+        let store = RelayStore(dataURL: storage) { _, _, _, _, _ in AgentReply(text: "已核对。") }
+        store.addProject(name: "项目 A", directory: directory.path)
+        store.addProject(name: "项目 B", directory: directory.path)
+        let projectB = try require(store.project)
+        let developerB = try require(projectB.roles.first { $0.kind == .developer })
+        let messageID = UUID()
+        store.jumpToMessage(messageID, in: developerB.id, to: projectB.id)
+        try check(store.selectedProjectID == projectB.id)
+        try check(store.selectedRoleID == developerB.id)
+        try check(store.jumpToMessageID == messageID)
+    }
+
+    func branchAttachmentMessageIDResolves() throws {
+        // 附件一览定位到消息：条目记的第几条消息能取到那条消息的 id，
+        // 越界返回 nil，不会因为下标不对跳错地方。
+        let first = RelayMessage(isUser: true, text: "看这张图",
+                                 attachments: [RelayAttachment(name: "图.png", isImage: true)])
+        let second = RelayMessage(isUser: false, text: "收到",
+                                  attachments: [RelayAttachment(name: "文档.pdf", isImage: false)])
+        let messages = [first, second]
+        let entries = BranchAttachments.collect(from: messages)
+        try check(entries.count == 2)
+        try check(BranchAttachments.messageID(of: entries[0], in: messages) == first.id)
+        try check(BranchAttachments.messageID(of: entries[1], in: messages) == second.id)
+        let outOfRange = BranchAttachmentEntry(attachment: RelayAttachment(name: "x", isImage: false),
+                                               messageIndex: 9, snippet: "x", isUserMessage: true)
+        try check(BranchAttachments.messageID(of: outOfRange, in: messages) == nil)
+    }
+
+    func cardMarkdownFormatsSingleCard() throws {
+        // 单张卡的 Markdown：标题、状态、路由、口令、验收都在；口令或验收
+        // 为空时不写空行，贴出去不留白行。
+        let card = RelayCard(source: UUID(), target: UUID(), title: "落地登录",
+                             brief: "实现登录表单", acceptance: "- 能登录\n- 失败有提示")
+        let text = CardExport.cardMarkdown(card: card, sourceName: "主业务", targetName: "开发")
+        try check(text.contains("# 落地登录"))
+        try check(text.contains("- 状态：待确认"))
+        try check(text.contains("- 路由：主业务 → 开发"))
+        try check(text.contains("- 口令：实现登录表单"))
+        try check(text.contains("- 验收：- 能登录\n- 失败有提示"))
+        let bare = RelayCard(source: UUID(), target: UUID(), title: "空卡", brief: "")
+        let bareText = CardExport.cardMarkdown(card: bare, sourceName: "主业务", targetName: "开发")
+        try check(!bareText.contains("口令"))
+        try check(!bareText.contains("验收"))
     }
 
     private func addMessage(_ text: String, to roleID: UUID, in project: inout RelayProject, isUser: Bool = true) {
