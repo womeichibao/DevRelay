@@ -5,6 +5,9 @@ import SwiftUI
 struct SentAttachmentStrip: View {
     let attachments: [RelayAttachment]
     let store: RelayStore
+    // 正在预览大图的已发图片：草稿图片点开能看大图，已发的之前只能外部打开，
+    // 现在点一下也在应用里看大图；非图片附件仍是外部打开。
+    @State private var previewID: UUID?
 
     var body: some View {
         if !attachments.isEmpty {
@@ -12,19 +15,47 @@ struct SentAttachmentStrip: View {
                 HStack(spacing: 6) {
                     ForEach(attachments) { attachment in
                         let url = store.attachmentURL(attachment)
-                        Button {
-                            guard let url, NSWorkspace.shared.open(url) else {
-                                store.errorMessage = "无法打开附件「\(attachment.name)」。"
-                                return
+                        Group {
+                            if attachment.isImage {
+                                Button { previewID = attachment.id } label: {
+                                    AttachmentLabel(attachment: attachment, url: url)
+                                        .padding(.horizontal, 7)
+                                        .padding(.vertical, 5)
+                                        .background(RelayPalette.pane, in: RoundedRectangle(cornerRadius: 8))
+                                }
+                                .buttonStyle(.plain)
+                                .help("预览 \(attachment.name)")
+                                .popover(isPresented: Binding(
+                                    get: { previewID == attachment.id },
+                                    set: { if !$0, previewID == attachment.id { previewID = nil } }
+                                )) {
+                                    if let url, let image = NSImage(contentsOf: url) {
+                                        Image(nsImage: image)
+                                            .resizable()
+                                            .scaledToFit()
+                                            .frame(width: 420, height: 290)
+                                            .padding(10)
+                                            .accessibilityLabel(attachment.name)
+                                    } else {
+                                        Text("无法预览此图片。").padding(14)
+                                    }
+                                }
+                            } else {
+                                Button {
+                                    guard let url, NSWorkspace.shared.open(url) else {
+                                        store.errorMessage = "无法打开附件「\(attachment.name)」。"
+                                        return
+                                    }
+                                } label: {
+                                    AttachmentLabel(attachment: attachment, url: url)
+                                        .padding(.horizontal, 7)
+                                        .padding(.vertical, 5)
+                                        .background(RelayPalette.pane, in: RoundedRectangle(cornerRadius: 8))
+                                }
+                                .buttonStyle(.plain)
+                                .help("打开 \(attachment.name)")
                             }
-                        } label: {
-                            AttachmentLabel(attachment: attachment, url: url)
-                                .padding(.horizontal, 7)
-                                .padding(.vertical, 5)
-                                .background(RelayPalette.pane, in: RoundedRectangle(cornerRadius: 8))
                         }
-                        .buttonStyle(.plain)
-                        .help("打开 \(attachment.name)")
                     }
                 }
             }
