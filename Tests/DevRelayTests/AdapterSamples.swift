@@ -32,7 +32,7 @@ enum AdapterSamples {
     /// Codex thread/turns/list 的轮次：API 按时间倒序返回（sortDirection=desc），
     /// 解析后要按时间正序输出。userMessage 的 content 有数组和字符串两种形态，
     /// 含未知 item 类型、缺 id 的记录、空文本的 agentMessage。
-    static let codexTurns: [[String: Any]] = [
+    static var codexTurns: [[String: Any]] { [
         ["id": "turn-2", "items": [
             ["id": "item-u2", "type": "userMessage", "content": "重复"],
             ["type": "agentMessage", "text": "同", "phase": "final_answer"],
@@ -44,5 +44,5 @@ enum AdapterSamples {
             ["id": "item-a1", "type": "agentMessage", "text": "同", "phase": "final_answer"],
             ["id": "item-x1", "type": "futureItem", "text": "以后才有的类型"],
         ]],
-    ]
+    ] }
 }

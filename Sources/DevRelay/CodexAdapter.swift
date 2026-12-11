@@ -1,7 +1,7 @@
 import Darwin
 import Foundation
 
-private typealias CodexObject = [String: Any]
+typealias CodexObject = [String: Any]
 
 private struct CodexRejection: LocalizedError {
     let method: String
@@ -114,7 +114,7 @@ enum CodexAdapter {
 
     /// 把 thread/turns/list 返回的轮次解析成消息：供 history() 使用，也供测试用样本数据验证。
     /// 未知 item 类型直接跳过，不编造内容；userMessage 的 content 可能是字符串也可能是文本块数组。
-    fileprivate static func historyMessages(from turns: [CodexObject]) -> [RelayMessage] {
+    static func historyMessages(from turns: [CodexObject]) -> [RelayMessage] {
         turns.reversed().flatMap { turn in
             (turn["items"] as? [CodexObject] ?? []).compactMap { item in
                 // item 自带的 id 是原生历史里的稳定标识，合并时优先按它匹配。
