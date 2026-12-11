@@ -10,4 +10,19 @@ enum RoleOrdering {
             return $0.offset < $1.offset
         }.map(\.element)
     }
+
+    /// 拖拽后列表里的新顺序（Slack / Linear 的侧边栏拖拽思路）：把拖着的
+    /// 分支移到目标分支前面；拖到自己身上、拖的或目标不在列表里时原样返回。
+    /// 只改列表里的相对顺序，不改置顶状态——置顶组和非置顶组各自排，
+    /// 跨组拖动时拖的分支留在自己那组里，不会因为拖一下就置顶或取消置顶。
+    static func moved(roles: [RelayRole], from draggedID: UUID, before targetID: UUID) -> [RelayRole] {
+        guard draggedID != targetID,
+              let from = roles.firstIndex(where: { $0.id == draggedID }),
+              let to = roles.firstIndex(where: { $0.id == targetID }) else { return roles }
+        var next = roles
+        let dragged = next.remove(at: from)
+        let insertAt = from < to ? to - 1 : to
+        next.insert(dragged, at: insertAt)
+        return next
+    }
 }
