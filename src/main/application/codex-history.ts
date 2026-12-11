@@ -1,6 +1,6 @@
 import { realpath } from 'node:fs/promises'
 import { isAbsolute } from 'node:path'
-import type { CodexHistoryMessage } from '../../shared/bridge'
+import type { CodexHistoryMessage, CodexMessagePage } from '../../shared/bridge'
 import type { CodexChatBinding } from '../../shared/project'
 import { CodexAppServer } from '../adapters/codex-app-server'
 import { UserError } from './input'
@@ -59,23 +59,24 @@ export async function readCodexHistory(
   binding: CodexChatBinding,
   socketPath: string | undefined,
   clientVersion: string,
-): Promise<CodexHistoryMessage[]> {
+  cursor?: string,
+): Promise<CodexMessagePage> {
   const connection = await connectBoundHistory(binding, socketPath, clientVersion)
   try {
-    const page = await connection.readHistoryPage(binding.threadId)
+    const page = await connection.readHistoryPage(binding.threadId, cursor)
     const messages: CodexHistoryMessage[] = []
     for (const turn of [...page.turns].reverse()) {
       for (const item of turn.items) {
         if (item.type === 'agentMessage' && typeof item.text === 'string' && item.text) {
-          messages.push({ author: 'assistant', text: item.text })
+          messages.push({ id: item.id, author: 'assistant', text: item.text })
         } else if (item.type === 'userMessage' && Array.isArray(item.content)) {
           const text = item.content.filter((part) => part?.type === 'text' && typeof part.text === 'string')
             .map((part) => part.text).join('\n')
-          if (text) messages.push({ author: 'user', text })
+          if (text) messages.push({ id: item.id, author: 'user', text })
         }
       }
     }
-    return messages
+    return { messages, nextCursor: page.nextCursor }
   } finally {
     await closeHistory(connection)
   }

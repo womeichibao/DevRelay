@@ -7,7 +7,7 @@ export interface DevRelayApi {
   getProject(projectId: string): Promise<ProjectSnapshot>
   addRole(input: NewRole): Promise<void>
   bindCodexChat(input: SaveCodexChatBinding): Promise<void>
-  readCodexHistory(projectId: string, chatId: string): Promise<CodexHistoryMessage[]>
+  readCodexHistory(projectId: string, chatId: string, cursor?: string): Promise<CodexMessagePage>
   watchCodexHistory(projectId: string, chatId: string, watchId: string): Promise<void>
   stopWatchingCodexHistory(watchId: string): Promise<void>
   onCodexHistoryChanged(listener: (watchId: string) => void): () => void
@@ -22,6 +22,12 @@ export interface DevRelayApi {
 export type Reply<T> = { ok: true; value: T } | { ok: false; message: string }
 
 export interface CodexHistoryMessage {
+  id: string
   author: 'user' | 'assistant'
   text: string
+}
+
+export interface CodexMessagePage {
+  messages: CodexHistoryMessage[]
+  nextCursor: string | null
 }

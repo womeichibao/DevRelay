@@ -93,7 +93,12 @@ export function registerIpc(
     })
   })
   handle('chat:codex-history', (input) => {
-    return readCodexHistory(boundChat(fields(input)), process.env.DEVRELAY_CODEX_SOCKET, app.getVersion())
+    const request = fields(input)
+    const cursor = request.cursor
+    if (cursor !== undefined && (typeof cursor !== 'string' || cursor.length === 0)) {
+      throw new UserError('聊天历史游标有误。')
+    }
+    return readCodexHistory(boundChat(request), process.env.DEVRELAY_CODEX_SOCKET, app.getVersion(), cursor)
   })
   handle('chat:watch-codex-history', async (input, window) => {
     const request = fields(input)

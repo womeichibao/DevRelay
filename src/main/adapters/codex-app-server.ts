@@ -101,7 +101,7 @@ export class CodexAppServer {
     }
   }
 
-  async readHistoryPage(threadId: string): Promise<CodexHistoryPage> {
+  async readHistoryPage(threadId: string, cursor?: string): Promise<CodexHistoryPage> {
     const result = await request<{ thread: { id: string } }>(
       this.socket, this.nextRequestId++, 'thread/read', { threadId, includeTurns: false },
     )
@@ -109,7 +109,7 @@ export class CodexAppServer {
 
     const page = await request<{ data: HistoryTurn[]; nextCursor?: string | null }>(
       this.socket, this.nextRequestId++, 'thread/turns/list', {
-        threadId, limit: historyPageSize, sortDirection: 'desc', itemsView: 'full',
+        threadId, cursor, limit: historyPageSize, sortDirection: 'desc', itemsView: 'full',
       },
     )
     if (!Array.isArray(page?.data)) throw new Error('Codex 历史回执缺少轮次列表。')

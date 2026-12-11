@@ -100,6 +100,7 @@ h1, h2, h3, p { margin: 0; }
 .message-author { color: var(--muted); font-size: 12px; font-weight: 620; margin-bottom: 6px; }
 .bubble { display: inline-block; padding: 10px 14px; background: var(--bubble); border-radius: 5px 15px 15px 15px; line-height: 1.65; overflow-wrap: anywhere; }
 .history-status { color: var(--muted); }
+.history-pagination { display: grid; justify-items: center; gap: 8px; margin-bottom: 20px; }
 .history-bubble { white-space: pre-wrap; }
 .history-user { text-align: right; }
 .history-user .bubble { text-align: left; background: var(--project); border-radius: 15px 5px 15px 15px; }
