@@ -1297,7 +1297,7 @@ struct WorkflowTests {
         """.data(using: .utf8)!
         let restored = try JSONDecoder().decode(RelayData.self, from: data)
         let role = try require(restored.projects.first?.roles.first)
-        try check(restored.projects.first?.note.isEmpty)
+        try check(restored.projects.first?.note.isEmpty == true)
         try check(role.pinned == false)
         try check(role.note.isEmpty)
         try check(role.readCount == nil)
