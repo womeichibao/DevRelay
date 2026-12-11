@@ -21,6 +21,8 @@ struct MarkdownMessageView: View, Equatable {
 
 struct CopyReplyButton: View {
     let source: String
+    // 默认不显示，鼠标移到本条回复上才显示；不带文字，只留图标。
+    var visible = true
     @State private var copyCount = 0
     @State private var copied = false
 
@@ -29,13 +31,16 @@ struct CopyReplyButton: View {
             copied = copyMessageText(source)
             if copied { copyCount += 1 }
         } label: {
-            Label(copied ? "已复制" : "复制", systemImage: copied ? "checkmark" : "doc.on.doc")
+            Label(copied ? "已复制回复" : "复制回复", systemImage: copied ? "checkmark" : "doc.on.doc")
+                .labelStyle(.iconOnly)
                 .font(.system(size: 11, weight: .medium))
                 .foregroundStyle(copied ? RelayPalette.sent : RelayPalette.muted)
-                .frame(minWidth: 53, minHeight: 24, alignment: .leading)
+                .frame(width: 24, height: 24, alignment: .center)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.borderless)
+        .opacity(visible ? 1 : 0)
+        .disabled(!visible)
         .accessibilityLabel(copied ? "已复制回复" : "复制回复")
         .help("复制整条回复的 Markdown 原文")
         .task(id: copyCount) {

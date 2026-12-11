@@ -16,7 +16,10 @@ struct WorkflowTests {
         try await tests.sendsAttachmentFromItsLocalSnapshot()
         try await tests.attachesFilesToAMentionUntilApproval()
         try tests.rendersMarkdownFromConversationHistory()
-        print("工作流、模型、项目设置、附件与 Markdown 11 项检查通过。")
+        try await tests.userMessageAppearsBeforeReply()
+        try await tests.mentionsAskAIBeforeCreatingCards()
+        try await tests.activityIsStoredWithReply()
+        print("工作流、模型、项目设置、附件与 Markdown 14 项检查通过。")
     }
 
     func routesApprovedTaskAndResult() async throws {
@@ -250,7 +253,9 @@ struct WorkflowTests {
             return AgentReply(text: "已核对。")
         }
         store.addProject(name: "示例", directory: directory.path)
-        let source = try require(store.role)
+        // 主业务/子需求的 @提及走 AI 先想再建卡（见 mentionsAskAIBeforeCreatingCards），
+        // 这里用开发角色覆盖非主业务角色仍直接按原文建卡的路径。
+        let source = try require(store.project?.roles.first { $0.kind == .developer })
         store.addRole(kind: .fixer, name: "改 Bug")
         store.selectRole(source.id)
         let project = try require(store.project)
@@ -262,7 +267,7 @@ struct WorkflowTests {
         try check(query.recipients.map(\.name) == ["改 Bug"])
         try check(query.range.location == "🧪请 ".utf16.count)
         try check(ConversationMentions.handoff(in: "team@开发.example", recipients: recipients).targetIDs.isEmpty)
-        try check(!store.send("@开发"))
+        try check(!store.send("@测试"))
         try check(store.project?.cards.isEmpty == true)
         store.errorMessage = nil
 
@@ -344,7 +349,9 @@ struct WorkflowTests {
         try check(store.send(""))
         try await waitForTurns(store)
         try check(store.attachmentDrafts[role.id]?.count == 1)
-        try check(store.role?.messages.isEmpty == true)
+        // 用户消息发送后立即写入，AI 失败时也保留；只有 AI 回复尚未追加。
+        try check(store.role?.messages.count == 1)
+        try check(store.role?.messages.first?.isUser == true)
 
         try check(store.send(""))
         try await waitForTurns(store)
@@ -352,6 +359,7 @@ struct WorkflowTests {
         try check(request.prompt.contains("请查看附件。") && request.prompt.contains("退款规则.txt"))
         try check(request.contents == ["结账后十分钟内可取消"])
         try check(store.attachmentDrafts[role.id]?.isEmpty == true)
+        try check(store.role?.messages.count == 3)
 
         let reopened = RelayStore(dataURL: file)
         let attachment = try require(reopened.role?.messages.first?.attachments?.first)
@@ -367,9 +375,11 @@ struct WorkflowTests {
             throw RelayError("确认前不应发送。")
         }
         store.addProject(name: "交接附件样本", directory: directory.path)
-        let role = try require(store.role)
+        // 主业务的 @提及走 AI（见 mentionsAskAIBeforeCreatingCards），这里用开发角色覆盖直接建卡带附件的路径。
+        let role = try require(store.project?.roles.first { $0.kind == .developer })
+        store.selectRole(role.id)
         try store.addAttachment(to: role.id) { try AttachmentDraft(name: "验收.md", data: Data("验收条件".utf8)) }
-        try check(store.send("@开发 @测试"))
+        try check(store.send("@测试 @主业务"))
         let cards = try require(store.project?.cards)
         try check(cards.count == 2 && cards.allSatisfy { $0.status == .pending && $0.attachments?.count == 1 })
         try check(store.role?.messages.last?.attachments?.first?.name == "验收.md")
@@ -425,6 +435,76 @@ struct WorkflowTests {
         try check(String(blocks[4].text.characters) == "print(\"完成\")\n")
         try check(blocks[5].children.map { $0.children.count } == [2, 2])
         try check(MessageMarkdown.webLink(URL(string: "file:///tmp/附件")!) == nil)
+    }
+
+    func userMessageAppearsBeforeReply() async throws {
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = RelayStore(dataURL: directory.appending(path: "local.json")) { _, _, _, _ in
+            AgentReply(text: "已核对。")
+        }
+        store.addProject(name: "示例", directory: directory.path)
+        try check(store.send("先显示这条"))
+        // 发送后、AI 回完前，用户消息已在对话里。
+        try check(store.role?.messages.count == 1)
+        try check(store.role?.messages.first?.isUser == true)
+        try check(store.role?.messages.first?.text == "先显示这条")
+        try await waitForTurns(store)
+        try check(store.role?.messages.count == 2)
+        try check(store.role?.messages.last?.isUser == false)
+        try check(store.role?.messages.last?.text == "已核对。")
+    }
+
+    func mentionsAskAIBeforeCreatingCards() async throws {
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let storage = directory.appending(path: "local.json")
+        let calls = Calls()
+        let store = RelayStore(dataURL: storage) { role, _, prompt, _ in
+            await calls.record(role.kind, prompt)
+            try check(prompt.contains("第一阶段"))
+            try check(prompt.contains("交接意向"))
+            let id = try require(prompt.split(separator: "\n")
+                .first { $0.hasSuffix("：开发") }?.split(separator: " ").last?.split(separator: "：").first)
+            return AgentReply(text: """
+                第一阶段是登录改造，已查 PRD。
+                <relay_tasks>
+                [{"target":"\(id)","title":"实施 PRD 第一阶段：登录","brief":"按 PRD 第一阶段实施登录表单，支持键盘提交","acceptance":"支持键盘提交"}]
+                </relay_tasks>
+                """)
+        }
+        store.addProject(name: "示例", directory: directory.path)
+        let role = try require(store.role)
+        try store.addAttachment(to: role.id) { try AttachmentDraft(name: "验收.md", data: Data("验收条件".utf8)) }
+        try check(store.send("第一阶段发送给@开发"))
+        // @提及没有直接建卡，而是先走了一轮主业务 AI。
+        try check(store.project?.cards.isEmpty == true)
+        try await waitForTurns(store)
+        try check(await calls.kinds == [.business])
+        let card = try require(store.project?.cards.first)
+        try check(store.project?.cards.count == 1)
+        try check(card.status == .pending)
+        try check(card.title == "实施 PRD 第一阶段：登录")
+        try check(card.brief == "按 PRD 第一阶段实施登录表单，支持键盘提交")
+        try check(card.acceptance == "支持键盘提交")
+        try check(card.attachments?.first?.name == "验收.md")
+        try check(store.role?.messages.last?.text == "第一阶段是登录改造，已查 PRD。")
+    }
+
+    func activityIsStoredWithReply() async throws {
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let storage = directory.appending(path: "local.json")
+        let store = RelayStore(dataURL: storage) { _, _, _, _ in
+            AgentReply(text: "已完成。", activity: ["思考：先看 PRD", "执行命令：npm test"])
+        }
+        store.addProject(name: "示例", directory: directory.path)
+        try check(store.send("做完发我"))
+        try await waitForTurns(store)
+        try check(store.role?.messages.count == 2)
+        try check(store.role?.messages.last?.activity == ["思考：先看 PRD", "执行命令：npm test"])
+        let reopened = RelayStore(dataURL: storage)
+        try check(reopened.role?.messages.last?.activity == ["思考：先看 PRD", "执行命令：npm test"])
     }
 
     private func fixture() throws -> URL {

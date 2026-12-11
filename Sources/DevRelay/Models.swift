@@ -98,6 +98,8 @@ struct RelayMessage: Codable, Identifiable, Sendable {
     var text: String
     var handoffCardIDs: [UUID]?
     var attachments: [RelayAttachment]?
+    // AI 回复的思路与工具调用摘要；旧数据没有该字段时解码为 nil。
+    var activity: [String]?
 }
 
 struct SessionChoice: Identifiable, Sendable {
@@ -214,6 +216,8 @@ struct PartiallySent: LocalizedError, Sendable {
 struct AgentReply: Sendable {
     var text: String
     var sessionID: String?
+    // 本轮 AI 的思路与工具调用摘要；没有可展示的活动时为空。
+    var activity: [String] = []
 }
 
 extension String {
