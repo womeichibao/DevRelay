@@ -1683,6 +1683,10 @@ struct AttachmentsSheet: View {
                 }
             }
             if let url {
+                Button("复制文件") {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.writeObjects([url as NSURL])
+                }
                 Button("在 Finder 中显示") {
                     NSWorkspace.shared.activateFileViewerSelecting([url])
                 }
@@ -1910,6 +1914,10 @@ struct GlobalSearchSheet: View {
     // 时间范围（Slack / GitHub 的搜索时间筛选思路）：对话攒久了同句话
     // 在好几个月前都出现过，只想看最近的；分支结果没有时间，不参与筛选。
     @State private var timeRange: GlobalSearch.TimeRange = .all
+    // 搜索选项：对话内 ⌘F 第三十三轮已经有了，全局搜索还是不区分大小写
+    // 的包含匹配；搜代码标识符时 “Card” 和 “card” 是两个东西，“卡”
+    // 不该命中 “卡片”，这里补齐同一口径，默认都关着。
+    @State private var options = GlobalSearch.Options()
     @Environment(\.dismiss) private var dismiss
     // 键盘选中的行：上下键在全部结果之间移动，回车打开当前行；
     // 查询或排序变了就回到第一行，旧下标别指到不存在的行。
@@ -1932,19 +1940,19 @@ struct GlobalSearchSheet: View {
 
     private var allHits: [GlobalSearch.Hit] {
         GlobalSearch.filtered(
-            GlobalSearch.sorted(GlobalSearch.search(in: store.data.projects, query: query), by: sort),
+            GlobalSearch.sorted(GlobalSearch.search(in: store.data.projects, query: query, options: options), by: sort),
             range: timeRange)
     }
 
     private var allCardHits: [GlobalSearch.CardHit] {
         GlobalSearch.filtered(
-            GlobalSearch.sorted(GlobalSearch.searchCards(in: store.data.projects, query: query), by: sort),
+            GlobalSearch.sorted(GlobalSearch.searchCards(in: store.data.projects, query: query, options: options), by: sort),
             range: timeRange)
     }
 
     private var allAttachmentHits: [GlobalSearch.AttachmentHit] {
         GlobalSearch.filtered(
-            GlobalSearch.sorted(GlobalSearch.searchAttachments(in: store.data.projects, query: query), by: sort),
+            GlobalSearch.sorted(GlobalSearch.searchAttachments(in: store.data.projects, query: query, options: options), by: sort),
             range: timeRange)
     }
 
@@ -1954,7 +1962,7 @@ struct GlobalSearchSheet: View {
         let runningIDs = Set(store.data.projects.flatMap { project in
             project.roles.filter { store.isRunning($0.id) }.map(\.id)
         })
-        return GlobalSearch.searchRoles(in: store.data.projects, query: query, runningIDs: runningIDs)
+        return GlobalSearch.searchRoles(in: store.data.projects, query: query, runningIDs: runningIDs, options: options)
     }
 
     /// 键盘导航用的扁平结果列：分支、卡片、消息、附件按面板顺序排。
@@ -2003,9 +2011,10 @@ struct GlobalSearchSheet: View {
     }
 
     /// 摘要里的命中词加粗（GitHub / Linear 的搜索结果思路）：分段里命中
-    /// 的那段加粗，其余保持原样；空查询时整段都不加粗。
+    /// 的那段加粗，其余保持原样；空查询时整段都不加粗。加粗按搜索选项算，
+    /// 和匹配口径一致，区分大小写 / 全词开着时不该加粗的词不加粗。
     private func highlightedText(_ text: String, query: String) -> Text {
-        GlobalSearch.highlightedSegments(text, query: query).reduce(Text("")) { partial, segment in
+        GlobalSearch.highlightedSegments(text, query: query, options: options).reduce(Text("")) { partial, segment in
             partial + Text(segment.text).bold(segment.matched)
         }
     }
@@ -2159,6 +2168,31 @@ struct GlobalSearchSheet: View {
                         .menuStyle(.borderlessButton)
                         .help("只看某个时间范围内的消息、卡片和附件，分支结果不受影响")
                         .accessibilityLabel("搜索时间范围，当前\(timeRange.title)")
+                        // 搜索选项（VS Code / Xcode 的搜索选项思路）：和对话内 ⌘F
+                        // 同一对开关，搜代码标识符时更准；切选项后匹配变了，
+                        // 从第一行重数。开关都关着时和以前的行为一致。
+                        Button { options.caseSensitive.toggle() } label: {
+                            Text("Aa")
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(options.caseSensitive ? RelayPalette.paper : RelayPalette.muted)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 3)
+                                .background(options.caseSensitive ? RelayPalette.ink : Color.clear, in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .help("区分大小写")
+                        .accessibilityLabel("区分大小写")
+                        Button { options.wholeWord.toggle() } label: {
+                            Text("全词")
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(options.wholeWord ? RelayPalette.paper : RelayPalette.muted)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 3)
+                                .background(options.wholeWord ? RelayPalette.ink : Color.clear, in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .help("全词匹配：只找独立成词的命中")
+                        .accessibilityLabel("全词匹配")
                     }
                     ScrollViewReader { proxy in
                         ScrollView {
@@ -2302,7 +2336,7 @@ struct GlobalSearchSheet: View {
                                                 .font(.system(size: 11))
                                                 .foregroundStyle(RelayPalette.muted)
                                         }
-                                        highlightedText(GlobalSearch.snippet(for: hit.message, query: query), query: query)
+                                        highlightedText(GlobalSearch.snippet(for: hit.message, query: query, options: options), query: query)
                                             .font(.system(size: 12))
                                             .foregroundStyle(RelayPalette.ink)
                                             .lineLimit(2)
@@ -2370,9 +2404,14 @@ struct GlobalSearchSheet: View {
                                 .accessibilityLabel("跳到\(hit.attachment.name)所在的消息")
                                 // 在 Finder 中显示（附件一览同款右键）：全局搜到文件时，
                                 // 想改名、压缩或发给别人，不用先跳到消息再去附件一览找，
-                                // 在结果上右键直接定位到磁盘上的原文件。
+                                // 在结果上右键直接定位到磁盘上的原文件；复制文件后
+                                // 直接粘到 Finder 或别处，不用先跳过去再找。
                                 .contextMenu {
                                     if let url = store.attachmentURL(hit.attachment) {
+                                        Button("复制文件") {
+                                            NSPasteboard.general.clearContents()
+                                            NSPasteboard.general.writeObjects([url as NSURL])
+                                        }
                                         Button("在 Finder 中显示") {
                                             NSWorkspace.shared.activateFileViewerSelecting([url])
                                         }
@@ -2402,6 +2441,7 @@ struct GlobalSearchSheet: View {
             .onChange(of: sort) { _, _ in selectedIndex = 0 }
             .onChange(of: kind) { _, _ in selectedIndex = 0 }
             .onChange(of: timeRange) { _, _ in selectedIndex = 0 }
+            .onChange(of: options) { _, _ in selectedIndex = 0 }
             // 键盘导航（⌘K 快速切换同款）：搜索框获焦时上下键在结果之间
             // 移动，回车打开当前行；没结果时不拦截，免得挡住别的按键。
             .onKeyPress(phases: .down) { press in
@@ -2434,23 +2474,41 @@ struct GlobalSearchSheet: View {
 struct PendingOverviewSheet: View {
     let store: RelayStore
     @Environment(\.dismiss) private var dismiss
+    // 只看超期：总览里几十张待确认卡时，先把放超过一天的挑出来审，
+    // 和交接面板的“只看超期”药丸同一条线；默认全看，和以前一样。
+    @State private var overdueOnly = false
 
     private var groups: [PendingOverview.Group] {
-        PendingOverview.groups(projects: store.data.projects)
+        PendingOverview.groups(projects: store.data.projects, overdueOnly: overdueOnly)
     }
+
+    /// 总览里现在列出来的卡数：不过滤时和 totalPending 一致，筛超期时
+    /// 只数筛出来的，标题和空态都按这个数写。
+    private var shownCount: Int { groups.reduce(0) { $0 + $1.cards.count } }
 
     var body: some View {
         DialogFrame(title: "待处理总览", symbol: "tray.full", width: 560) {
             VStack(alignment: .leading, spacing: 12) {
-                Text("全部项目共 \(PendingOverview.totalPending(in: store.data.projects)) 张待确认交接，按最老优先排。")
-                    .font(.system(size: 12))
-                    .foregroundStyle(RelayPalette.muted)
+                HStack(spacing: 8) {
+                    Text(overdueOnly
+                         ? "全部项目共 \(shownCount) 张超期待确认交接，按最老优先排。"
+                         : "全部项目共 \(PendingOverview.totalPending(in: store.data.projects)) 张待确认交接，按最老优先排。")
+                        .font(.system(size: 12))
+                        .foregroundStyle(RelayPalette.muted)
+                    Spacer()
+                    Toggle("只看超期", isOn: $overdueOnly)
+                        .font(.system(size: 12))
+                        .foregroundStyle(RelayPalette.muted)
+                        .toggleStyle(.switch)
+                        .help("只列放超过一天的待确认卡")
+                        .accessibilityLabel("只看超期")
+                }
                 if groups.isEmpty {
                     VStack(spacing: 7) {
                         Image(systemName: "checkmark.circle")
                             .font(.system(size: 22, weight: .light))
                             .accessibilityHidden(true)
-                        Text("暂无待确认交接")
+                        Text(overdueOnly ? "暂无超期待确认交接" : "暂无待确认交接")
                             .font(.system(size: 12, weight: .medium))
                     }
                     .foregroundStyle(RelayPalette.muted)

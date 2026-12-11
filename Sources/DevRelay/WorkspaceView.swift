@@ -1067,6 +1067,19 @@ private struct ConversationView: View {
         }
     }
 
+    /// 今天以外的天的零点：按天折叠只折旧日子，今天不能折；
+    /// 一键折起 / 展开就按这份日期算。
+    private var oldDayDates: [Date] {
+        MessageDays.groups(for: displayedMessages).map(\.date)
+            .filter { !Calendar.current.isDate($0, inSameDayAs: Date()) }
+    }
+
+    /// 旧日子是不是全折起来了：全折起来时按钮变成“展开全部天”，
+    /// 点一下把这批天全展开；没有旧日子时为 false，按钮禁用。
+    private var allOldDaysCollapsed: Bool {
+        !oldDayDates.isEmpty && oldDayDates.allSatisfy(collapsedDays.contains)
+    }
+
     private var searchMatchIDs: Set<UUID> {
         Set(searchMatches.map(\.id))
     }
@@ -1258,11 +1271,12 @@ private struct ConversationView: View {
             .help("只看一类消息：我的消息、AI 回复或交接消息")
             .accessibilityLabel("按发言人筛选")
             // 按日期跳转（Slack / Telegram 的日期跳转思路）：长对话按天列出来，
-            // 点哪天就滚到那天第一条消息，不用一直滚滚轮翻；被筛选藏起来的
-            // 消息滚不到，和全局搜索跳转是同一个限制。
+            // 点哪天就滚到那天第一条消息，不用一直滚滚轮翻；每行写清那天几条
+            // 消息，翻到冷清的那天不用猜；被筛选藏起来的消息滚不到，和全局
+            // 搜索跳转是同一个限制。
             Menu {
                 ForEach(dateTargets, id: \.messageID) { target in
-                    Button(target.label) { store.jumpToMessage(target.messageID, in: role.id) }
+                    Button("\(target.label) · \(target.count) 条") { store.jumpToMessage(target.messageID, in: role.id) }
                 }
             } label: {
                 Label("按日期跳转", systemImage: "calendar").labelStyle(.iconOnly)
@@ -1288,6 +1302,24 @@ private struct ConversationView: View {
             .disabled(!hasFoldableMessage)
             .help(expandAllLongMessages ? "把长消息收回只看开头" : "把当前对话里的长消息一次展开完")
             .accessibilityLabel(expandAllLongMessages ? "收起长消息" : "展开全部长消息")
+            // 一键折起全部旧日子：长对话跨了好几天时，逐条点日期分隔线太费事，
+            // 这里一次把今天以外的天全折起来，只留日期和条数；已经全折起来
+            // 时再点一下全展开。只留今天一天时不给入口，免得点了没反应。
+            Button {
+                if allOldDaysCollapsed {
+                    collapsedDays.subtract(oldDayDates)
+                } else {
+                    collapsedDays.formUnion(DayCollapse.collapseAll(oldDayDates))
+                }
+            } label: {
+                Label(allOldDaysCollapsed ? "展开全部天" : "折起全部旧日子",
+                      systemImage: allOldDaysCollapsed ? "rectangle.expand.vertical" : "rectangle.compress.vertical")
+                    .labelStyle(.iconOnly)
+            }
+            .relayAction()
+            .disabled(oldDayDates.isEmpty)
+            .help(allOldDaysCollapsed ? "把折起来的旧日子一次展开完" : "把今天以外的天一次折起来，只留日期和条数")
+            .accessibilityLabel(allOldDaysCollapsed ? "展开全部天" : "折起全部旧日子")
             Menu {
                 Button("导出为 Markdown") { exportConversation(format: .markdown) }
                 Button("导出为纯文本") { exportConversation(format: .plainText) }
