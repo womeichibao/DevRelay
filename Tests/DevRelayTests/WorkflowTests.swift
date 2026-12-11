@@ -46,6 +46,8 @@ struct WorkflowTests {
         try tests.conversationExportMarkdown()
         try tests.quickSwitchFiltersAndSorts()
         try tests.roleOrderingPutsPinnedFirst()
+        try tests.roleOrderingMoveKeepsGroups()
+        try tests.moveRolePersistsOrder()
         try tests.pinTogglePersists()
         try tests.messageQuoteFormatsQuote()
         try tests.roleNoteIsSavedWithRole()
@@ -62,6 +64,7 @@ struct WorkflowTests {
         try tests.keyboardShortcutsList()
         try tests.promptTemplatesSaveDeleteAndInsert()
         try tests.acceptanceChecklistParsesAndToggles()
+        try tests.acceptanceChecklistProgressIsRatio()
         try tests.acceptanceChecklistTogglePersists()
         try tests.conversationExportPlainTextAndJSON()
         try tests.branchAttachmentsCollectInOrder()
@@ -107,6 +110,9 @@ struct WorkflowTests {
         try tests.cardFilterAppliesSource()
         try tests.globalSearchFindsAcrossRoles()
         try tests.globalSearchSnippetTrimsAroundMatch()
+        try tests.globalSearchHighlightsQueryMatches()
+        try tests.conversationPDFStartsWithHeader()
+        try tests.conversationPDFPaginatesLongText()
         try tests.cardLinksFindsOriginalAndResult()
         try tests.modelCycleNextWrapsAround()
         try tests.cycleModelMovesToNextModel()
@@ -137,7 +143,7 @@ struct WorkflowTests {
         try tests.attachmentSizeFormatsBytes()
         try tests.attachmentSizeDecodesFromOldData()
         try tests.attachmentDraftRecordsSize()
-        print("工作流、模型、项目设置、附件与 Markdown 132 项检查通过。")
+        print("工作流、模型、项目设置、附件与 Markdown 138 项检查通过。")
     }
 
     func routesApprovedTaskAndResult() async throws {
@@ -1350,6 +1356,46 @@ struct WorkflowTests {
         try check(sorted.dropFirst().map(\.id) == [roles[0].id, roles[2].id])
     }
 
+    func roleOrderingMoveKeepsGroups() throws {
+        // 拖拽排序：组内移到目标前面，置顶状态不变；拖到自己身上、
+        // 拖的或目标不在列表里时原样返回。
+        var roles = RelayProject(name: "示例", directory: "/tmp").roles
+        roles[0].pinned = true
+        roles[1].pinned = true
+        let moved = RoleOrdering.moved(roles: roles, from: roles[2].id, before: roles[1].id)
+        try check(moved.map(\.id) == [roles[0].id, roles[2].id, roles[1].id])
+        try check(moved[1].pinned == false)
+        try check(RoleOrdering.moved(roles: roles, from: roles[0].id, before: roles[0].id).map(\.id)
+            == roles.map(\.id))
+        try check(RoleOrdering.moved(roles: roles, from: UUID(), before: roles[0].id).map(\.id)
+            == roles.map(\.id))
+        try check(RoleOrdering.moved(roles: roles, from: roles[0].id, before: UUID()).map(\.id)
+            == roles.map(\.id))
+    }
+
+    func moveRolePersistsOrder() throws {
+        // 拖拽排序进磁盘：测试拖到开发前面后，数组顺序跟着变；
+        // 开发置顶后，测试拖到主业务前面只改非置顶组内的顺序，
+        // 主业务不会因为拖一下就置顶，开发仍排在最前面。
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let storage = directory.appending(path: "local.json")
+        let store = RelayStore(dataURL: storage) { _, _, _, _, _ in AgentReply(text: "已核对。") }
+        store.addProject(name: "样本项目", directory: directory.path)
+        let business = try require(store.project?.business)
+        let developer = try require(store.project?.roles.first { $0.kind == .developer })
+        let tester = try require(store.project?.roles.first { $0.kind == .tester })
+        store.moveRole(tester.id, before: developer.id)
+        try check(store.project?.roles.map(\.id) == [business.id, tester.id, developer.id])
+        store.togglePin(developer.id)
+        store.moveRole(business.id, before: developer.id)
+        let reordered = try require(store.project?.roles)
+        try check(reordered.map(\.id) == [developer.id, business.id, tester.id])
+        try check(reordered.first?.pinned == true)
+        try check(reordered[1].pinned == false)
+        try check(RoleOrdering.sorted(reordered).map(\.id) == [developer.id, business.id, tester.id])
+    }
+
     func pinTogglePersists() throws {
         // 置顶切换进磁盘：置顶一次为 true，再点一次回 false。
         let directory = try fixture()
@@ -1554,6 +1600,17 @@ struct WorkflowTests {
         let toggled = AcceptanceChecklist.toggled([0, 2], index: 1)
         try check(toggled == [0, 1, 2])
         try check(AcceptanceChecklist.toggled(toggled, index: 0) == [1, 2])
+    }
+
+    func acceptanceChecklistProgressIsRatio() throws {
+        // 验收进度：已勾选占全部的比例；全空、空清单时都为 0，不会除零。
+        let none = AcceptanceChecklist.items(from: "- 一\n- 二", checked: [])
+        try check(AcceptanceChecklist.progress(items: none) == 0)
+        let half = AcceptanceChecklist.items(from: "- 一\n- 二", checked: [0])
+        try check(AcceptanceChecklist.progress(items: half) == 0.5)
+        let all = AcceptanceChecklist.items(from: "- 一\n- 二", checked: [0, 1])
+        try check(AcceptanceChecklist.progress(items: all) == 1)
+        try check(AcceptanceChecklist.progress(items: []) == 0)
     }
 
     func acceptanceChecklistTogglePersists() throws {
@@ -1954,6 +2011,7 @@ struct WorkflowTests {
         try check(items.contains { $0.keys == "⌘⇧T" && $0.action.contains("待确认") })
         try check(items.contains { $0.keys == "⌘N" && $0.action.contains("新建对话分支") })
         try check(items.contains { $0.keys == "⇧⌘N" && $0.action.contains("新建项目") })
+        try check(items.contains { $0.keys == "⌘L" && $0.action.contains("聚焦输入框") })
     }
 
     func projectAdjacentIndexWrapsAround() throws {
@@ -2445,6 +2503,48 @@ struct WorkflowTests {
         try check(GlobalSearch.snippet(for: short, query: "目标词") == "目标词很短")
         let noMatch = RelayMessage(isUser: true, text: "完全不相关的一句话")
         try check(GlobalSearch.snippet(for: noMatch, query: "目标词") == "完全不相关的一句话")
+    }
+
+    func globalSearchHighlightsQueryMatches() throws {
+        // 命中词分段：命中处加粗、其余原样；多次命中都分出来；不分大小写；
+        // 空查询或没有命中时整段都是未命中，界面上不加粗。
+        let segments = GlobalSearch.highlightedSegments("你好世界你好", query: "你好")
+        try check(segments.count == 3)
+        try check(segments[0] == ("你好", true))
+        try check(segments[1] == ("世界", false))
+        try check(segments[2] == ("你好", true))
+        let cased = GlobalSearch.highlightedSegments("Hello hello", query: "HELLO")
+        try check(cased.count == 3)
+        try check(cased[0] == ("Hello", true))
+        try check(cased[2] == ("hello", true))
+        let unmatched = GlobalSearch.highlightedSegments("完全不相关", query: "目标词")
+        try check(unmatched.count == 1)
+        try check(unmatched[0] == ("完全不相关", false))
+        let emptyQuery = GlobalSearch.highlightedSegments("有内容", query: "")
+        try check(emptyQuery.count == 1)
+        try check(emptyQuery[0] == ("有内容", false))
+        let emptyText = GlobalSearch.highlightedSegments("", query: "目标词")
+        try check(emptyText.count == 1)
+        try check(emptyText[0] == ("", false))
+    }
+
+    func conversationPDFStartsWithHeader() throws {
+        // 对话导出 PDF：生成的数据以 %PDF 开头，标题和正文都在里面；
+        // 标题和正文都空时不生成空文件。
+        let data = try require(ConversationPDF.data(markdown: "# 标题\n\n正文内容", title: "示例 — 开发"))
+        try check(data.starts(with: Data("%PDF".utf8)))
+        try check(data.count > 100)
+        try check(ConversationPDF.data(markdown: "", title: "") == nil)
+        try check(ConversationPDF.data(markdown: "   \n  ", title: "   ") == nil)
+    }
+
+    func conversationPDFPaginatesLongText() throws {
+        // 长对话分页：几百行正文生成的数据比一页的明显大，不会只出一页就截断。
+        let short = try require(ConversationPDF.data(markdown: "只有一行", title: "短"))
+        let longText = (0..<300).map { "第 \($0) 行对话内容，写长一点凑版面。" }.joined(separator: "\n")
+        let long = try require(ConversationPDF.data(markdown: longText, title: "长对话"))
+        try check(long.starts(with: Data("%PDF".utf8)))
+        try check(long.count > short.count * 3)
     }
 
     func cardLinksFindsOriginalAndResult() throws {

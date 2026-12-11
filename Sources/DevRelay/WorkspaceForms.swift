@@ -914,6 +914,17 @@ struct CardReviewSheet: View {
                         .font(.system(size: 11, weight: .medium))
                         .foregroundStyle(RelayPalette.muted)
                 }
+                // 验收进度条（Linear / GitHub 的清单进度思路）：只写“2/3 已完成”
+                // 不够直观，一条细进度条扫一眼就知道这张卡离能确认还有多远。
+                GeometryReader { proxy in
+                    ZStack(alignment: .leading) {
+                        Capsule().fill(RelayPalette.line)
+                        Capsule().fill(RelayPalette.sent)
+                            .frame(width: max(0, proxy.size.width * AcceptanceChecklist.progress(items: items)))
+                    }
+                }
+                .frame(height: 4)
+                .accessibilityLabel("验收进度 \(Int(AcceptanceChecklist.progress(items: items) * 100))%")
                 ForEach(items, id: \.index) { item in
                     Button { store.toggleAcceptanceItem(cardID: card.id, index: item.index) } label: {
                         HStack(spacing: 8) {
@@ -1441,6 +1452,14 @@ struct GlobalSearchSheet: View {
         GlobalSearch.searchCards(in: store.data.projects, query: query)
     }
 
+    /// 摘要里的命中词加粗（GitHub / Linear 的搜索结果思路）：分段里命中
+    /// 的那段加粗，其余保持原样；空查询时整段都不加粗。
+    private func highlightedText(_ text: String, query: String) -> Text {
+        GlobalSearch.highlightedSegments(text, query: query).reduce(Text("")) { partial, segment in
+            partial + Text(segment.text).bold(segment.matched)
+        }
+    }
+
     var body: some View {
         DialogFrame(title: "全局搜索", symbol: "magnifyingglass", width: 560) {
             VStack(alignment: .leading, spacing: 12) {
@@ -1494,7 +1513,7 @@ struct GlobalSearchSheet: View {
                                                 .lineLimit(1)
                                         }
                                         if !hit.card.brief.trimmed.isEmpty {
-                                            Text(hit.card.brief)
+                                            highlightedText(hit.card.brief, query: query)
                                                 .font(.system(size: 12))
                                                 .foregroundStyle(RelayPalette.ink)
                                                 .lineLimit(2)
@@ -1530,7 +1549,7 @@ struct GlobalSearchSheet: View {
                                                 .font(.system(size: 11))
                                                 .foregroundStyle(RelayPalette.muted)
                                         }
-                                        Text(GlobalSearch.snippet(for: hit.message, query: query))
+                                        highlightedText(GlobalSearch.snippet(for: hit.message, query: query), query: query)
                                             .font(.system(size: 12))
                                             .foregroundStyle(RelayPalette.ink)
                                             .lineLimit(2)
