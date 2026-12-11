@@ -206,13 +206,17 @@ struct RelayMessage: Codable, Identifiable, Sendable {
     /// 模型名）：分支中途换过模型时，翻旧回复才知道那句是谁答的；旧数据
     /// 没有该字段时为 nil，不显示；用户消息和原生历史合并进来的消息没有。
     var model: String?
+    /// 这条 AI 回复是中止后留下的半截（ChatGPT / Slack 的“已停止”提示
+    /// 思路）：停下来时已流出的部分照样存进对话，但不标一下，事后翻
+    /// 到这句会以为 AI 自己说完了；旧数据没有该字段时为 false，不显示。
+    var cancelled = false
 
     /// 同 RelayProject：手写解码，starred 等后加字段缺键时按默认值补。
     /// 加了 init(from:) 后合成的 memberwise 初始化就没了，这里把它补回来。
     init(id: UUID = UUID(), isUser: Bool, text: String, handoffCardIDs: [UUID]? = nil,
          attachments: [RelayAttachment]? = nil, activity: [String]? = nil,
          nativeID: String? = nil, starred: Bool = false, created: Date = Date(),
-         model: String? = nil) {
+         model: String? = nil, cancelled: Bool = false) {
         self.id = id
         self.isUser = isUser
         self.text = text
@@ -223,6 +227,7 @@ struct RelayMessage: Codable, Identifiable, Sendable {
         self.starred = starred
         self.created = created
         self.model = model
+        self.cancelled = cancelled
     }
 
     init(from decoder: Decoder) throws {
@@ -237,6 +242,7 @@ struct RelayMessage: Codable, Identifiable, Sendable {
         starred = try c.decodeIfPresent(Bool.self, forKey: .starred) ?? false
         created = try c.decodeIfPresent(Date.self, forKey: .created) ?? Date()
         model = try c.decodeIfPresent(String.self, forKey: .model)
+        cancelled = try c.decodeIfPresent(Bool.self, forKey: .cancelled) ?? false
     }
 }
 

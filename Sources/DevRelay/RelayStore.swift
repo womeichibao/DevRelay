@@ -724,6 +724,19 @@ final class RelayStore {
         _ = update(project.id) { $0.cards.replaceByID(card) }
     }
 
+    /// 把已撤销的卡恢复为待确认（Linear / Slack 的撤销后恢复思路）：点错
+    /// “撤销”时卡就这么没了，口令、验收、备注都还在记录里，恢复回来接着审；
+    /// 只恢复没送出去过的卡（撤销只发生在待确认/失败/待核对时），来源或
+    /// 接收分支已经被删掉时不恢复，免得恢复出一张发不出去的卡。
+    func restoreCard(_ id: UUID) {
+        guard let project, var card = project.cards.first(where: { $0.id == id }),
+              card.status == .cancelled,
+              project.role(card.source) != nil, project.role(card.target) != nil else { return }
+        card.status = .pending
+        card.updated = Date()
+        _ = update(project.id) { $0.cards.replaceByID(card) }
+    }
+
     /// 勾选 / 取消勾选卡片验收清单里的一项：验收条件按行拆成清单，
     /// 勾选状态随卡片进磁盘；不存在的卡片或下标直接忽略。
     func toggleAcceptanceItem(cardID: UUID, index: Int) {
@@ -1123,7 +1136,8 @@ final class RelayStore {
                             bound.messages.append(RelayMessage(
                                 isUser: false, text: partial,
                                 activity: activity?.isEmpty == false ? activity : nil,
-                                model: bound.model.isEmpty ? bound.provider.title : bound.model))
+                                model: bound.model.isEmpty ? bound.provider.title : bound.model,
+                                cancelled: true))
                             current.roles.replaceByID(bound)
                             markReadIfSelected(role.id, in: &current)
                         }

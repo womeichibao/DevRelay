@@ -1491,6 +1491,15 @@ private struct ConversationView: View {
                     .font(.system(size: 11, weight: .medium))
                     .foregroundStyle(RelayPalette.muted)
                     .monospacedDigit()
+                // 清空：全局搜索框和 ⌘K 都有，搜完想换个词不用一个个删，
+                // 点一下回到全部消息；searchText 的 onChange 已有 matchIndex
+                // 归零和滚到第一条的逻辑，清空后自动跟着走。
+                Button { searchText = "" } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .foregroundStyle(RelayPalette.muted)
+                }
+                .buttonStyle(.plain)
+                .help("清空搜索")
                 // 搜索选项（VS Code / Xcode 的搜索选项思路）：搜代码标识符时
                 // “Card” 和 “card” 是两个东西，“卡” 不该命中 “卡片”；两个
                 // 开关都关着时和以前的行为一致。切选项后匹配变了，从第一条重数。
@@ -2625,6 +2634,16 @@ struct AssistantMessage: View {
                     .foregroundStyle(RelayPalette.muted)
                 }
                 HStack(spacing: 6) {
+                    // 已中止：这句是按 ⌘. 或“停止”停下来的半截回复，不是 AI
+                    // 自己说完的；不标一下，事后翻到这句会以为它说完了。
+                    // “重新生成”还在最后一条回复旁，停了能接着再跑一次。
+                    if message.cancelled {
+                        Label("已中止", systemImage: "stop.circle")
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(RelayPalette.warning)
+                            .help("这条回复是中止后留下的半截内容")
+                            .accessibilityLabel("这条回复已中止")
+                    }
                     CopyReplyButton(source: reply, visible: hovering || focused)
                     if hovering || focused || starred, let toggleStar {
                         Button(action: toggleStar) {
@@ -3172,6 +3191,8 @@ private struct HandoffPane: View {
                 Button("撤销") { store.cancelCard(card.id) }
             } else if card.status == .failed || card.status == .uncertain {
                 Button("撤销") { store.cancelCard(card.id) }
+            } else if card.status == .cancelled {
+                Button("恢复为待确认") { store.restoreCard(card.id) }
             }
             Button("复制口令") {
                 _ = copyMessageText(RelayProtocol.delivery(

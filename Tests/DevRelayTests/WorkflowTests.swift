@@ -47,6 +47,7 @@ struct WorkflowTests {
         try tests.cardFilterAppliesStatusTargetQuery()
         try tests.conversationExportMarkdown()
         try tests.conversationExportIncludesAnswerModel()
+        try tests.conversationExportMarksCancelledReply()
         try tests.conversationExportIncludesRoleNote()
         try tests.projectExportIncludesProjectNote()
         try tests.codeBlockFileSuggestedFilename()
@@ -55,6 +56,7 @@ struct WorkflowTests {
         try tests.quickSwitchFiltersAndSorts()
         try tests.quickSwitchKeepsRunningFlag()
         try tests.quickSwitchItemCarriesRoleNote()
+        try tests.quickSwitchGroupsByProject()
         try tests.roleOrderingPutsPinnedFirst()
         try tests.roleOrderingMoveKeepsGroups()
         try tests.moveRolePersistsOrder()
@@ -64,6 +66,7 @@ struct WorkflowTests {
         try await tests.unreadCountMarksReadOnSelect()
         try tests.cardTimelineShowsCreatedAndStatus()
         try tests.cardCancelStampsUpdated()
+        try await tests.cancelledCardCanBeRestored()
         try tests.composerDraftsSurviveRestart()
         try await tests.messageStarTogglePersists()
         try tests.starredMessageDecodesFromOldData()
@@ -143,6 +146,7 @@ struct WorkflowTests {
         try tests.globalSearchFindsCardsByNote()
         try tests.globalSearchFindsRolesByNote()
         try tests.globalSearchRoleHitShowsPendingCount()
+        try tests.globalSearchRoleHitShowsRunning()
         try tests.globalSearchNavigationFlattensSectionsInPanelOrder()
         try tests.sessionChoiceFilterMatchesTitleDirectoryAndID()
         try tests.sessionChoiceSortedByRecency()
@@ -1553,6 +1557,43 @@ struct WorkflowTests {
         try check(whole.contains(" · 模型：gpt-5\n"))
     }
 
+    func conversationExportMarksCancelledReply() throws {
+        // 中止后留下的半截回复：导出里也要标“已中止”，不然归档、发给别人
+        // 复盘时读的人会以为 AI 自己说完了；用户消息和正常回复不标。
+        let project = RelayProject(name: "示例", directory: "/tmp")
+        let role = try require(project.business)
+        let messages = [
+            RelayMessage(isUser: true, text: "核对退款规则"),
+            RelayMessage(isUser: false, text: "已核对一半……", model: "gpt-5", cancelled: true),
+            RelayMessage(isUser: false, text: "已核对。", model: "gpt-5"),
+        ]
+        let markdown = ConversationExport.markdown(projectName: project.name, role: role,
+                                                   messages: messages, displayText: \.text)
+        try check(markdown.contains(" · 已中止\n"))
+        try check(markdown.components(separatedBy: "已中止").count == 2)
+        let text = ConversationExport.plainText(projectName: project.name, role: role,
+                                                messages: messages, displayText: \.text)
+        try check(text.contains(" · 已中止："))
+        let html = ConversationExport.html(projectName: project.name, role: role,
+                                           messages: messages, displayText: \.text)
+        try check(html.contains(" · 已中止"))
+        let json = ConversationExport.json(projectName: project.name, role: role,
+                                           messages: messages, displayText: \.text)
+        struct Decoded: Decodable {
+            struct Message: Decodable { var speaker: String; var cancelled: Bool }
+            var messages: [Message]
+        }
+        let decoded = try JSONDecoder().decode(Decoded.self, from: json.data(using: .utf8)!)
+        try check(decoded.messages.map(\.cancelled) == [false, true, false])
+
+        var projectWithMessages = project
+        addMessage("核对退款规则", to: role.id, in: &projectWithMessages)
+        addMessage("已核对一半……", to: role.id, in: &projectWithMessages, isUser: false,
+                   model: "gpt-5", cancelled: true)
+        let whole = ConversationExport.projectMarkdown(project: projectWithMessages)
+        try check(whole.contains(" · 已中止\n"))
+    }
+
     func conversationExportIncludesRoleNote() throws {
         // 导出对话带分支备注：分支备注是“一句话说明这个分支负责什么”，
         // 导出发给别人复盘时，备注跟着文件走，不用另写说明；没写备注时不写这行。
@@ -1701,6 +1742,34 @@ struct WorkflowTests {
         try check(all.last?.note == "")
         // 备注跟着条目走过过滤：按名字筛出来后备注还在。
         try check(QuickSwitch.filter(items, query: "开发").first?.note == "只写登录接口")
+    }
+
+    func quickSwitchGroupsByProject() throws {
+        // ⌘K 按项目分组：多个项目时分支按项目分段，段按项目在数据里的顺序排，
+        // 段内未归档在前、归档沉底，同组内按名字排；键盘导航走的顺序就是
+        // 分段拼起来的顺序，和屏幕上看到的一致。
+        let firstProject = UUID()
+        let secondProject = UUID()
+        let items = [
+            QuickSwitchItem(id: UUID(), name: "测试", project: "二期", projectID: secondProject, model: "claude", pending: 0, archived: false),
+            QuickSwitchItem(id: UUID(), name: "开发", project: "一期", projectID: firstProject, model: "gpt-5", pending: 0, archived: false),
+            QuickSwitchItem(id: UUID(), name: "主业务", project: "一期", projectID: firstProject, model: "gpt-5", pending: 0, archived: true),
+            QuickSwitchItem(id: UUID(), name: "主业务", project: "二期", projectID: secondProject, model: "gpt-5", pending: 0, archived: true),
+        ]
+        let all = QuickSwitch.filter(items, query: "")
+        try check(all.map(\.project) == ["二期", "二期", "一期", "一期"])
+        try check(all.map(\.name) == ["测试", "主业务", "开发", "主业务"])
+        let groups = QuickSwitch.grouped(all)
+        try check(groups.map(\.project) == ["二期", "一期"])
+        try check(groups.map(\.items.count) == [2, 2])
+        try check(groups.first?.items.map(\.name) == ["测试", "主业务"])
+        // 同名项目靠 projectID 分段，不会并成一段。
+        let twin = UUID()
+        let twins = [
+            QuickSwitchItem(id: UUID(), name: "开发", project: "同名", projectID: firstProject, model: "gpt-5", pending: 0, archived: false),
+            QuickSwitchItem(id: UUID(), name: "开发", project: "同名", projectID: twin, model: "gpt-5", pending: 0, archived: false),
+        ]
+        try check(QuickSwitch.grouped(twins).count == 2)
     }
 
     func roleOrderingPutsPinnedFirst() throws {
@@ -1875,6 +1944,43 @@ struct WorkflowTests {
         try check(store.project?.cards.first?.status == .cancelled)
     }
 
+    func cancelledCardCanBeRestored() async throws {
+        // 已撤销的卡恢复为待确认：点错撤销时口令、验收、备注都还在记录里，
+        // 恢复回来接着审，不用让 AI 重新生成一张；已经送出去的卡不能恢复，
+        // 来源或接收分支被删掉的卡也不能恢复，免得恢复出一张发不出去的卡。
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let storage = directory.appending(path: "local.json")
+        let store = RelayStore(dataURL: storage) { _, _, _, _, _ in AgentReply(text: "已核对。") }
+        store.addProject(name: "样本项目", directory: directory.path)
+        let business = try require(store.project?.business)
+        let developer = try require(store.project?.roles.first { $0.kind == .developer })
+        let card = RelayCard(source: business.id, target: developer.id, title: "核对", brief: "核对一下")
+        store.saveCard(card)
+        let saved = try require(store.project?.cards.first)
+        store.cancelCard(saved.id)
+        try check(store.project?.cards.first?.status == .cancelled)
+        store.restoreCard(saved.id)
+        let restored = try require(store.project?.cards.first)
+        try check(restored.status == .pending)
+        try check(restored.title == "核对")
+        try check(restored.brief == "核对一下")
+        // 已经送出去的卡恢复不了：确认发送跑完一轮后状态是已送达，恢复不动。
+        store.confirmCard(saved.id)
+        try await waitForTurns(store)
+        try check(store.project?.cards.first?.status == .sent)
+        store.restoreCard(saved.id)
+        try check(store.project?.cards.first?.status == .sent)
+        // 接收分支被删掉的卡恢复不了：删分支时卡被一并撤销，恢复会指向不存在的分支。
+        let second = RelayCard(source: business.id, target: developer.id, title: "再核对", brief: "再核对一下")
+        store.saveCard(second)
+        let secondSaved = try require(store.project?.cards.first { $0.title == "再核对" })
+        store.cancelCard(secondSaved.id)
+        store.deleteRole(developer.id)
+        store.restoreCard(secondSaved.id)
+        try check(store.project?.cards.first { $0.title == "再核对" }?.status == .cancelled)
+    }
+
     func composerDraftsSurviveRestart() throws {
         // 草稿重启不丢：空草稿不存进字典，脏键和空值读回来时跳过，存取一轮后原文还在。
         let id = UUID()
@@ -1936,6 +2042,7 @@ struct WorkflowTests {
         try check(role.readCount == nil)
         try check(role.turnStats == nil)
         try check(role.messages.first?.starred == false)
+        try check(role.messages.first?.cancelled == false)
         try check(restored.promptTemplates.isEmpty)
         try check(restored.projects.first?.cards.first?.checkedAcceptance == [])
     }
@@ -3322,6 +3429,19 @@ struct WorkflowTests {
         try check(GlobalSearch.searchRoles(in: project, query: "主业务").first?.pending == 0)
     }
 
+    func globalSearchRoleHitShowsRunning() throws {
+        // 全局搜索分支结果行显示执行中：跳过去之前就知道这个分支正在跑，
+        // 不用切过去才发现要等；和 ⌘K 行、@ 提及建议行同一条线。
+        let project = RelayProject(name: "示例", directory: "/tmp")
+        let developer = try require(project.roles.first { $0.kind == .developer })
+        let hits = GlobalSearch.searchRoles(in: project, query: "开发", runningIDs: [developer.id])
+        try check(hits.first?.running == true)
+        let others = GlobalSearch.searchRoles(in: project, query: "测试", runningIDs: [developer.id])
+        try check(others.first?.running == false)
+        // 不传 runningIDs 时默认都不在跑，旧的构造点不用改。
+        try check(GlobalSearch.searchRoles(in: project, query: "开发").first?.running == false)
+    }
+
     func globalSearchNavigationFlattensSectionsInPanelOrder() throws {
         // 全局搜索键盘导航：四类结果按面板顺序拼成一列，分支、卡片、
         // 消息、附件；上下键越过头尾循环，和对话内搜索同一条线。
@@ -4236,9 +4356,11 @@ struct WorkflowTests {
 
     private func addMessage(_ text: String, to roleID: UUID,
                             in project: inout RelayProject, isUser: Bool = true,
-                            created: Date = Date(), model: String? = nil) {
+                            created: Date = Date(), model: String? = nil,
+                            cancelled: Bool = false) {
         guard var role = project.role(roleID) else { return }
-        role.messages.append(RelayMessage(isUser: isUser, text: text, created: created, model: model))
+        role.messages.append(RelayMessage(isUser: isUser, text: text, created: created,
+                                          model: model, cancelled: cancelled))
         project.roles.replaceByID(role)
     }
 
