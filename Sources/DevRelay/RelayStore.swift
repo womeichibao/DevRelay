@@ -12,6 +12,8 @@ final class RelayStore {
     private(set) var turnActivity: [UUID: [String]] = [:]
     // 正在执行中的会话已流出的部分回复文本，轮次结束或中止时清空；中止后已流出的部分会存进消息里。
     private(set) var streamingText: [UUID: String] = [:]
+    /// 各分支本轮开始执行的时间：执行中显示“已用几秒”，轮次结束即清掉。
+    private(set) var turnStartedAt: [UUID: Date] = [:]
     private var runningTasks: [UUID: Task<Void, Never>] = [:]
     private var cancelTokens: [UUID: TurnCancellation] = [:]
     /// 各分支最近一次普通对话的口令（不含任务卡派单和 @提及交接）：用于“重新生成”，
@@ -19,6 +21,8 @@ final class RelayStore {
     private var lastPrompt: [UUID: String] = [:]
     /// ⌘K 快速切换面板是否打开：由应用菜单的快捷键和侧边栏按钮共同控制。
     var showQuickSwitcher = false
+    /// 快捷键一览是否打开：由应用的“帮助”菜单控制。
+    var showShortcuts = false
     /// 轮次代次：每次 startTurn 和轮次结束时各加一；流式进度只接受当前代次的更新，
     /// 这样上一轮迟到的进度不会在轮次结束后又把 streamingText 写回来。
     private var turnEpoch: [UUID: Int] = [:]
@@ -308,6 +312,14 @@ final class RelayStore {
         _ = update(project.id) { $0.roles.replaceByID(role) }
     }
 
+    /// 收藏 / 取消收藏一条消息：好回复留着以后找，配合对话头的“只看收藏”筛出来。
+    func toggleStarred(messageID: UUID, for roleID: UUID) {
+        guard let project, var role = project.role(roleID),
+              let index = role.messages.firstIndex(where: { $0.id == messageID }) else { return }
+        role.messages[index].starred.toggle()
+        _ = update(project.id) { $0.roles.replaceByID(role) }
+    }
+
     func saveCard(_ card: RelayCard) {
         guard let project else { return }
         var next = card
@@ -560,6 +572,7 @@ final class RelayStore {
         runningRoles.insert(role.id)
         turnActivity[role.id] = ["AI 正在思考…"]
         streamingText[role.id] = ""
+        turnStartedAt[role.id] = Date()
         let token = TurnCancellation()
         cancelTokens[role.id] = token
         // 流式进度从适配器的执行线程回调过来，用 Task 跳回主线程再写状态；只接受本轮
@@ -585,6 +598,7 @@ final class RelayStore {
                 runningRoles.remove(role.id)
                 turnActivity[role.id] = nil
                 streamingText[role.id] = nil
+                turnStartedAt[role.id] = nil
                 runningTasks[role.id] = nil
                 cancelTokens[role.id] = nil
                 // 轮次结束时代次加一：本轮迟到的流式进度会被 applyProgress 丢弃。

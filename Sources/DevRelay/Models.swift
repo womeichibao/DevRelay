@@ -132,6 +132,8 @@ struct RelayMessage: Codable, Identifiable, Sendable {
     /// 原生会话历史里对应这条消息的 ID（Codex 的 item id、Claude 的 transcript uuid）。
     /// 合并时优先按 nativeID 匹配，匹配不上再回退到文本匹配；旧数据没有该字段时为 nil。
     var nativeID: String?
+    /// 收藏（Slack / ChatGPT 的星标）：好回复留着以后找；旧数据没有该字段时为 false。
+    var starred = false
 }
 
 struct SessionChoice: Identifiable, Sendable {
@@ -326,6 +328,14 @@ enum RelayTime {
         if seconds < 3600 { return "\(seconds / 60)分钟前" }
         if seconds < 86400 { return "\(seconds / 3600)小时前" }
         return "\(seconds / 86400)天前"
+    }
+
+    /// 执行中已用时间：轮次跑了多久一眼看到，跑得久了就知道该等还是该停。
+    static func elapsedString(from date: Date, now: Date = Date()) -> String {
+        let seconds = max(0, Int(now.timeIntervalSince(date)))
+        if seconds < 60 { return "\(seconds) 秒" }
+        if seconds < 3600 { return "\(seconds / 60) 分 \(String(format: "%02d", seconds % 60)) 秒" }
+        return "\(seconds / 3600) 小时 \(seconds % 3600 / 60) 分"
     }
 }
 
