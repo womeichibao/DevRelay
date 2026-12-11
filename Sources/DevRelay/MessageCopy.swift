@@ -1,0 +1,110 @@
+import Foundation
+
+/// 复制纯文本（ChatGPT 桌面端“复制为纯文本”的思路）：回复是 Markdown，
+/// 直接复制会把 **加粗**、链接这些标记也粘过去；去格式后只留文字，
+/// 粘到别处不用再清格式。纯函数，方便测试。
+enum MessageCopy {
+    /// 把 Markdown 转成纯文本：标题、引用、列表、代码围栏、表格分隔线只留内容，
+    /// 行内标记（加粗、斜体、代码、删除线、链接）只留文字。
+    static func plainText(from markdown: String) -> String {
+        var lines: [String] = []
+        var inCode = false
+        for raw in markdown.components(separatedBy: .newlines) {
+            let line = raw
+            if line.trimmed.hasPrefix("```") {
+                inCode.toggle()
+                continue
+            }
+            if inCode {
+                lines.append(line)
+                continue
+            }
+            if let stripped = stripLine(line) { lines.append(stripped) }
+        }
+        // 连续空行压成一行，首尾空白去掉。
+        var result: [String] = []
+        for line in lines {
+            if line.trimmed.isEmpty, result.last?.trimmed.isEmpty == true { continue }
+            result.append(line)
+        }
+        while result.first?.trimmed.isEmpty == true { result.removeFirst() }
+        while result.last?.trimmed.isEmpty == true { result.removeLast() }
+        return result.joined(separator: "\n")
+    }
+
+    /// 处理一行（代码围栏内不走这里）：返回 nil 表示这行直接丢掉。
+    private static func stripLine(_ line: String) -> String? {
+        var text = line.trimmed
+        // 分隔线（--- / *** / ___）和表格分隔行（| --- | --- |）只留内容时没有意义。
+        let markers = CharacterSet(charactersIn: "-*_ |:")
+        if !text.isEmpty, text.unicodeScalars.allSatisfy({ markers.contains($0) }), text.contains("-") {
+            return nil
+        }
+        // 标题的 #、引用的 >、列表的 - / * / 1. 都去掉，只留内容。
+        while text.hasPrefix("#") { text = String(text.dropFirst()).trimmed }
+        if text.hasPrefix(">") { text = String(text.dropFirst()).trimmed }
+        for marker in ["- ", "* ", "+ "] where text.hasPrefix(marker) {
+            text = String(text.dropFirst(marker.count)).trimmed
+        }
+        if let dot = text.firstIndex(of: "."),
+           text[..<dot].allSatisfy(\.isNumber), text[text.index(after: dot)...].hasPrefix(" ") {
+            text = String(text[text.index(after: dot)...]).trimmed
+        }
+        // 表格行：两端的 | 去掉，中间的 | 换成空格。
+        if text.contains("|") {
+            text = text.trimmingCharacters(in: CharacterSet(charactersIn: "|")).replacingOccurrences(of: "|", with: " ")
+            text = text.trimmed
+        }
+        return stripInline(text)
+    }
+
+    /// 行内标记只留文字：成对出现的 **、__、~~、*、_、` 去掉，链接只留文字。
+    private static func stripInline(_ text: String) -> String {
+        var result = text
+        for delimiter in ["**", "__", "~~", "`", "*", "_"] {
+            result = replaceDelimited(result, delimiter: delimiter)
+        }
+        return replaceLinks(result)
+    }
+
+    /// 删掉成对出现的标记；不成对的原样保留，不吞字。
+    private static func replaceDelimited(_ text: String, delimiter: String) -> String {
+        var result = ""
+        var rest = text[...]
+        while let open = rest.range(of: delimiter) {
+            result += rest[..<open.lowerBound]
+            rest = rest[open.upperBound...]
+            guard let close = rest.range(of: delimiter) else {
+                result += delimiter
+                result += rest
+                return result
+            }
+            result += rest[..<close.lowerBound]
+            rest = rest[close.upperBound...]
+        }
+        result += rest
+        return result
+    }
+
+    /// [文字](链接) 只留文字；![说明](链接) 只留说明；不成对的原样保留。
+    private static func replaceLinks(_ text: String) -> String {
+        var result = ""
+        var rest = text[...]
+        while let open = rest.firstIndex(of: "[") {
+            result += rest[..<open]
+            rest = rest[open...]
+            guard let closeBracket = rest.firstIndex(of: "]"),
+                  let paren = rest.index(closeBracket, offsetBy: 1, limitedBy: rest.endIndex),
+                  rest[paren] == "(",
+                  let closeParen = rest.firstIndex(of: ")") else {
+                result += rest
+                return result
+            }
+            if result.hasSuffix("!") { result.removeLast() }
+            result += rest[rest.index(after: open)..<closeBracket]
+            rest = rest[rest.index(after: closeParen)...]
+        }
+        result += rest
+        return result
+    }
+}
