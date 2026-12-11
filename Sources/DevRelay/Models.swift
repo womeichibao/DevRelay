@@ -459,6 +459,8 @@ func modelIDs(_ values: [String]) -> [String] {
 struct DiagnosticEntry: Equatable, Sendable {
     var date: Date
     var label: String
+    /// 哪家适配器记的：Codex、Claude、自配模型；诊断日志按来源筛时用它。
+    var source: String
 }
 
 enum AdapterDiagnostics {
@@ -505,14 +507,21 @@ enum AdapterDiagnostics {
     private static let noted = NotedSet()
     private static let log = EntryLog()
 
-    static func note(_ label: String) {
+    static func note(_ label: String, source: String) {
         guard noted.insert(label) else { return }
-        log.append(DiagnosticEntry(date: Date(), label: label))
+        log.append(DiagnosticEntry(date: Date(), label: label, source: source))
         NSLog("DevRelay: 忽略未知内容：%@", label)
     }
 
     /// 内存里的诊断记录，按时间升序；同一标签只留第一次出现的那条。
     static func entries() -> [DiagnosticEntry] { log.snapshot() }
+
+    /// 按来源筛选：Codex、Claude、自配模型的未知内容混在一起时，只看其中
+    /// 一家的；nil 为全部。纯函数，方便测试。
+    static func filtered(_ entries: [DiagnosticEntry], source: String?) -> [DiagnosticEntry] {
+        guard let source else { return entries }
+        return entries.filter { $0.source == source }
+    }
 
     static func clear() {
         // 清掉“记过一次”的集合：清空日志后，同样的未知内容再出现会重新记一条。

@@ -145,7 +145,7 @@ enum CodexAdapter {
                     return RelayMessage(isUser: false, text: text, nativeID: nativeID)
                 default:
                     if let type = item["type"] as? String {
-                        AdapterDiagnostics.note("Codex 历史 item 类型：\(type)")
+                        AdapterDiagnostics.note("Codex 历史 item 类型：\(type)", source: "Codex")
                     }
                     return nil
                 }
@@ -404,7 +404,7 @@ private struct CodexDelivery {
         default:
             // 未知的 item 类型不编造摘要，记一条诊断日志后忽略；以后 Codex 加了新类型
             // 再按实际字段补摘要。
-            AdapterDiagnostics.note("Codex 轮次 item 类型：\(type)")
+            AdapterDiagnostics.note("Codex 轮次 item 类型：\(type)", source: "Codex")
             return nil
         }
     }
