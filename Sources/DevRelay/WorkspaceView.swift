@@ -666,6 +666,19 @@ struct WorkspaceView: View {
                                     .font(.system(size: 11))
                                     .foregroundStyle(RelayPalette.warning)
                             }
+                        } else if let ago = RoleStatus.lastMessageAgo(for: role) {
+                            // 最后消息时间（Slack 的最近活动思路）：空闲、又没有超期
+                            // 卡时这个位置本来是空的，写一句最近动过的时间，哪个
+                            // 分支刚聊过一眼看到；没有消息时不显示。
+                            HStack(spacing: 5) {
+                                Image(systemName: "clock")
+                                    .font(.system(size: 9, weight: .semibold))
+                                    .foregroundStyle(RelayPalette.muted)
+                                    .accessibilityHidden(true)
+                                Text(ago)
+                                    .font(.system(size: 11))
+                                    .foregroundStyle(RelayPalette.muted)
+                            }
                         }
                     }
                 }
@@ -2295,6 +2308,14 @@ struct AssistantMessage: View {
                     Text(role.name)
                         .font(.system(size: 11, weight: .semibold))
                         .foregroundStyle(RelayPalette.muted)
+                    // 回答模型：分支中途换过模型时，翻旧回复才知道那句是谁答的；
+                    // 旧数据和原生历史合并进来的消息没有模型记录时不显示，不编造。
+                    if let model = message.model, !model.isEmpty {
+                        Text(model)
+                            .font(.system(size: 11))
+                            .foregroundStyle(RelayPalette.muted)
+                            .accessibilityLabel("由 \\(model) 回答")
+                    }
                     // 回复时刻：几点回的写在名字旁边，翻对话时不用猜时间。
                     Text(RelayTime.clockString(from: message.created))
                         .font(.system(size: 11))
@@ -2856,6 +2877,17 @@ private struct HandoffPane: View {
             if card.status == .pending {
                 Button("确认发送") { store.confirmCard(card.id) }
                     .disabled(store.isRunning(card.target))
+                // 确认并打开接收分支：和详情页同款，确认完直接盯着目标分支跑。
+                // 用卡的状态判断确认成没成：成功时状态已从待确认变成执行中，
+                // 失败时还是待确认，就不跳过去；右键菜单里没有错误提示位，
+                // 不拿 errorMessage 判断，免得旧的报错拦住这次跳转。
+                Button("确认并打开接收分支") {
+                    store.confirmCard(card.id)
+                    if store.project?.cards.first(where: { $0.id == card.id })?.status != .pending {
+                        store.selectRole(card.target)
+                    }
+                }
+                .disabled(store.isRunning(card.target))
                 Button("撤销") { store.cancelCard(card.id) }
             } else if card.status == .failed || card.status == .uncertain {
                 Button("撤销") { store.cancelCard(card.id) }

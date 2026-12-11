@@ -1111,7 +1111,8 @@ final class RelayStore {
                             guard var bound = current.role(role.id) else { return }
                             bound.messages.append(RelayMessage(
                                 isUser: false, text: partial,
-                                activity: activity?.isEmpty == false ? activity : nil))
+                                activity: activity?.isEmpty == false ? activity : nil,
+                                model: bound.model.isEmpty ? bound.provider.title : bound.model))
                             current.roles.replaceByID(bound)
                             markReadIfSelected(role.id, in: &current)
                         }
@@ -1179,10 +1180,13 @@ final class RelayStore {
             if let sessionID = reply.sessionID { role.sessionID = sessionID }
             // 用户消息已在 startTurn() 时写入，这里只追加 AI 回复及其活动摘要。
             // 同时把本轮的原生 ID 打到本地消息上：用户消息取 nativeUserID，回复取
-            // nativeReplyID，之后合并原生历史时优先按 ID 匹配。
+            // nativeReplyID，之后合并原生历史时优先按 ID 匹配。回答模型也一起
+            // 记下来：分支中途换过模型时，翻旧回复才知道那句是谁答的；没选
+            // 具体模型时（走 CLI 默认模型）记提供方名，不编造模型 ID。
             role.messages.append(RelayMessage(isUser: false, text: text,
                                               activity: reply.activity.isEmpty ? nil : reply.activity,
-                                              nativeID: reply.nativeReplyID))
+                                              nativeID: reply.nativeReplyID,
+                                              model: role.model.isEmpty ? role.provider.title : role.model))
             if let userNativeID = reply.nativeUserID,
                let lastUser = role.messages.lastIndex(where: { $0.isUser }) {
                 role.messages[lastUser].nativeID = userNativeID
