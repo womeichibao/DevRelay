@@ -27,9 +27,11 @@ struct CopyReplyButton: View {
     @State private var copied = false
 
     var body: some View {
-        Button {
-            copied = copyMessageText(source)
-            if copied { copyCount += 1 }
+        // 复制两种格式（ChatGPT 桌面端的思路）：Markdown 原文照搬到别处会带标记，
+        // 纯文本去掉了加粗、链接这些格式，粘到别处不用再清。
+        Menu {
+            Button("复制 Markdown") { copy(source) }
+            Button("复制纯文本") { copy(MessageCopy.plainText(from: source)) }
         } label: {
             Label(copied ? "已复制回复" : "复制回复", systemImage: copied ? "checkmark" : "doc.on.doc")
                 .labelStyle(.iconOnly)
@@ -38,15 +40,20 @@ struct CopyReplyButton: View {
                 .frame(width: 24, height: 24, alignment: .center)
                 .contentShape(Rectangle())
         }
-        .buttonStyle(.borderless)
+        .menuStyle(.borderlessButton)
         .opacity(visible ? 1 : 0)
         .disabled(!visible)
         .accessibilityLabel(copied ? "已复制回复" : "复制回复")
-        .help("复制整条回复的 Markdown 原文")
+        .help("复制整条回复：Markdown 原文或去格式的纯文本")
         .task(id: copyCount) {
             guard copied, (try? await Task.sleep(for: .seconds(2))) != nil, !Task.isCancelled else { return }
             copied = false
         }
+    }
+
+    private func copy(_ text: String) {
+        copied = copyMessageText(text)
+        if copied { copyCount += 1 }
     }
 }
 
