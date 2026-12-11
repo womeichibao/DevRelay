@@ -3320,6 +3320,13 @@ struct WorkflowTests {
         try check(text.contains("落地登录"))
     }
 
+    private func addMessage(_ text: String, to roleID: UUID,
+                            in project: inout RelayProject, isUser: Bool = true) {
+        guard var role = project.role(roleID) else { return }
+        role.messages.append(RelayMessage(isUser: isUser, text: text))
+        project.roles.replaceByID(role)
+    }
+
     private func addMessageWithAttachment(_ text: String, name: String, to roleID: UUID,
                                           in project: inout RelayProject, isUser: Bool = true) {
         guard var role = project.role(roleID) else { return }
