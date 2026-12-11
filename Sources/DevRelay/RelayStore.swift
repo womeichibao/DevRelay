@@ -148,12 +148,32 @@ final class RelayStore {
         selectedRoleID = project.business?.id
         var next = data
         next.lastProject = id
+        // 切项目默认看主业务：主业务的已读数跟到当前消息数，免得切走回来时误算未读。
+        if let businessID = project.business?.id,
+           let projectIndex = next.projects.firstIndex(where: { $0.id == id }),
+           let roleIndex = next.projects[projectIndex].roles.firstIndex(where: { $0.id == businessID }) {
+            next.projects[projectIndex].roles[roleIndex].readCount =
+                next.projects[projectIndex].roles[roleIndex].messages.count
+        }
         apply(next)
     }
 
     func selectRole(_ id: UUID) {
-        guard project?.role(id) != nil else { return }
+        guard let project, let role = project.role(id) else { return }
         selectedRoleID = id
+        // 点开分支就是已读：已读数记到当前消息数，未读角标清零。
+        guard role.readCount != role.messages.count else { return }
+        var next = role
+        next.readCount = role.messages.count
+        _ = update(project.id) { $0.roles.replaceByID(next) }
+    }
+
+    /// 正在看的分支新消息算已读：轮次里追加消息时，如果该分支正被看着，
+    /// 已读数跟到当前消息数，免得切走再回来时把刚看过的消息算成未读。
+    private func markReadIfSelected(_ roleID: UUID, in project: inout RelayProject) {
+        guard roleID == selectedRoleID, var role = project.role(roleID) else { return }
+        role.readCount = role.messages.count
+        project.roles.replaceByID(role)
     }
 
     func addProject(name: String, directory: String) {
@@ -204,6 +224,7 @@ final class RelayStore {
         guard let project, let old = project.role(role.id), !isRunning(role.id) else { return false }
         var next = role
         next.name = next.name.trimmed
+        next.note = next.note.trimmed
         let session = next.sessionID?.trimmed
         next.sessionID = next.provider == .compatible || session?.isEmpty != false ? nil : session
         if let id = next.sessionID, let uuid = UUID(uuidString: id) {
@@ -280,6 +301,13 @@ final class RelayStore {
         _ = update(project.id) { $0.roles.replaceByID(role) }
     }
 
+    /// 置顶 / 取消置顶一个对话分支：置顶的在侧边栏排在前面，常用分支不用往下翻。
+    func togglePin(_ roleID: UUID) {
+        guard let project, var role = project.role(roleID) else { return }
+        role.pinned.toggle()
+        _ = update(project.id) { $0.roles.replaceByID(role) }
+    }
+
     func saveCard(_ card: RelayCard) {
         guard let project else { return }
         var next = card
@@ -296,6 +324,7 @@ final class RelayStore {
             next.kind = saved.kind
             next.original = saved.original
             next.created = saved.created
+            next.updated = saved.updated
             next.attachments = saved.attachments
             if saved.kind != .task {
                 next.source = saved.source
@@ -318,6 +347,7 @@ final class RelayStore {
         guard let project, var card = project.cards.first(where: { $0.id == id }),
               card.status == .pending || card.status == .failed || card.status == .uncertain else { return }
         card.status = .cancelled
+        card.updated = Date()
         _ = update(project.id) { $0.cards.replaceByID(card) }
     }
 
@@ -325,6 +355,7 @@ final class RelayStore {
         guard let project, var card = project.cards.first(where: { $0.id == id }),
               card.status == .uncertain || card.status == .failed else { return }
         card.status = delivered ? .sent : .pending
+        card.updated = Date()
         card.detail = nil
         _ = update(project.id) { project in
             project.cards.replaceByID(card)
@@ -341,6 +372,7 @@ final class RelayStore {
             let message = RelayProtocol.delivery(card, project: project, nickname: target.name)
             let files = try inputFiles(for: card.attachments ?? [])
             card.status = .sending
+            card.updated = Date()
             card.detail = nil
             guard update(project.id, { $0.cards.replaceByID(card) }) else { return }
             startTurn(project: project, role: resolved, message: message, files: files, cardID: id)
@@ -545,6 +577,7 @@ final class RelayStore {
                 guard var bound = current.role(role.id) else { return }
                 bound.messages.append(RelayMessage(isUser: true, text: request, attachments: attachments))
                 current.roles.replaceByID(bound)
+                markReadIfSelected(role.id, in: &current)
             }
         }
         let task = Task { [self] in
@@ -575,6 +608,7 @@ final class RelayStore {
                                 isUser: false, text: partial,
                                 activity: activity?.isEmpty == false ? activity : nil))
                             current.roles.replaceByID(bound)
+                            markReadIfSelected(role.id, in: &current)
                         }
                     }
                     onDelivery?(false)
@@ -631,6 +665,7 @@ final class RelayStore {
                 role.messages[lastUser].nativeID = userNativeID
             }
             project.roles.replaceByID(role)
+            markReadIfSelected(roleID, in: &project)
             var updatedProposals = proposals
             if let handoffAttachments, !updatedProposals.isEmpty {
                 for index in updatedProposals.indices { updatedProposals[index].attachments = handoffAttachments }
@@ -638,6 +673,7 @@ final class RelayStore {
             project.cards.append(contentsOf: updatedProposals)
             guard let cardID, var card = project.cards.first(where: { $0.id == cardID }) else { return }
             card.status = card.kind == .requirements ? .returned : .sent
+            card.updated = Date()
             card.detail = text
             project.cards.replaceByID(card)
             markOriginal(card, in: &project)

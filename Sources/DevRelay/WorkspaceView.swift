@@ -164,7 +164,8 @@ struct WorkspaceView: View {
                     sidebarSection("对话分支", action: "新建对话分支") { sheet = .role }
                     ScrollView {
                         LazyVStack(alignment: .leading, spacing: 4) {
-                            ForEach(project.roles.filter { !$0.archived }) { roleButton($0) }
+                            // 置顶的分支排在前面（Slack / Linear 的钉选），组内保持原有顺序。
+                            ForEach(RoleOrdering.sorted(project.roles.filter { !$0.archived })) { roleButton($0) }
                             if project.roles.contains(where: \.archived) {
                                 DisclosureGroup("已归档", isExpanded: $showArchive) {
                                     ForEach(project.roles.filter(\.archived)) { roleButton($0) }
@@ -236,20 +237,50 @@ struct WorkspaceView: View {
         let running = store.isRunning(role.id)
         // 发给该分支、等审核的待确认卡数：一眼看出哪个分支有卡等着审。
         let pending = store.project?.pendingCardCount(for: role.id) ?? 0
+        // 没在看的分支新消息数：回传轮次跑在别的分支时，这里一眼看出来。
+        let unread = selected ? 0 : role.unreadCount
         return Button { store.selectRole(role.id) } label: {
             HStack(spacing: 10) {
                 RelayRoleAvatar(kind: role.kind, size: 35, presence: running ? .working : .still, reactsToHover: true)
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(role.name)
-                        .font(.system(size: 13, weight: selected ? .semibold : .medium))
-                        .foregroundStyle(RelayPalette.ink)
-                        .lineLimit(1)
+                    HStack(spacing: 4) {
+                        Text(role.name)
+                            .font(.system(size: 13, weight: selected ? .semibold : .medium))
+                            .foregroundStyle(RelayPalette.ink)
+                            .lineLimit(1)
+                        if role.pinned {
+                            Image(systemName: "pin.fill")
+                                .font(.system(size: 9, weight: .semibold))
+                                .foregroundStyle(RelayPalette.muted)
+                                .accessibilityHidden(true)
+                                // Liquid Glass 透镜的弹簧思路：置顶状态切换时小图钉弹一下。
+                                .transition(.scale)
+                        }
+                    }
+                    .animation(reduceMotion ? nil : .spring(response: 0.34, dampingFraction: 0.55),
+                               value: role.pinned)
                     Text(role.model.isEmpty ? role.provider.title : role.model)
                         .font(.system(size: 11))
                         .foregroundStyle(RelayPalette.muted)
                         .lineLimit(1)
+                    // 分支备注：一句话说明这个分支负责什么，侧边栏直接显示。
+                    if !role.note.trimmed.isEmpty {
+                        Text(role.note)
+                            .font(.system(size: 11))
+                            .foregroundStyle(RelayPalette.muted)
+                            .lineLimit(1)
+                    }
                 }
                 Spacer(minLength: 0)
+                if unread > 0 {
+                    Text("\(unread)")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(RelayPalette.paper)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(RelayPalette.ink, in: Capsule())
+                        .accessibilityLabel("\(unread) 条未读消息")
+                }
                 if pending > 0 {
                     Text("\(pending)")
                         .font(.system(size: 10, weight: .semibold))
@@ -264,6 +295,9 @@ struct WorkspaceView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .buttonStyle(RelayRowStyle(selected: selected))
+        .contextMenu {
+            Button(role.pinned ? "取消置顶" : "置顶分支") { store.togglePin(role.id) }
+        }
         .accessibilityAddTraits(selected ? .isSelected : [])
         .accessibilityValue(running ? "执行中" : "")
     }
@@ -554,7 +588,8 @@ private struct ConversationView: View {
                                     } else {
                                         AssistantMessage(role: role, message: message, reply: messageText(message),
                                                          retry: message.id == messages.last?.id && !store.isRunning(role.id)
-                                                            ? { store.retryLastTurn(for: role.id) } : nil)
+                                                            ? { store.retryLastTurn(for: role.id) } : nil,
+                                                         quote: { insertQuote($0) })
                                     }
                                 }
                                 .id(message.id)
@@ -741,15 +776,23 @@ private struct ConversationView: View {
                     .equatable()
             }
             SentAttachmentStrip(attachments: message.attachments ?? [], store: store)
-            // 上一轮失败时最后一条是用户消息，AI 回复旁的“重新生成”够不到，
-            // 在这里也放一个：用同一条口令再跑一次，不重复写用户消息。
-            if message.id == messages.last?.id && store.canRetry(for: role.id) {
-                Button("重新生成") { store.retryLastTurn(for: role.id) }
+            HStack(spacing: 10) {
+                Button("引用") { insertQuote(messageText(message)) }
                     .buttonStyle(.borderless)
                     .font(.system(size: 11, weight: .medium))
                     .foregroundStyle(RelayPalette.paper.opacity(0.75))
-                    .help("上一轮没有返回回复，用同一条口令再生成一次")
-                    .accessibilityLabel("重新生成回复")
+                    .help("把这条消息引用到输入框")
+                    .accessibilityLabel("引用这条消息")
+                // 上一轮失败时最后一条是用户消息，AI 回复旁的“重新生成”够不到，
+                // 在这里也放一个：用同一条口令再跑一次，不重复写用户消息。
+                if message.id == messages.last?.id && store.canRetry(for: role.id) {
+                    Button("重新生成") { store.retryLastTurn(for: role.id) }
+                        .buttonStyle(.borderless)
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(RelayPalette.paper.opacity(0.75))
+                        .help("上一轮没有返回回复，用同一条口令再生成一次")
+                        .accessibilityLabel("重新生成回复")
+                }
             }
         }
         .padding(.horizontal, 15)
@@ -775,6 +818,12 @@ private struct ConversationView: View {
                     .foregroundStyle(RelayPalette.accent)
                 }
             }
+            Button("引用") { insertQuote(messageText(message)) }
+                .buttonStyle(.borderless)
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(RelayPalette.accent)
+                .help("把这条交接消息引用到输入框")
+                .accessibilityLabel("引用这条消息")
         }
         .padding(.horizontal, 15)
         .padding(.vertical, 10)
@@ -1124,6 +1173,16 @@ private struct ConversationView: View {
         focusRequest += 1
     }
 
+    /// 把一条消息引用进输入框（ChatGPT / Slack 的引用回复）：引用块插到光标处，
+    /// 后面空一行接着写；引用文本过长时由 MessageQuote 截断，空文本不插入。
+    private func insertQuote(_ text: String) {
+        let quote = MessageQuote.quote(text)
+        guard !quote.isEmpty else { return }
+        let location = min(cursor?.location ?? prompt.utf16.count, prompt.utf16.count)
+        let range = Range(NSRange(location: location, length: 0), in: prompt) ?? prompt.endIndex..<prompt.endIndex
+        replaceInput(range, with: quote + "\n\n")
+    }
+
     private var attachmentDrafts: [AttachmentDraft] { store.attachmentDrafts[role.id] ?? [] }
 
     private func chooseAttachments() {
@@ -1264,6 +1323,8 @@ struct AssistantMessage: View {
     let message: RelayMessage
     let reply: String
     var retry: (() -> Void)? = nil
+    // 引用这条回复进输入框（ChatGPT / Slack 的引用回复）：由 ConversationView 插到光标处。
+    var quote: ((String) -> Void)? = nil
     @State private var hovering = false
     @FocusState private var focused: Bool
     @State private var keyboardCopied = false
@@ -1292,6 +1353,19 @@ struct AssistantMessage: View {
                 }
                 HStack(spacing: 6) {
                     CopyReplyButton(source: reply, visible: hovering || focused)
+                    if hovering || focused, let quote {
+                        Button { quote(reply) } label: {
+                            Label("引用回复", systemImage: "text.quote")
+                                .labelStyle(.iconOnly)
+                                .font(.system(size: 11, weight: .medium))
+                                .foregroundStyle(RelayPalette.muted)
+                                .frame(width: 24, height: 24, alignment: .center)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.borderless)
+                        .help("把这条回复引用到输入框")
+                        .accessibilityLabel("引用这条回复")
+                    }
                     if let retry {
                         Button("重新生成", action: retry)
                             .buttonStyle(.borderless)

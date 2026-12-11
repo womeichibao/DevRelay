@@ -13,6 +13,8 @@ swiftc -swift-version 6 -parse-as-library \
   Sources/DevRelay/ConversationMerge.swift Sources/DevRelay/ConversationScroll.swift \
   Sources/DevRelay/ConversationSearch.swift Sources/DevRelay/SlashCommands.swift \
   Sources/DevRelay/CardFilter.swift Sources/DevRelay/ConversationExport.swift Sources/DevRelay/QuickSwitch.swift \
+  Sources/DevRelay/RoleOrdering.swift Sources/DevRelay/MessageQuote.swift \
+  Sources/DevRelay/CardTimeline.swift \
   Sources/DevRelay/CodexAdapter.swift Sources/DevRelay/CodexTransport.swift \
   Sources/DevRelay/ClaudeAdapter.swift Sources/DevRelay/CompatibleAdapter.swift \
   Tests/DevRelayTests/AdapterSamples.swift Tests/DevRelayTests/WorkflowTests.swift -o "$temporary_directory/check-workflow"

@@ -91,6 +91,16 @@ struct RelayRole: Codable, Identifiable, Sendable {
     var endpoint = ""
     var modelConnectionID: UUID?
     var archived = false
+    /// 置顶的分支在侧边栏排在前面（Slack / Linear 的钉选）：常用分支不用往下翻。
+    /// 旧数据没有该字段时为 false。
+    var pinned = false
+    /// 一句话说明这个分支负责什么（Linear / Notion 的分支说明）：侧边栏直接显示，
+    /// 分支多了不用点进去才知道它是干嘛的。旧数据没有该字段时为空。
+    var note = ""
+    /// 未读消息数：消息总数减去上次点开分支时记下的已读数（Slack / Telegram 的未读）。
+    /// 旧数据没有已读数（nil）时按全部已读算，点开一次即清零，不会把历史都算成未读。
+    var readCount: Int?
+    var unreadCount: Int { max(0, messages.count - (readCount ?? messages.count)) }
     var messages: [RelayMessage] = []
     var conversationArchives: [String: [RelayMessage]]?
 
@@ -98,6 +108,8 @@ struct RelayRole: Codable, Identifiable, Sendable {
         self.kind = kind
         name = kind.title
         instructions = kind.instructions
+        // 新分支创建时还没有消息，已读数记 0：之后消息送到没在看的分支时，未读才能数出来。
+        readCount = 0
     }
 
     var modelSelection: ModelSelection {
@@ -159,6 +171,9 @@ struct RelayCard: Codable, Identifiable, Sendable {
     var original: UUID?
     var status: CardStatus = .pending
     var created = Date()
+    /// 最近一次状态变化的时间（Linear / GitHub 的时间线思路）：创建是一定有的节点，
+    /// 状态变化是第二个节点。旧数据没有该时间时为 nil，时间线只显示创建节点，不编造。
+    var updated: Date?
     var detail: String?
     var attachments: [RelayAttachment]?
 }
