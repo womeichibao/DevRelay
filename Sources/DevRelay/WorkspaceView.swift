@@ -2440,6 +2440,23 @@ private struct HandoffPane: View {
                 .menuStyle(.borderlessButton)
                 .help("待处理卡按创建时间排序：最老优先或最新优先")
                 .accessibilityLabel("交接卡排序，当前\(sortOrder.title)")
+                // 一键清除筛选：状态、接收方、来源、关键字、分组、排序六处都
+                // 动过之后，一个一个点回去太绕，点一下全回默认。
+                if filtering || grouping != .none || sortOrder != .oldestFirst {
+                    Button("清除筛选") {
+                        filterStatus = .all
+                        filterTarget = nil
+                        filterSource = nil
+                        filterQuery = ""
+                        grouping = .none
+                        sortOrder = .oldestFirst
+                    }
+                    .buttonStyle(.plain)
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(RelayPalette.accent)
+                    .help("清除全部筛选、分组和排序")
+                    .accessibilityLabel("清除筛选")
+                }
             }
             HStack(spacing: 6) {
                 Image(systemName: "magnifyingglass")
