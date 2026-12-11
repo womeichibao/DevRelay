@@ -403,13 +403,14 @@ final class RelayStore {
                     let resolved = try resolvedRole(role)
                     let files = try saveAttachments(drafts)
                     startTurn(project: project, role: resolved, message: message, files: files, cardID: nil,
-                              handoffTargets: targets, handoffAttachments: attachments) { success in
-                        if success {
-                            let sent = Set(drafts.map(\.id))
-                            self.attachmentDrafts[role.id]?.removeAll { sent.contains($0.id) }
-                        }
-                        onDelivery?(success)
-                    }
+                              onDelivery: { success in
+                                  if success {
+                                      let sent = Set(drafts.map(\.id))
+                                      self.attachmentDrafts[role.id]?.removeAll { sent.contains($0.id) }
+                                  }
+                                  onDelivery?(success)
+                              },
+                              handoffTargets: targets, handoffAttachments: attachments)
                     return true
                 }
                 guard !handoff.brief.isEmpty || !drafts.isEmpty else {
