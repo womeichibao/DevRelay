@@ -8,7 +8,7 @@ enum ClearConversation {
     static func message(roleName: String, messageCount: Int, starredCount: Int) -> String {
         var text = "会删除「\(roleName)」当前对话里的全部消息（共 \(messageCount) 条）。"
         if starredCount > 0 {
-            text += "其中 \(starredCount) 条已收藏，也会一起删掉。"
+            text += "其中 \(starredCount) 条已收藏，也会一起删掉。选「保留收藏并清空」可把已收藏的消息留下来。"
         }
         text += "归档的旧会话记录不受影响，换个会话绑定还能再读回来。"
         return text

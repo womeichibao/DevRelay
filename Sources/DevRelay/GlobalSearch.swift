@@ -202,6 +202,38 @@ enum GlobalSearch {
         projects.flatMap { searchAttachments(in: $0, query: query) }
     }
 
+    /// 结果类型（Slack / Linear 的搜索类型筛选思路）：同句话在分支、卡片、
+    /// 消息、附件里都出现过时，只想看其中一类；默认全部，和以前一样。
+    enum Kind: String, CaseIterable, Identifiable {
+        case all, roles, cards, messages, attachments
+
+        var id: Self { self }
+
+        var title: String {
+            switch self {
+            case .all: "全部类型"
+            case .roles: "分支"
+            case .cards: "卡片"
+            case .messages: "消息"
+            case .attachments: "附件"
+            }
+        }
+    }
+
+    /// 按类型筛结果分区：选了某一类时其余分区为空，计数行与键盘导航
+    /// 自动跟着走（面板里四区都走同一份计算属性）；全部时原样返回。
+    static func sections(roles: [RoleHit], cards: [CardHit], messages: [Hit],
+                         attachments: [AttachmentHit], kind: Kind)
+        -> (roles: [RoleHit], cards: [CardHit], messages: [Hit], attachments: [AttachmentHit]) {
+        switch kind {
+        case .all: return (roles, cards, messages, attachments)
+        case .roles: return (roles, [], [], [])
+        case .cards: return ([], cards, [], [])
+        case .messages: return ([], [], messages, [])
+        case .attachments: return ([], [], [], attachments)
+        }
+    }
+
     /// 键盘导航（Raycast / Linear 命令面板的思路）：全局搜索面板以前只能
     /// 点鼠标，上下键要在全部结果之间移动、回车打开当前行。四类结果
     /// （分支、卡片、消息、附件）拼成一个扁平顺序，和面板里的分区顺序
