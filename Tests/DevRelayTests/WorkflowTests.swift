@@ -63,7 +63,13 @@ struct WorkflowTests {
         try tests.conversationExportPlainTextAndJSON()
         try tests.branchAttachmentsCollectInOrder()
         try tests.recentRolesRecordAndLoad()
-        print("工作流、模型、项目设置、附件与 Markdown 58 项检查通过。")
+        try tests.messageDaysGroupsByDayAndLabels()
+        try tests.messageClockStringShowsTime()
+        try tests.roleStatusRunningAwaitingIdle()
+        try tests.cardFilterCountsPerStatus()
+        try tests.messageSpeakerFilterApplies()
+        try tests.projectNoteIsSavedWithProject()
+        print("工作流、模型、项目设置、附件与 Markdown 64 项检查通过。")
     }
 
     func routesApprovedTaskAndResult() async throws {
@@ -1291,6 +1297,7 @@ struct WorkflowTests {
         """.data(using: .utf8)!
         let restored = try JSONDecoder().decode(RelayData.self, from: data)
         let role = try require(restored.projects.first?.roles.first)
+        try check(restored.projects.first?.note.isEmpty == true)
         try check(role.pinned == false)
         try check(role.note.isEmpty)
         try check(role.readCount == nil)
@@ -1383,6 +1390,106 @@ struct WorkflowTests {
                             model: "Codex", pending: 1, archived: false),
         ]
         try check(RecentRoles.recentItems(items, ids: [second, first, UUID()]).map(\.id) == [second, first])
+    }
+
+    func messageDaysGroupsByDayAndLabels() throws {
+        // 消息按天分组：同一天进同一组，跨天另起一组；今天、昨天写中文，
+        // 同年写月日，跨年写完整年份。
+        let calendar = Calendar.current
+        let now = try require(calendar.date(from: DateComponents(year: 2026, month: 12, day: 11, hour: 14, minute: 32)))
+        let yesterday = try require(calendar.date(byAdding: .day, value: -1, to: now))
+        let lastMonth = try require(calendar.date(from: DateComponents(year: 2026, month: 11, day: 30, hour: 9, minute: 5)))
+        let lastYear = try require(calendar.date(from: DateComponents(year: 2025, month: 12, day: 25, hour: 9, minute: 5)))
+        let messages = [
+            RelayMessage(isUser: true, text: "去年", created: lastYear),
+            RelayMessage(isUser: false, text: "上月", created: lastMonth),
+            RelayMessage(isUser: true, text: "昨天一", created: yesterday),
+            RelayMessage(isUser: false, text: "昨天二", created: yesterday.addingTimeInterval(60)),
+            RelayMessage(isUser: true, text: "今天", created: now),
+        ]
+        let groups = MessageDays.groups(for: messages, now: now)
+        try check(groups.count == 4)
+        try check(groups.map(\.label) == ["2025年12月25日", "11月30日", "昨天", "今天"])
+        try check(groups[2].messages.count == 2)
+        try check(MessageDays.label(for: now, now: now) == "今天")
+        try check(MessageDays.groups(for: []).isEmpty)
+    }
+
+    func messageClockStringShowsTime() throws {
+        // 消息时刻只显示时和分：14:32、09:05，不带日期，日期由分隔线承担。
+        let afternoon = try require(Calendar.current.date(from: DateComponents(year: 2026, month: 12, day: 11, hour: 14, minute: 32)))
+        try check(RelayTime.clockString(from: afternoon) == "14:32")
+        let morning = try require(Calendar.current.date(from: DateComponents(year: 2026, month: 12, day: 11, hour: 9, minute: 5)))
+        try check(RelayTime.clockString(from: morning) == "09:05")
+    }
+
+    func roleStatusRunningAwaitingIdle() throws {
+        // 分支状态：正在跑一轮优先显示执行中；没在跑、派出去的卡已送达未回传时
+        // 显示等待回传；其余空闲；发给别人的卡不算。
+        let role = RelayRole(kind: .developer)
+        let now = Date()
+        let started = now.addingTimeInterval(-42)
+        try check(RoleStatus.status(for: role, running: true, startedAt: started, cards: [], now: now)
+            == .running(startedAt: started))
+        try check(RoleStatus.status(for: role, running: false, startedAt: nil, cards: [], now: now) == .idle)
+        let sent = RelayCard(source: role.id, target: UUID(), title: "做", brief: "做", status: .sent)
+        try check(RoleStatus.status(for: role, running: false, startedAt: nil, cards: [sent], now: now)
+            == .awaitingReturn)
+        let returned = RelayCard(source: role.id, target: UUID(), title: "做", brief: "做", status: .returned)
+        try check(RoleStatus.status(for: role, running: false, startedAt: nil, cards: [returned], now: now) == .idle)
+        let other = RelayCard(source: UUID(), target: role.id, title: "做", brief: "做", status: .sent)
+        try check(RoleStatus.status(for: role, running: false, startedAt: nil, cards: [other], now: now) == .idle)
+    }
+
+    func cardFilterCountsPerStatus() throws {
+        // 筛选药丸上的计数：每个状态有几张一眼看到，全部就是总数；空列表全是 0。
+        let source = UUID()
+        let target = UUID()
+        let cards = [
+            RelayCard(source: source, target: target, title: "一", brief: "一", status: .pending),
+            RelayCard(source: source, target: target, title: "二", brief: "二", status: .pending),
+            RelayCard(source: source, target: target, title: "三", brief: "三", status: .sending),
+            RelayCard(source: source, target: target, title: "四", brief: "四", status: .failed),
+        ]
+        let counts = CardFilter.counts(cards: cards)
+        try check(counts[.all] == 4)
+        try check(counts[.pending] == 2)
+        try check(counts[.active] == 1)
+        try check(counts[.failed] == 1)
+        try check(CardFilter.counts(cards: []).values.allSatisfy { $0 == 0 })
+    }
+
+    func messageSpeakerFilterApplies() throws {
+        // 按发言人筛选：我的消息、AI 回复、交接消息各一类；交接消息以卡片为准，
+        // 不混进 AI 回复里。
+        let cardID = UUID()
+        let messages = [
+            RelayMessage(isUser: true, text: "我"),
+            RelayMessage(isUser: false, text: "AI"),
+            RelayMessage(isUser: false, text: "交接", handoffCardIDs: [cardID]),
+            RelayMessage(isUser: true, text: "我又"),
+        ]
+        try check(MessageSpeakerFilter.apply(messages: messages, speaker: .all).count == 4)
+        try check(MessageSpeakerFilter.apply(messages: messages, speaker: .user).map(\.text) == ["我", "我又"])
+        try check(MessageSpeakerFilter.apply(messages: messages, speaker: .assistant).map(\.text) == ["AI"])
+        try check(MessageSpeakerFilter.apply(messages: messages, speaker: .handoff).map(\.text) == ["交接"])
+    }
+
+    func projectNoteIsSavedWithProject() throws {
+        // 项目备注：项目设置里写一句话，保存后重启应用还在；旧数据没有备注字段时为空。
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let storage = directory.appending(path: "local.json")
+        let store = RelayStore(dataURL: storage) { _, _, _, _, _ in AgentReply(text: "已核对。") }
+        store.addProject(name: "示例", directory: directory.path, note: " 大众三期 ")
+        try check(store.project?.note == "大众三期")
+        let project = try require(store.project)
+        try check(store.saveProject(project.id, name: project.name, directory: project.directory, note: "改后备注"))
+        let reopened = RelayStore(dataURL: storage) { _, _, _, _, _ in AgentReply(text: "已核对。") }
+        try check(reopened.project?.note == "改后备注")
+        let legacy = #"{"id":"6F2B1C3A-0000-4000-8000-000000000001","name":"旧项目","directory":"/tmp"}"#.data(using: .utf8)!
+        let restored = try JSONDecoder().decode(RelayProject.self, from: legacy)
+        try check(restored.note.isEmpty)
     }
 
     func branchAttachmentsCollectInOrder() throws {

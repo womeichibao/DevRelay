@@ -164,6 +164,15 @@ struct WorkspaceView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .relayGlass(in: RoundedRectangle(cornerRadius: 13), interactive: true)
                     .help(store.project?.directory ?? "选择项目")
+                    // 项目备注（Linear / Notion 的项目说明）：一句话说明这个项目是干嘛的，
+                    // 侧边栏直接显示，项目多了不用点进去才知道它是哪个。
+                    if let note = store.project?.note, !note.trimmed.isEmpty {
+                        Text(note)
+                            .font(.system(size: 11))
+                            .foregroundStyle(RelayPalette.muted)
+                            .lineLimit(1)
+                            .padding(.horizontal, 11)
+                    }
                 }
             }
 
@@ -277,6 +286,36 @@ struct WorkspaceView: View {
                             .font(.system(size: 11))
                             .foregroundStyle(RelayPalette.muted)
                             .lineLimit(1)
+                    }
+                    // 分支状态（Slack 的在线状态思路）：正在跑一轮、还是派出去的任务等回传，
+                    // 不用点进分支就知道；空闲时不显示，别让侧边栏变吵。
+                    switch RoleStatus.status(for: role, running: running,
+                                            startedAt: store.turnStartedAt[role.id],
+                                            cards: store.project?.cards ?? []) {
+                    case .running(let startedAt):
+                        TimelineView(.periodic(from: startedAt, by: 1)) { context in
+                            HStack(spacing: 5) {
+                                Circle()
+                                    .fill(RelayPalette.accent)
+                                    .frame(width: 6, height: 6)
+                                    .accessibilityHidden(true)
+                                Text("执行中 · \(RelayTime.elapsedString(from: startedAt, now: context.date))")
+                                    .font(.system(size: 11))
+                                    .foregroundStyle(RelayPalette.muted)
+                            }
+                        }
+                    case .awaitingReturn:
+                        HStack(spacing: 5) {
+                            Image(systemName: "hourglass")
+                                .font(.system(size: 9, weight: .semibold))
+                                .foregroundStyle(RelayPalette.muted)
+                                .accessibilityHidden(true)
+                            Text("等待回传")
+                                .font(.system(size: 11))
+                                .foregroundStyle(RelayPalette.muted)
+                        }
+                    case .idle:
+                        EmptyView()
                     }
                 }
                 Spacer(minLength: 0)
@@ -425,6 +464,8 @@ private struct ConversationView: View {
     @FocusState private var searchFocused: Bool
     // 只看收藏（Slack / ChatGPT 的星标筛选）：对话长了，好回复不用一页一页翻。
     @State private var showingStarredOnly = false
+    // 按发言人筛选（Slack / ChatGPT 的消息筛选）：只看我发的、只看 AI 回的、只看交接。
+    @State private var speakerFilter: MessageSpeaker = .all
     // 常用口令模板（Raycast / Slack 的 Snippets）：点一下把存好的口令填进输入框。
     @State private var showTemplates = false
     // 分支附件一览（Slack / Linear 的文件浏览）：本分支发过的所有附件集中看。
@@ -434,9 +475,10 @@ private struct ConversationView: View {
         ConversationSearch.matches(in: displayedMessages, query: searchText, text: messageText)
     }
 
-    /// 当前显示的消息：只看收藏时只留星标消息，搜索也在显示的消息里找。
+    /// 当前显示的消息：先按发言人筛，再只看收藏；搜索也在显示的消息里找。
     private var displayedMessages: [RelayMessage] {
-        showingStarredOnly ? messages.filter(\.starred) : messages
+        let bySpeaker = MessageSpeakerFilter.apply(messages: messages, speaker: speakerFilter)
+        return showingStarredOnly ? bySpeaker.filter(\.starred) : bySpeaker
     }
 
     private var searchMatchIDs: Set<UUID> {
@@ -577,6 +619,22 @@ private struct ConversationView: View {
             .relayAction()
             .help("只看收藏的消息")
             .accessibilityLabel("只看收藏的消息")
+            Menu {
+                ForEach(MessageSpeaker.allCases, id: \.self) { speaker in
+                    Button { speakerFilter = speaker } label: {
+                        if speakerFilter == speaker {
+                            Label(speaker.title, systemImage: "checkmark")
+                        } else {
+                            Text(speaker.title)
+                        }
+                    }
+                }
+            } label: {
+                Label("按发言人筛选", systemImage: "line.3.horizontal.decrease.circle").labelStyle(.iconOnly)
+            }
+            .relayAction()
+            .help("只看一类消息：我的消息、AI 回复或交接消息")
+            .accessibilityLabel("按发言人筛选")
             Button { searching.toggle() } label: {
                 Label("搜索对话", systemImage: "magnifyingglass").labelStyle(.iconOnly)
             }
@@ -624,23 +682,36 @@ private struct ConversationView: View {
                                     .frame(maxWidth: .infinity)
                                     .padding(.vertical, 36)
                             }
-                            ForEach(displayedMessages) { message in
-                                Group {
-                                    if let ids = message.handoffCardIDs {
-                                        handoffMessage(message, cardIDs: ids)
-                                    } else if message.isUser {
-                                        userMessage(message)
-                                    } else {
-                                        AssistantMessage(role: role, message: message, reply: messageText(message),
-                                                         retry: message.id == messages.last?.id && !store.isRunning(role.id)
-                                                            ? { store.retryLastTurn(for: role.id) } : nil,
-                                                         quote: { insertQuote($0) },
-                                                         starred: message.starred,
-                                                         toggleStar: { store.toggleStarred(messageID: message.id, for: role.id) })
+                            if displayedMessages.isEmpty && !showingStarredOnly && speakerFilter != .all
+                                && !messages.isEmpty {
+                                Text("没有\(speakerFilter.title)")
+                                    .font(.system(size: 12, weight: .medium))
+                                    .foregroundStyle(RelayPalette.muted)
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 36)
+                            }
+                            // 按天分组（Slack / Telegram 的日期分隔线）：同一天只有一条药丸，
+                            // 今天和昨天写中文，翻长对话时知道这句话是哪天的。
+                            ForEach(MessageDays.groups(for: displayedMessages)) { group in
+                                daySeparator(group.label)
+                                ForEach(group.messages) { message in
+                                    Group {
+                                        if let ids = message.handoffCardIDs {
+                                            handoffMessage(message, cardIDs: ids)
+                                        } else if message.isUser {
+                                            userMessage(message)
+                                        } else {
+                                            AssistantMessage(role: role, message: message, reply: messageText(message),
+                                                             retry: message.id == messages.last?.id && !store.isRunning(role.id)
+                                                                ? { store.retryLastTurn(for: role.id) } : nil,
+                                                             quote: { insertQuote($0) },
+                                                             starred: message.starred,
+                                                             toggleStar: { store.toggleStarred(messageID: message.id, for: role.id) })
+                                        }
                                     }
+                                    .id(message.id)
+                                    .opacity(searchDim(for: message))
                                 }
-                                .id(message.id)
-                                .opacity(searchDim(for: message))
                             }
                             if store.isRunning(role.id) || refreshing {
                                 HStack(alignment: .top, spacing: 10) {
@@ -807,6 +878,22 @@ private struct ConversationView: View {
         proxy.scrollTo(found[matchIndex].id, anchor: .top)
     }
 
+    /// 日期分隔线（Slack / Telegram 的思路）：同一天只有一条药丸，
+    /// 今天和昨天写中文，翻长对话时知道这句话是哪天的。
+    private func daySeparator(_ label: String) -> some View {
+        HStack(spacing: 8) {
+            Rectangle().fill(RelayPalette.line).frame(height: 1)
+            Text(label)
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(RelayPalette.muted)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 4)
+                .background(RelayPalette.pane, in: Capsule())
+            Rectangle().fill(RelayPalette.line).frame(height: 1)
+        }
+        .padding(.vertical, 4)
+    }
+
     /// 把当前对话导出成文件：Markdown、纯文本、JSON 三种格式，
     /// 选哪种都是一份完整的对话，附件只列名字，思路附在回复后。
     private enum ExportFormat { case markdown, plainText, json }
@@ -881,6 +968,12 @@ private struct ConversationView: View {
                         .help("上一轮没有返回回复，用同一条口令再生成一次")
                         .accessibilityLabel("重新生成回复")
                 }
+                Spacer(minLength: 0)
+                // 消息时刻：几点发的写在操作行末尾，翻对话时不用猜时间。
+                Text(RelayTime.clockString(from: message.created))
+                    .font(.system(size: 10))
+                    .foregroundStyle(RelayPalette.paper.opacity(0.6))
+                    .accessibilityLabel("发送于 \(RelayTime.clockString(from: message.created))")
             }
         }
         .padding(.horizontal, 15)
@@ -925,6 +1018,12 @@ private struct ConversationView: View {
                     .foregroundStyle(RelayPalette.accent)
                     .help("把这条交接消息引用到输入框")
                     .accessibilityLabel("引用这条消息")
+                Spacer(minLength: 0)
+                // 消息时刻：几点发的写在操作行末尾，翻对话时不用猜时间。
+                Text(RelayTime.clockString(from: message.created))
+                    .font(.system(size: 10))
+                    .foregroundStyle(RelayPalette.muted)
+                    .accessibilityLabel("发送于 \(RelayTime.clockString(from: message.created))")
             }
         }
         .padding(.horizontal, 15)
@@ -1459,9 +1558,16 @@ struct AssistantMessage: View {
         HStack(alignment: .top, spacing: 10) {
             RelayRoleAvatar(kind: role.kind, size: 31)
             VStack(alignment: .leading, spacing: 5) {
-                Text(role.name)
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(RelayPalette.muted)
+                HStack(spacing: 6) {
+                    Text(role.name)
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(RelayPalette.muted)
+                    // 回复时刻：几点回的写在名字旁边，翻对话时不用猜时间。
+                    Text(RelayTime.clockString(from: message.created))
+                        .font(.system(size: 11))
+                        .foregroundStyle(RelayPalette.muted)
+                        .accessibilityLabel("发送于 \(RelayTime.clockString(from: message.created))")
+                }
                 MarkdownMessageView(source: reply)
                     .equatable()
                 if let activity = message.activity, !activity.isEmpty {
@@ -1677,20 +1783,31 @@ private struct HandoffPane: View {
 
     /// 筛选条：状态药丸（选中是实心墨色药丸，Grokbot 的单色点缀思路）、
     /// 接收分支菜单、关键字搜索。只筛当前在看的待处理或记录，不跨页。
+    /// 每个药丸上写该状态有几张卡，不用点进去才知道。
     private var filterBar: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        let counts = CardFilter.counts(cards: showingHistory ? history : awaiting)
+        return VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 6) {
                 ForEach(CardFilterStatus.allCases, id: \.self) { status in
                     Button { filterStatus = status } label: {
-                        Text(status.title)
-                            .font(.system(size: 11, weight: .medium))
-                            .padding(.horizontal, 9)
-                            .padding(.vertical, 4)
-                            .background(filterStatus == status ? RelayPalette.ink : RelayPalette.pane, in: Capsule())
-                            .foregroundStyle(filterStatus == status ? RelayPalette.paper : RelayPalette.ink)
+                        HStack(spacing: 4) {
+                            Text(status.title)
+                            if let count = counts[status], count > 0 {
+                                Text("\(count)")
+                                    .font(.system(size: 10, weight: .semibold))
+                                    .monospacedDigit()
+                                    .foregroundStyle(filterStatus == status
+                                        ? RelayPalette.paper.opacity(0.75) : RelayPalette.muted)
+                            }
+                        }
+                        .font(.system(size: 11, weight: .medium))
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 4)
+                        .background(filterStatus == status ? RelayPalette.ink : RelayPalette.pane, in: Capsule())
+                        .foregroundStyle(filterStatus == status ? RelayPalette.paper : RelayPalette.ink)
                     }
                     .buttonStyle(.plain)
-                    .accessibilityLabel("只看\(status.title)的交接")
+                    .accessibilityLabel("只看\(status.title)的交接，共 \(counts[status] ?? 0) 张")
                 }
                 Spacer()
                 Menu {

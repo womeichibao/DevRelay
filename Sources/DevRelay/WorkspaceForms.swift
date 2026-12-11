@@ -99,6 +99,7 @@ struct ProjectSettingsSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var name: String
     @State private var directory: String
+    @State private var note: String
     @State private var choosingFolder = false
     @State private var error: String?
 
@@ -107,6 +108,7 @@ struct ProjectSettingsSheet: View {
         self.project = project
         _name = State(initialValue: project?.name ?? "")
         _directory = State(initialValue: project?.directory ?? "")
+        _note = State(initialValue: project?.note ?? "")
     }
 
     var body: some View {
@@ -130,6 +132,10 @@ struct ProjectSettingsSheet: View {
                 TextField("留空时使用目录名称", text: $name)
                     .relayInput()
                     .accessibilityLabel("项目名称")
+                FormLabel("项目备注")
+                TextField("一句话说明这个项目是干嘛的", text: $note)
+                    .relayInput()
+                    .accessibilityLabel("项目备注")
                 if let error { Text(error).font(.caption).foregroundStyle(RelayPalette.warning) }
             }
             .padding(24)
@@ -138,9 +144,9 @@ struct ProjectSettingsSheet: View {
             Button(project == nil ? "添加" : "保存") {
                 let fullDirectory = (directory.trimmed as NSString).expandingTildeInPath
                 if let project {
-                    _ = store.saveProject(project.id, name: name, directory: fullDirectory)
+                    _ = store.saveProject(project.id, name: name, directory: fullDirectory, note: note)
                 } else {
-                    store.addProject(name: name, directory: fullDirectory)
+                    store.addProject(name: name, directory: fullDirectory, note: note)
                 }
                 if let storeError = store.errorMessage {
                     error = storeError
