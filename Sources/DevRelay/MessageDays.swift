@@ -1,0 +1,40 @@
+import Foundation
+
+/// 消息按天分组（Slack / Telegram 的日期分隔线思路）：长对话按天切开，
+/// 每天开头一条日期药丸，今天和昨天写中文，同年只写月日，跨年写完整年份。
+/// 纯函数，方便测试。
+enum MessageDays {
+    struct Day: Identifiable {
+        var id: Date { date }
+        let date: Date
+        let label: String
+        var messages: [RelayMessage]
+    }
+
+    /// 按消息顺序分组：同一天的消息进同一组，组按时间升序。
+    static func groups(for messages: [RelayMessage], now: Date = Date()) -> [Day] {
+        var days: [Day] = []
+        for message in messages {
+            let day = Calendar.current.startOfDay(for: message.created)
+            if days.last?.date == day {
+                days[days.count - 1].messages.append(message)
+            } else {
+                days.append(Day(date: day, label: label(for: day, now: now), messages: [message]))
+            }
+        }
+        return days
+    }
+
+    /// 某一天的分隔线文案：今天、昨天、同年写月日、跨年写完整年份。
+    static func label(for day: Date, now: Date = Date()) -> String {
+        let calendar = Calendar.current
+        if calendar.isDate(day, inSameDayAs: now) { return "今天" }
+        if let yesterday = calendar.date(byAdding: .day, value: -1, to: now),
+           calendar.isDate(day, inSameDayAs: yesterday) { return "昨天" }
+        let year = calendar.component(.year, from: day)
+        let month = calendar.component(.month, from: day)
+        let dayNumber = calendar.component(.day, from: day)
+        if year == calendar.component(.year, from: now) { return "\(month)月\(dayNumber)日" }
+        return "\(year)年\(month)月\(dayNumber)日"
+    }
+}
