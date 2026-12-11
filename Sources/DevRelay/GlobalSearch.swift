@@ -177,6 +177,34 @@ enum GlobalSearch {
         projects.flatMap { searchAttachments(in: $0, query: query) }
     }
 
+    /// 键盘导航（Raycast / Linear 命令面板的思路）：全局搜索面板以前只能
+    /// 点鼠标，上下键要在全部结果之间移动、回车打开当前行。四类结果
+    /// （分支、卡片、消息、附件）拼成一个扁平顺序，和面板里的分区顺序
+    /// 一致；移动用 ConversationSearch 的 nextIndex / previousIndex，
+    /// 越过头尾循环。纯函数，方便测试。
+    enum NavigationItem: Identifiable, Sendable {
+        case role(RoleHit)
+        case card(CardHit)
+        case message(Hit)
+        case attachment(AttachmentHit)
+
+        var id: String {
+            switch self {
+            case .role(let hit): return "role-\(hit.id.uuidString)"
+            case .card(let hit): return "card-\(hit.id.uuidString)"
+            case .message(let hit): return "message-\(hit.id.uuidString)"
+            case .attachment(let hit): return "attachment-\(hit.id.uuidString)"
+            }
+        }
+    }
+
+    /// 四区结果按面板顺序拼成一列：分支、卡片、消息、附件。
+    static func flattened(roles: [RoleHit], cards: [CardHit], messages: [Hit],
+                          attachments: [AttachmentHit]) -> [NavigationItem] {
+        roles.map(NavigationItem.role) + cards.map(NavigationItem.card)
+            + messages.map(NavigationItem.message) + attachments.map(NavigationItem.attachment)
+    }
+
     /// 结果排序（GitHub / Linear 的搜索排序思路）：默认按分支顺序，和对话里
     /// 的顺序一致；切到最新优先时，同句话在好几个分支出现过，先看到最近那条。
     enum Sort: String, CaseIterable, Identifiable {

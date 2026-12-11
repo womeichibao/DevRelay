@@ -608,6 +608,14 @@ private struct SessionPickerSheet: View {
     @State private var selected: String?
     @State private var loading = true
     @State private var error: String?
+    // 按标题、目录或会话 id 筛：会话攒多了，敲几个字比一页页翻快。
+    @State private var searchText = ""
+
+    /// 筛出来的会话：空查询返回全部；筛完把选中的那一行清掉，免得
+    /// 选中的会话不在列表里、“使用选中的会话”还亮着。
+    private var filteredSessions: [SessionChoice] {
+        SessionChoiceFilter.filter(sessions, query: searchText)
+    }
 
     var body: some View {
         DialogFrame(title: "选择\(role.provider.title)会话", symbol: "bubble.left.and.bubble.right", width: 560) {
@@ -628,8 +636,22 @@ private struct SessionPickerSheet: View {
                     ContentUnavailableView("找不到会话", systemImage: "bubble.left.and.text.bubble.right",
                                            description: Text("这里只列出当前项目工作目录下的会话。"))
                 } else {
+                    TextField("按标题、目录或会话 id 搜索…", text: $searchText)
+                        .textFieldStyle(.plain)
+                        .font(.system(size: 13))
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 8)
+                        .background(RelayPalette.pane, in: Capsule())
+                        .overlay { Capsule().strokeBorder(RelayPalette.line).allowsHitTesting(false) }
+                        .onChange(of: searchText) { _, _ in selected = nil }
+                    if filteredSessions.isEmpty {
+                        Text("没有匹配「\(searchText)」的会话")
+                            .font(.system(size: 12))
+                            .foregroundStyle(RelayPalette.muted)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    } else {
                     List(selection: $selected) {
-                        ForEach(sessions) { session in
+                        ForEach(filteredSessions) { session in
                             HStack(spacing: 12) {
                                 Image(systemName: "text.bubble")
                                     .font(.system(size: 13))
@@ -660,6 +682,7 @@ private struct SessionPickerSheet: View {
                     .scrollContentBackground(.hidden)
                     .padding(.horizontal, 8)
                 }
+            }
             }
             .frame(height: 320)
         } actions: {
@@ -1698,6 +1721,11 @@ struct GlobalSearchSheet: View {
     @State private var query = ""
     @State private var sort: GlobalSearch.Sort = .branchOrder
     @Environment(\.dismiss) private var dismiss
+    // 键盘选中的行：上下键在全部结果之间移动，回车打开当前行；
+    // 查询或排序变了就回到第一行，旧下标别指到不存在的行。
+    @State private var selectedIndex = 0
+    // 最近搜过的词：同一句话隔几天又要搜时，点一下填进搜索框。
+    @State private var recents: [String] = RecentSearches.load()
 
     private var hits: [GlobalSearch.Hit] {
         GlobalSearch.sorted(GlobalSearch.search(in: store.data.projects, query: query), by: sort)
@@ -1713,6 +1741,51 @@ struct GlobalSearchSheet: View {
 
     private var roleHits: [GlobalSearch.RoleHit] {
         GlobalSearch.searchRoles(in: store.data.projects, query: query)
+    }
+
+    /// 键盘导航用的扁平结果列：分支、卡片、消息、附件按面板顺序排。
+    private var navigationItems: [GlobalSearch.NavigationItem] {
+        GlobalSearch.flattened(roles: roleHits, cards: cardHits, messages: hits, attachments: attachmentHits)
+    }
+
+    /// 选中下标越界时夹回最后一行：搜着搜着结果变少了，旧下标别指到空行。
+    private var safeSelectedIndex: Int {
+        navigationItems.isEmpty ? 0 : min(selectedIndex, navigationItems.count - 1)
+    }
+
+    /// 当前选中的行是否就是这一行：选中行加淡色底，鼠标没过去也知道
+    /// 回车会打开哪一条。
+    private func isSelected(_ item: GlobalSearch.NavigationItem) -> Bool {
+        navigationItems.isEmpty ? false : navigationItems[safeSelectedIndex].id == item.id
+    }
+
+    /// 打开一条结果：和点鼠标走同一条路，分支切项目再切分支，卡片
+    /// 跳卡开详情，消息和附件跳到所在消息；卡片跳卡时 store 自己关面板。
+    private func open(_ item: GlobalSearch.NavigationItem) {
+        switch item {
+        case .role(let hit):
+            store.selectProject(hit.projectID)
+            store.selectRole(hit.roleID)
+            dismiss()
+        case .card(let hit):
+            store.jumpToCard(hit.card.id, in: hit.projectID, to: hit.targetID)
+        case .message(let hit):
+            store.jumpToMessage(hit.message.id, in: hit.roleID, to: hit.projectID)
+            dismiss()
+        case .attachment(let hit):
+            store.jumpToMessage(hit.messageID, in: hit.roleID, to: hit.projectID)
+            dismiss()
+        }
+        recordRecentSearch()
+    }
+
+    /// 记一条最近搜索：同一句话隔几天又要搜时，不用重新敲一遍；
+    /// 回车提交或点开一条结果时记，空查询不记。
+    private func recordRecentSearch() {
+        guard !query.trimmed.isEmpty else { return }
+        let updated = RecentSearches.appending(query, to: recents)
+        recents = updated
+        RecentSearches.save(updated)
     }
 
     /// 摘要里的命中词加粗（GitHub / Linear 的搜索结果思路）：分段里命中
@@ -1734,12 +1807,51 @@ struct GlobalSearchSheet: View {
                     TextField("在全部对话分支、交接卡、附件和分支备注里搜索…", text: $query)
                         .textFieldStyle(.plain)
                         .font(.system(size: 13))
+                        .onSubmit { recordRecentSearch() }
                 }
                 .padding(.horizontal, 12)
                 .padding(.vertical, 8)
                 .background(RelayPalette.pane, in: Capsule())
                 .overlay { Capsule().strokeBorder(RelayPalette.line).allowsHitTesting(false) }
                 if query.trimmed.isEmpty {
+                    if !recents.isEmpty {
+                        VStack(alignment: .leading, spacing: 6) {
+                            HStack {
+                                Text("最近搜索")
+                                    .font(.system(size: 11, weight: .medium))
+                                    .foregroundStyle(RelayPalette.muted)
+                                Spacer()
+                                Button("清除") {
+                                    recents = []
+                                    RecentSearches.save([])
+                                }
+                                .buttonStyle(.plain)
+                                .font(.system(size: 11))
+                                .foregroundStyle(RelayPalette.muted)
+                            }
+                            ForEach(recents, id: \.self) { term in
+                                Button { query = term } label: {
+                                    HStack(spacing: 6) {
+                                        Image(systemName: "magnifyingglass")
+                                            .font(.system(size: 11, weight: .medium))
+                                            .foregroundStyle(RelayPalette.muted)
+                                            .accessibilityHidden(true)
+                                        Text(term)
+                                            .font(.system(size: 12))
+                                            .foregroundStyle(RelayPalette.ink)
+                                            .lineLimit(1)
+                                        Spacer()
+                                    }
+                                    .padding(.horizontal, 12)
+                                    .padding(.vertical, 7)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .background(RelayPalette.paper.opacity(0.75), in: RoundedRectangle(cornerRadius: 10))
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel("搜索\(term)")
+                            }
+                        }
+                    }
                     Text("敲几个字，在全部项目的对话分支、交接卡、附件文件名和分支备注里找。已归档的分支不搜。")
                         .font(.system(size: 12))
                         .foregroundStyle(RelayPalette.muted)
@@ -1778,16 +1890,13 @@ struct GlobalSearchSheet: View {
                         .help("搜索结果按分支顺序或最新优先排序")
                         .accessibilityLabel("搜索结果排序，当前\(sort.title)")
                     }
-                    ScrollView {
-                        LazyVStack(alignment: .leading, spacing: 4) {
+                    ScrollViewReader { proxy in
+                        ScrollView {
+                            LazyVStack(alignment: .leading, spacing: 4) {
                             // 分支命中：只记得分支是干嘛的、不记得叫什么时，
                             // 按备注或模型也能找到；点一下切到那个分支。
                             ForEach(roleHits) { hit in
-                                Button {
-                                    store.selectProject(hit.projectID)
-                                    store.selectRole(hit.roleID)
-                                    dismiss()
-                                } label: {
+                                Button { open(.role(hit)) } label: {
                                     VStack(alignment: .leading, spacing: 3) {
                                         HStack(spacing: 6) {
                                             Text(hit.roleName)
@@ -1813,15 +1922,14 @@ struct GlobalSearchSheet: View {
                                     .padding(.horizontal, 12)
                                     .padding(.vertical, 8)
                                     .frame(maxWidth: .infinity, alignment: .leading)
-                                    .background(RelayPalette.paper.opacity(0.75), in: RoundedRectangle(cornerRadius: 10))
+                                    .background(isSelected(.role(hit)) ? RelayPalette.accentWash : RelayPalette.paper.opacity(0.75), in: RoundedRectangle(cornerRadius: 10))
                                 }
                                 .buttonStyle(.plain)
+                                .id(GlobalSearch.NavigationItem.role(hit).id)
                                 .accessibilityLabel("打开\(hit.roleName)")
                             }
                             ForEach(cardHits) { hit in
-                                Button {
-                                    store.jumpToCard(hit.card.id, in: hit.projectID, to: hit.targetID)
-                                } label: {
+                                Button { open(.card(hit)) } label: {
                                     VStack(alignment: .leading, spacing: 3) {
                                         HStack(spacing: 6) {
                                             Text(hit.card.status.title)
@@ -1856,16 +1964,14 @@ struct GlobalSearchSheet: View {
                                     .padding(.horizontal, 12)
                                     .padding(.vertical, 8)
                                     .frame(maxWidth: .infinity, alignment: .leading)
-                                    .background(RelayPalette.paper.opacity(0.75), in: RoundedRectangle(cornerRadius: 10))
+                                    .background(isSelected(.card(hit)) ? RelayPalette.accentWash : RelayPalette.paper.opacity(0.75), in: RoundedRectangle(cornerRadius: 10))
                                 }
                                 .buttonStyle(.plain)
+                                .id(GlobalSearch.NavigationItem.card(hit).id)
                                 .accessibilityLabel("打开\(hit.card.title)")
                             }
                             ForEach(hits) { hit in
-                                Button {
-                                    store.jumpToMessage(hit.message.id, in: hit.roleID, to: hit.projectID)
-                                    dismiss()
-                                } label: {
+                                Button { open(.message(hit)) } label: {
                                     VStack(alignment: .leading, spacing: 3) {
                                         HStack(spacing: 6) {
                                             Text(hit.roleName)
@@ -1891,18 +1997,16 @@ struct GlobalSearchSheet: View {
                                     .padding(.horizontal, 12)
                                     .padding(.vertical, 8)
                                     .frame(maxWidth: .infinity, alignment: .leading)
-                                    .background(RelayPalette.paper.opacity(0.75), in: RoundedRectangle(cornerRadius: 10))
+                                    .background(isSelected(.message(hit)) ? RelayPalette.accentWash : RelayPalette.paper.opacity(0.75), in: RoundedRectangle(cornerRadius: 10))
                                 }
                                 .buttonStyle(.plain)
+                                .id(GlobalSearch.NavigationItem.message(hit).id)
                                 .accessibilityLabel("跳到\(hit.roleName)的消息")
                             }
                             // 附件命中：只记得文件名、不记得发在哪个分支时也不用
                             // 一个个附件一览翻；点一下跳到它所在的那条消息。
                             ForEach(attachmentHits) { hit in
-                                Button {
-                                    store.jumpToMessage(hit.messageID, in: hit.roleID, to: hit.projectID)
-                                    dismiss()
-                                } label: {
+                                Button { open(.attachment(hit)) } label: {
                                     VStack(alignment: .leading, spacing: 3) {
                                         HStack(spacing: 6) {
                                             Image(systemName: hit.attachment.isImage ? "photo" : "doc")
@@ -1945,9 +2049,10 @@ struct GlobalSearchSheet: View {
                                     .padding(.horizontal, 12)
                                     .padding(.vertical, 8)
                                     .frame(maxWidth: .infinity, alignment: .leading)
-                                    .background(RelayPalette.paper.opacity(0.75), in: RoundedRectangle(cornerRadius: 10))
+                                    .background(isSelected(.attachment(hit)) ? RelayPalette.accentWash : RelayPalette.paper.opacity(0.75), in: RoundedRectangle(cornerRadius: 10))
                                 }
                                 .buttonStyle(.plain)
+                                .id(GlobalSearch.NavigationItem.attachment(hit).id)
                                 .accessibilityLabel("跳到\(hit.attachment.name)所在的消息")
                                 // 在 Finder 中显示（附件一览同款右键）：全局搜到文件时，
                                 // 想改名、压缩或发给别人，不用先跳到消息再去附件一览找，
@@ -1963,9 +2068,42 @@ struct GlobalSearchSheet: View {
                         }
                     }
                     .frame(maxHeight: 380)
+                    // 键盘移动选中行时滚到那一行：结果多、滚出去了才选中，
+                    // 不跟过去就不知道回车会打开哪一条。
+                    .onChange(of: selectedIndex) { _, _ in
+                        guard !navigationItems.isEmpty else { return }
+                        withAnimation { proxy.scrollTo(navigationItems[safeSelectedIndex].id) }
+                    }
+                    HStack(spacing: 12) {
+                        Text("↑↓ 移动 · 回车 打开 · Esc 关闭")
+                            .font(.system(size: 11))
+                            .foregroundStyle(RelayPalette.muted)
+                        Spacer()
+                    }
+                    }
                 }
             }
             .padding(24)
+            .onChange(of: query) { _, _ in selectedIndex = 0 }
+            .onChange(of: sort) { _, _ in selectedIndex = 0 }
+            // 键盘导航（⌘K 快速切换同款）：搜索框获焦时上下键在结果之间
+            // 移动，回车打开当前行；没结果时不拦截，免得挡住别的按键。
+            .onKeyPress(phases: .down) { press in
+                guard !navigationItems.isEmpty else { return .ignored }
+                switch press.key {
+                case .downArrow:
+                    selectedIndex = ConversationSearch.nextIndex(current: safeSelectedIndex, count: navigationItems.count)
+                    return .handled
+                case .upArrow:
+                    selectedIndex = ConversationSearch.previousIndex(current: safeSelectedIndex, count: navigationItems.count)
+                    return .handled
+                case .return:
+                    open(navigationItems[safeSelectedIndex])
+                    return .handled
+                default:
+                    return .ignored
+                }
+            }
         } actions: {
             Button("关闭", role: .cancel) { dismiss() }
                 .relayAction(prominent: true)
