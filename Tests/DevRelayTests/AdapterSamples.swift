@@ -12,7 +12,7 @@ enum AdapterSamples {
     static let claudeStreamJSON: Data = """
         {"type":"system","subtype":"init","session_id":"00000000-0000-0000-0000-000000000000"}
         {"type":"assistant","message":{"id":"msg-1","content":"先看登录代码。"}}
-{"message":{"content":[{"text":"先看登录代码，再跑测试。","type":"text"},{"id":"toolu-1","input":{"file_path":"src/login.ts"},"name":"Read","type":"tool_use"},{"id":"toolu-2","input":{"command":"npm test"},"type":"tool_use"},{"text":"想想","type":"thinking"}],"id":"msg-1"},"type":"assistant"}
+        {"message":{"content":[{"text":"先看登录代码，再跑测试。","type":"text"},{"id":"toolu-1","input":{"file_path":"src/login.ts"},"name":"Read","type":"tool_use"},{"id":"toolu-2","input":{"command":"npm test"},"type":"tool_use"},{"text":"想想","type":"thinking"}],"id":"msg-1"},"type":"assistant"}
         {"type":"compact_boundary","message":{"id":"msg-x"}}
         {"type":"assistant","message":{"id":"msg-2","content":[{"type":"text","text":"测试通过。"}]}}
         {not json
