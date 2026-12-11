@@ -309,19 +309,29 @@ struct RoleSettingsSheet: View {
                     // 复制配置（VS Code 复制设置的思路）：同一个分支的配置要
                     // 在别的项目里再建一条时，不用一个个字段对着抄，点一下
                     // 整段进剪贴板，贴过去对照着建；同项目内复制分支走侧边栏右键。
-                    Button(copiedConfig ? "已复制配置" : "复制配置") {
-                        copiedConfig = copyMessageText(RoleConfigText.summary(for: role))
-                        if copiedConfig { configCopyCount += 1 }
-                    }
-                    .buttonStyle(.borderless)
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(copiedConfig ? RelayPalette.sent : RelayPalette.accent)
-                    .help("复制这个分支的角色、提供方、模型、备注和提示词")
-                    .accessibilityLabel(copiedConfig ? "已复制配置" : "复制配置")
-                    .task(id: configCopyCount) {
-                        guard copiedConfig, (try? await Task.sleep(for: .seconds(2))) != nil,
-                              !Task.isCancelled else { return }
-                        copiedConfig = false
+                    HStack(spacing: 16) {
+                        Button(copiedConfig ? "已复制配置" : "复制配置") {
+                            copiedConfig = copyMessageText(RoleConfigText.summary(for: role))
+                            if copiedConfig { configCopyCount += 1 }
+                        }
+                        .buttonStyle(.borderless)
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(copiedConfig ? RelayPalette.sent : RelayPalette.accent)
+                        .help("复制这个分支的角色、提供方、模型、备注和提示词")
+                        .accessibilityLabel(copiedConfig ? "已复制配置" : "复制配置")
+                        .task(id: configCopyCount) {
+                            guard copiedConfig, (try? await Task.sleep(for: .seconds(2))) != nil,
+                                  !Task.isCancelled else { return }
+                            copiedConfig = false
+                        }
+                        // 导出配置到文件：复制是贴到别处对照着建，导出是留一份文件
+                        // 发给别人或归档，内容和复制的是同一份。
+                        Button("导出配置…") { exportConfig() }
+                            .buttonStyle(.borderless)
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(RelayPalette.accent)
+                            .help("把这个分支的配置导出成文本文件")
+                            .accessibilityLabel("导出配置")
                     }
 
                     VStack(alignment: .leading, spacing: 7) {
@@ -492,6 +502,21 @@ struct RoleSettingsSheet: View {
         }
     }
 
+    /// 导出配置到文件：和“复制配置”是同一份文本，存成文件发给别人或归档；
+    /// 文件名里的非法字符已经换掉，写失败时在表单底部报错。
+    private func exportConfig() {
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = RoleConfigText.filename(for: role)
+        panel.allowedContentTypes = [.plainText]
+        panel.canCreateDirectories = true
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            try RoleConfigText.summary(for: role).write(to: url, atomically: true, encoding: .utf8)
+        } catch {
+            self.error = "导出配置失败：\(error.localizedDescription)"
+        }
+    }
+
     private var modelSettings: some View {
         let choices = store.modelCatalog.choices(for: role.provider)
         let current = role.modelSelection
@@ -575,6 +600,11 @@ private struct SessionPickerSheet: View {
             }
             .frame(height: 320)
         } actions: {
+            // 刷新会话列表（Finder / 邮件的刷新思路）：会话是在 CLI 里新建的，
+            // 打开选择器之后才跑出来的，不关掉重开也能看到。
+            Button("刷新") { Task { await loadSessions() } }
+                .relayAction()
+                .disabled(loading)
             Button("取消") { dismiss() }.relayAction().keyboardShortcut(.cancelAction)
             Button("使用选中的会话") {
                 guard let session = sessions.first(where: { $0.id == selected }) else { return }
@@ -585,20 +615,22 @@ private struct SessionPickerSheet: View {
             .keyboardShortcut(.defaultAction)
             .disabled(selected == nil || loading)
         }
-        .task {
-            loading = true
-            selected = nil
-            error = nil
-            do {
-                let choices = try await store.sessions(for: role)
-                guard !Task.isCancelled else { return }
-                sessions = choices
-            } catch {
-                guard !Task.isCancelled else { return }
-                self.error = error.localizedDescription
-            }
-            if !Task.isCancelled { loading = false }
+        .task { await loadSessions() }
+    }
+
+    private func loadSessions() async {
+        loading = true
+        selected = nil
+        error = nil
+        do {
+            let choices = try await store.sessions(for: role)
+            guard !Task.isCancelled else { return }
+            sessions = choices
+        } catch {
+            guard !Task.isCancelled else { return }
+            self.error = error.localizedDescription
         }
+        if !Task.isCancelled { loading = false }
     }
 }
 

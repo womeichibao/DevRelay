@@ -16,6 +16,8 @@ struct ModelSettingsSheet: View {
     @State private var filter = ""
     @State private var newModel = ""
     @State private var refreshID: UUID?
+    @State private var testingID: UUID?
+    @State private var confirmDeleteConnection = false
     @State private var error: String?
     @State private var notice: String?
 
@@ -71,6 +73,15 @@ struct ModelSettingsSheet: View {
         .onAppear { loadEditor() }
         .onChange(of: section) { _, _ in loadEditor() }
         .task(id: refreshID) { await refreshModels() }
+        .task(id: testingID) { await testConnection() }
+        .confirmationDialog("删除这个 API 接入？", isPresented: $confirmDeleteConnection) {
+            Button("删除接入", role: .destructive) { deleteConnection() }
+            Button("取消", role: .cancel) {}
+        } message: {
+            if let connection {
+                Text("会删除「\(connection.name)」和它在钥匙串里的密钥。还在用这个接入的分支要先换掉模型。")
+            }
+        }
     }
 
     private var canSave: Bool {
@@ -182,10 +193,18 @@ struct ModelSettingsSheet: View {
                     .monospacedDigit()
                     .foregroundStyle(RelayPalette.muted)
                 Spacer()
-                if refreshID != nil { ProgressView().controlSize(.small) }
+                if refreshID != nil || testingID != nil { ProgressView().controlSize(.small) }
                 Button("获取模型列表") { refreshID = UUID() }
                     .relayAction()
-                    .disabled(snapshot.endpoint.trimmed.isEmpty || refreshID != nil)
+                    .disabled(snapshot.endpoint.trimmed.isEmpty || refreshID != nil || testingID != nil)
+                // 测试连接（VS Code / JetBrains 的 Test Connection 思路）：获取模型列表
+                // 只验证 GET /models，真正发一条 ping 才能确认聊天接口、密钥和模型都通；
+                // 用第一个已启用的模型测，测完写明模型名和用时。
+                Button("测试连接") { testingID = UUID() }
+                    .relayAction()
+                    .disabled(snapshot.endpoint.trimmed.isEmpty || snapshot.enabledModels.isEmpty
+                              || refreshID != nil || testingID != nil)
+                    .help("用第一个已启用的模型发一条 ping，确认聊天接口、密钥和模型都通")
             }
             .padding(.top, 3)
 
@@ -205,6 +224,17 @@ struct ModelSettingsSheet: View {
                 Button("添加模型", action: addModel)
                     .relayAction()
                     .disabled(newModel.trimmed.isEmpty)
+            }
+
+            // 删除接入（Linear / VS Code 的设置删除思路）：加进来的接入就该删得掉；
+            // 还有分支在用时删不掉，store 会写明是哪些分支。
+            if saved {
+                Button("删除接入…") { confirmDeleteConnection = true }
+                    .buttonStyle(.borderless)
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(RelayPalette.warning)
+                    .help("删除这个 API 接入，钥匙串里的密钥一起清掉")
+                    .accessibilityLabel("删除接入")
             }
         }
     }
@@ -298,6 +328,24 @@ struct ModelSettingsSheet: View {
         }
     }
 
+    private func testConnection() async {
+        guard let task = testingID, let snapshot = connection else { return }
+        let key = secret
+        let model = snapshot.enabledModels.first ?? ""
+        error = nil
+        notice = nil
+        defer { if testingID == task { testingID = nil } }
+        guard !model.isEmpty else { return }
+        do {
+            let result = try await CompatibleAdapter.testConnection(for: snapshot, keyOverride: key, model: model)
+            guard !Task.isCancelled, testingID == task else { return }
+            notice = ConnectionTest.summary(result)
+        } catch {
+            guard !Task.isCancelled, testingID == task else { return }
+            self.error = error.localizedDescription
+        }
+    }
+
     private func save() {
         error = nil
         notice = nil
@@ -312,6 +360,23 @@ struct ModelSettingsSheet: View {
                 secret = ""
             }
             notice = "模型配置已保存。"
+        } catch {
+            self.error = error.localizedDescription
+        }
+    }
+
+    private func deleteConnection() {
+        guard let connection else { return }
+        error = nil
+        notice = nil
+        do {
+            try store.deleteConnection(connection.id)
+            // 删完切到剩下的第一个接入，没有就回本机会话；section 一变 loadEditor 重读。
+            if let next = store.modelCatalog.connections.first {
+                section = .connection(next.id)
+            } else {
+                section = .native(.codex)
+            }
         } catch {
             self.error = error.localizedDescription
         }

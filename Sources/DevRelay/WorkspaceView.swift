@@ -78,11 +78,15 @@ struct WorkspaceView: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .animation(reduceMotion ? nil : .easeOut(duration: 0.24), value: store.selectedRoleID)
-                Divider()
-                HandoffPane(store: store, project: project, openCard: { sheet = .review($0) }, newCard: {
-                    if let role = store.role ?? project.business, !role.archived { newDraft(source: role) }
-                }, canCreate: store.role.map { !$0.archived } ?? (project.business != nil))
-                .frame(width: 302)
+                // 交接面板可以藏起来：14 英寸屏幕上对话区窄了就把 302 宽的面板收掉，
+                // 要审卡时从对话头或“显示”菜单再打开，偏好存在 UserDefaults。
+                if store.showHandoffPane {
+                    Divider()
+                    HandoffPane(store: store, project: project, openCard: { sheet = .review($0) }, newCard: {
+                        if let role = store.role ?? project.business, !role.archived { newDraft(source: role) }
+                    }, canCreate: store.role.map { !$0.archived } ?? (project.business != nil))
+                    .frame(width: 302)
+                }
             } else {
                 emptyWorkspace
             }
@@ -1021,6 +1025,15 @@ private struct ConversationView: View {
             }
             .relayAction()
             .help("查看本分支发过的所有附件")
+            // 隐藏/显示右侧交接面板（VS Code / Slack 的面板开关）：14 英寸屏幕上
+            // 对话区窄了就把 302 宽的面板藏起来，要审卡时再打开，⌘⌥I 也能切。
+            Button { store.toggleHandoffPane() } label: {
+                Label(store.showHandoffPane ? "隐藏交接面板" : "显示交接面板",
+                      systemImage: "sidebar.right").labelStyle(.iconOnly)
+            }
+            .relayAction()
+            .help(store.showHandoffPane ? "隐藏右侧交接面板 (⌘⌥I)" : "显示右侧交接面板 (⌘⌥I)")
+            .accessibilityLabel(store.showHandoffPane ? "隐藏交接面板" : "显示交接面板")
             Button(action: settings) {
                 Label("分支设置", systemImage: "slider.horizontal.3").labelStyle(.iconOnly)
             }
