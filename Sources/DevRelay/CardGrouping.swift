@@ -40,6 +40,15 @@ enum CardGrouping {
             return StatusGroup(status: status, cards: cards)
         }
     }
+
+    /// 交接列表按创建时间排序（Linear 的排序菜单思路）：待处理默认最老优先、
+    /// 先来先办；卡多了想先看最新来的，也可以切到最新优先。纯函数，方便测试。
+    static func sorted(cards: [RelayCard], order: CardSortOrder) -> [RelayCard] {
+        switch order {
+        case .oldestFirst: cards.sorted { $0.created < $1.created }
+        case .newestFirst: cards.sorted { $0.created > $1.created }
+        }
+    }
 }
 
 /// 交接列表的分组方式（Linear 的分组视图思路）：不分组、按接收分支、按状态。
@@ -53,6 +62,20 @@ enum CardGroupingMode: String, CaseIterable, Identifiable {
         case .none: "不分组"
         case .target: "按接收分支"
         case .status: "按状态"
+        }
+    }
+}
+
+/// 交接列表的排序方式（Linear 的排序菜单思路）：待处理默认最老优先、先来先办；
+/// 想先看最新来的卡时切到最新优先。
+enum CardSortOrder: String, CaseIterable, Identifiable {
+    case oldestFirst, newestFirst
+
+    var id: Self { self }
+    var title: String {
+        switch self {
+        case .oldestFirst: "最老优先"
+        case .newestFirst: "最新优先"
         }
     }
 }
