@@ -1574,6 +1574,19 @@ struct DiagnosticsSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var entries = AdapterDiagnostics.entries()
     @State private var copied = false
+    @State private var sourceFilter: String? = nil
+
+    /// 筛过的记录：复制、计数都按筛过的来，刷新时才重新读全部。
+    private var filteredEntries: [DiagnosticEntry] {
+        AdapterDiagnostics.filtered(entries, source: sourceFilter)
+    }
+
+    /// 菜单里有的来源：只列当前日志里出现过的，固定顺序在前。
+    private var availableSources: [String] {
+        let present = Set(entries.map(\.source))
+        return ["Codex", "Claude", "自配模型"].filter { present.contains($0) }
+            + present.filter { !["Codex", "Claude", "自配模型"].contains($0) }.sorted()
+    }
 
     var body: some View {
         DialogFrame(title: "诊断日志", symbol: "stethoscope", width: 560) {
@@ -1584,39 +1597,90 @@ struct DiagnosticsSheet: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(24)
             } else {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 6) {
-                        ForEach(entries, id: \.label) { entry in
-                            HStack(alignment: .top, spacing: 10) {
-                                Text(RelayTime.clockString(from: entry.date))
-                                    .font(.system(size: 11, weight: .medium, design: .monospaced))
-                                    .foregroundStyle(RelayPalette.muted)
-                                Text(entry.label)
-                                    .font(.system(size: 12))
-                                    .foregroundStyle(RelayPalette.ink)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
+                VStack(alignment: .leading, spacing: 10) {
+                    // 按来源筛选（Xcode 控制台的来源筛选思路）：Codex、Claude、
+                    // 自配模型的未知内容混在一起时，只看其中一家的；复制也只
+                    // 复制筛出来的，贴到 issue 里不用再一行行挑。
+                    HStack(spacing: 6) {
+                        Text("来源：")
+                            .font(.system(size: 12))
+                            .foregroundStyle(RelayPalette.muted)
+                        Menu {
+                            Button { sourceFilter = nil } label: {
+                                if sourceFilter == nil {
+                                    Label("全部", systemImage: "checkmark")
+                                } else { Text("全部") }
                             }
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 7)
-                            .background(RelayPalette.paper.opacity(0.75), in: RoundedRectangle(cornerRadius: 10))
+                            ForEach(availableSources, id: \.self) { source in
+                                Button { sourceFilter = source } label: {
+                                    if sourceFilter == source {
+                                        Label(source, systemImage: "checkmark")
+                                    } else { Text(source) }
+                                }
+                            }
+                        } label: {
+                            HStack(spacing: 3) {
+                                Text(sourceFilter ?? "全部")
+                                Image(systemName: "chevron.down").font(.system(size: 8, weight: .semibold))
+                            }
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(RelayPalette.muted)
                         }
+                        .menuStyle(.borderlessButton)
+                        .help("只看某个来源的诊断记录")
+                        .accessibilityLabel("诊断日志来源筛选，当前\(sourceFilter ?? "全部")")
+                        Spacer()
+                        Text("\(filteredEntries.count) 条")
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(RelayPalette.muted)
+                    }
+                    .padding(.horizontal, 24)
+                    .padding(.top, 16)
+                    if filteredEntries.isEmpty {
+                        Text("这个来源暂无诊断记录。")
+                            .font(.system(size: 13))
+                            .foregroundStyle(RelayPalette.muted)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, 24)
+                            .padding(.bottom, 24)
+                    } else {
+                        ScrollView {
+                            VStack(alignment: .leading, spacing: 6) {
+                                ForEach(filteredEntries, id: \.label) { entry in
+                                    HStack(alignment: .top, spacing: 10) {
+                                        Text(RelayTime.clockString(from: entry.date))
+                                            .font(.system(size: 11, weight: .medium, design: .monospaced))
+                                            .foregroundStyle(RelayPalette.muted)
+                                        Text(entry.label)
+                                            .font(.system(size: 12))
+                                            .foregroundStyle(RelayPalette.ink)
+                                            .frame(maxWidth: .infinity, alignment: .leading)
+                                    }
+                                    .padding(.horizontal, 12)
+                                    .padding(.vertical, 7)
+                                    .background(RelayPalette.paper.opacity(0.75), in: RoundedRectangle(cornerRadius: 10))
+                                }
+                            }
+                        }
+                        .frame(maxHeight: 400)
+                        .padding(.horizontal, 24)
+                        .padding(.bottom, 24)
                     }
                 }
-                .frame(maxHeight: 400)
-                .padding(24)
             }
         } actions: {
             Button("刷新") { entries = AdapterDiagnostics.entries() }
                 .relayAction()
                 .disabled(entries == AdapterDiagnostics.entries())
-            Button(copied ? "已复制" : "复制全部") {
-                copied = copyMessageText(entries.map { "\(RelayTime.clockString(from: $0.date)) \($0.label)" }.joined(separator: "\n"))
+            Button(copied ? "已复制" : (sourceFilter == nil ? "复制全部" : "复制筛出的")) {
+                copied = copyMessageText(filteredEntries.map { "\(RelayTime.clockString(from: $0.date)) \($0.label)" }.joined(separator: "\n"))
             }
             .relayAction()
-            .disabled(entries.isEmpty)
+            .disabled(filteredEntries.isEmpty)
             Button("清空") {
                 AdapterDiagnostics.clear()
                 entries = []
+                sourceFilter = nil
             }
             .relayAction()
             .disabled(entries.isEmpty)
@@ -1733,6 +1797,11 @@ struct GlobalSearchSheet: View {
                                                 .font(.system(size: 11))
                                                 .foregroundStyle(RelayPalette.muted)
                                                 .lineLimit(1)
+                                            // 创建时间：消息和附件结果都有“多久前”，卡片结果
+                                            // 没有，同标题的卡分不清哪张是新放的、哪张放了很久。
+                                            Text(RelayTime.agoString(from: hit.card.created))
+                                                .font(.system(size: 11))
+                                                .foregroundStyle(RelayPalette.muted)
                                         }
                                         if !hit.card.brief.trimmed.isEmpty {
                                             highlightedText(hit.card.brief, query: query)
