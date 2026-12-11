@@ -39,6 +39,10 @@ struct WorkspaceView: View {
     @State private var copiedDirectory = false
     // 当前项目目录的 Git 分支：切项目或改目录时重新读 .git/HEAD，不是仓库就不显示。
     @State private var gitBranch: String?
+    // 侧边栏拖拽排序（Slack / Linear 的拖拽）：拖着的分支半透明，
+    // 拖到哪个分支上面时那行顶上画一条暖橙线，松手就排过去。
+    @State private var draggingRoleID: UUID?
+    @State private var dropTargetRoleID: UUID?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     // body 链太长编译器类型推断超时（第十七轮新增的 onChange 后报
@@ -330,7 +334,25 @@ struct WorkspaceView: View {
                             // 置顶的分支排在前面（Slack / Linear 的钉选），组内保持原有顺序。
                             let visible = RoleSearch.filter(roles: project.roles.filter { !$0.archived }, query: roleQuery)
                             let visibleArchived = RoleSearch.filter(roles: project.roles.filter(\.archived), query: roleQuery)
-                            ForEach(RoleOrdering.sorted(visible)) { roleButton($0) }
+                            ForEach(RoleOrdering.sorted(visible)) { role in
+                                roleButton(role)
+                                    .opacity(draggingRoleID == role.id ? 0.5 : 1)
+                                    .overlay(alignment: .top) {
+                                        if dropTargetRoleID == role.id {
+                                            Rectangle().fill(RelayPalette.accent).frame(height: 2)
+                                        }
+                                    }
+                                    .onDrag {
+                                        draggingRoleID = role.id
+                                        return NSItemProvider(object: role.id.uuidString as NSString)
+                                    }
+                                    .onDrop(of: [.text], delegate: RoleDropDelegate(
+                                        targetID: role.id,
+                                        dropTargetID: $dropTargetRoleID,
+                                        draggingID: $draggingRoleID,
+                                        move: { dragged, target in store.moveRole(dragged, before: target) }
+                                    ))
+                            }
                             if visible.isEmpty && visibleArchived.isEmpty && !roleQuery.trimmed.isEmpty {
                                 Text("没有匹配的分支")
                                     .font(.system(size: 12))
@@ -711,6 +733,38 @@ struct SidebarHeading: View {
     }
 }
 
+/// 侧边栏分支拖拽的落点代理（Slack / Linear 的拖拽思路）：拖进某行时那行
+/// 顶上画线，松手后把拖着的分支 id 读出来、移到这行前面；读不到 id 或
+/// 拖到自己身上时什么都不做。拖拽的 id 经 NSItemProvider 传，读出来是
+/// 异步的，所以真正的移动包在 Task 里回主线程做。
+private struct RoleDropDelegate: DropDelegate {
+    let targetID: UUID
+    @Binding var dropTargetID: UUID?
+    @Binding var draggingID: UUID?
+    let move: (UUID, UUID) -> Void
+
+    func dropEntered(info: DropInfo) {
+        dropTargetID = targetID
+    }
+
+    func dropExited(info: DropInfo) {
+        if dropTargetID == targetID { dropTargetID = nil }
+    }
+
+    func performDrop(info: DropInfo) -> Bool {
+        guard let provider = info.itemProviders(for: [.text]).first else { return false }
+        provider.loadObject(ofClass: NSString.self) { object, _ in
+            guard let string = object as? String, let id = UUID(uuidString: string) else { return }
+            Task { @MainActor in
+                move(id, targetID)
+                draggingID = nil
+            }
+        }
+        dropTargetID = nil
+        return true
+    }
+}
+
 private struct ConversationView: View {
     let store: RelayStore
     let project: RelayProject
@@ -776,6 +830,14 @@ private struct ConversationView: View {
 
     private var searchMatchIDs: Set<UUID> {
         Set(searchMatches.map(\.id))
+    }
+
+    /// 当前跳到的那条匹配（GitHub / Linear 搜索定位的思路）：上下键在匹配
+    /// 之间跳时，只靠“不匹配的变淡”不够，当前这条要一眼看出来，
+    /// 所以给它加一层淡色底；没在搜索时没有当前匹配。
+    private var currentMatchID: UUID? {
+        guard searching, !searchText.trimmed.isEmpty, !searchMatches.isEmpty else { return nil }
+        return searchMatches[min(matchIndex, searchMatches.count - 1)].id
     }
 
     private func searchDim(for message: RelayMessage) -> Double {
@@ -938,11 +1000,12 @@ private struct ConversationView: View {
                 Button("导出为 Markdown") { exportConversation(format: .markdown) }
                 Button("导出为纯文本") { exportConversation(format: .plainText) }
                 Button("导出为 JSON") { exportConversation(format: .json) }
+                Button("导出为 PDF") { exportConversation(format: .pdf) }
             } label: {
                 Label("导出对话", systemImage: "square.and.arrow.up").labelStyle(.iconOnly)
             }
             .relayAction()
-            .help("把当前对话导出成 Markdown、纯文本或 JSON 文件")
+            .help("把当前对话导出成 Markdown、纯文本、JSON 或 PDF 文件")
             // 复制对话全文（ChatGPT 桌面端的复制对话）：导出要走保存面板选文件，
             // 只是想贴到别处核对时，点一下直接进剪贴板更快。
             Button { copyConversation() } label: {
@@ -1020,6 +1083,12 @@ private struct ConversationView: View {
                                     }
                                     .id(message.id)
                                     .opacity(searchDim(for: message))
+                                    .background {
+                                        if currentMatchID == message.id {
+                                            RoundedRectangle(cornerRadius: 12)
+                                                .fill(RelayPalette.accentWash)
+                                        }
+                                    }
                                 }
                             }
                             // 轮次失败留在对话里（Slack / ChatGPT 的行内失败态）：失败原因只弹一次
@@ -1259,36 +1328,50 @@ private struct ConversationView: View {
         .padding(.vertical, 4)
     }
 
-    /// 把当前对话导出成文件：Markdown、纯文本、JSON 三种格式，
+    /// 把当前对话导出成文件：Markdown、纯文本、JSON、PDF 四种格式，
     /// 选哪种都是一份完整的对话，附件只列名字，思路附在回复后。
-    private enum ExportFormat { case markdown, plainText, json }
+    private enum ExportFormat { case markdown, plainText, json, pdf }
 
     private func exportConversation(format: ExportFormat = .markdown) {
-        let text: String
+        let payload: Data
         let fileExtension: String
         let contentType: UTType
         switch format {
         case .markdown:
-            text = ConversationExport.markdown(projectName: project.name, role: role,
-                                               messages: messages, displayText: messageText,
-                                               cards: project.cards,
-                                               roleName: { project.role($0)?.name ?? "" })
+            payload = Data(ConversationExport.markdown(projectName: project.name, role: role,
+                                                       messages: messages, displayText: messageText,
+                                                       cards: project.cards,
+                                                       roleName: { project.role($0)?.name ?? "" }).utf8)
             fileExtension = "md"
             contentType = UTType(filenameExtension: "md") ?? .plainText
         case .plainText:
-            text = ConversationExport.plainText(projectName: project.name, role: role,
-                                                messages: messages, displayText: messageText,
-                                                cards: project.cards,
-                                                roleName: { project.role($0)?.name ?? "" })
+            payload = Data(ConversationExport.plainText(projectName: project.name, role: role,
+                                                        messages: messages, displayText: messageText,
+                                                        cards: project.cards,
+                                                        roleName: { project.role($0)?.name ?? "" }).utf8)
             fileExtension = "txt"
             contentType = .plainText
         case .json:
-            text = ConversationExport.json(projectName: project.name, role: role,
-                                           messages: messages, displayText: messageText,
-                                           cards: project.cards,
-                                           roleName: { project.role($0)?.name ?? "" })
+            payload = Data(ConversationExport.json(projectName: project.name, role: role,
+                                                   messages: messages, displayText: messageText,
+                                                   cards: project.cards,
+                                                   roleName: { project.role($0)?.name ?? "" }).utf8)
             fileExtension = "json"
             contentType = .json
+        case .pdf:
+            // PDF 和上面三档共用同一份 Markdown 正文：标题、正文、时间、
+            // 收藏标记和交接卡都在里面，版式由 ConversationPDF 定。
+            let text = ConversationExport.markdown(projectName: project.name, role: role,
+                                                   messages: messages, displayText: messageText,
+                                                   cards: project.cards,
+                                                   roleName: { project.role($0)?.name ?? "" })
+            guard let pdf = ConversationPDF.data(markdown: text, title: "\(project.name) — \(role.name)") else {
+                store.errorMessage = "导出 PDF 失败：对话内容为空。"
+                return
+            }
+            payload = pdf
+            fileExtension = "pdf"
+            contentType = .pdf
         }
         let panel = NSSavePanel()
         panel.nameFieldStringValue = "\(project.name)-\(role.name).\(fileExtension)"
@@ -1296,7 +1379,7 @@ private struct ConversationView: View {
         panel.canCreateDirectories = true
         guard panel.runModal() == .OK, let url = panel.url else { return }
         do {
-            try text.write(to: url, atomically: true, encoding: .utf8)
+            try payload.write(to: url, options: .atomic)
         } catch {
             store.errorMessage = "导出失败：\(error.localizedDescription)"
         }
@@ -1609,6 +1692,7 @@ private struct ConversationView: View {
         .padding(.horizontal, 18)
         .padding(.bottom, 18)
         .onAppear { focusRequest += 1 }
+        .onChange(of: store.focusComposerRequest) { _, _ in focusRequest += 1 }
         .onChange(of: prompt) { _, _ in resetSuggestions() }
         .onChange(of: cursor) { _, _ in resetSuggestions() }
     }

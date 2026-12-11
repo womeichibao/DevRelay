@@ -43,6 +43,9 @@ final class RelayStore {
     var showGlobalSearch = false
     /// 待处理总览是否打开：由侧边栏按钮和“前往”菜单的 ⌘⇧T 控制。
     var showPendingOverview = false
+    /// 聚焦输入框的请求次数（只记内存）：由应用“对话”菜单的 ⌘L 控制，
+    /// 对话视图看到次数变了就把键盘焦点交回输入框，不用鼠标点回去。
+    var focusComposerRequest = 0
     /// 全局搜索跳过去的那条消息：ConversationView 看到它就滚到那条消息，
     /// 滚完自己清掉；分支切换时先选分支再设它，免得旧对话里找不到。
     var jumpToMessageID: UUID? = nil
@@ -532,6 +535,24 @@ final class RelayStore {
         guard let project, var role = project.role(roleID) else { return }
         role.pinned.toggle()
         _ = update(project.id) { $0.roles.replaceByID(role) }
+    }
+
+    /// 拖拽调整分支顺序（Slack / Linear 的侧边栏拖拽）：把分支移到目标分支
+    /// 前面，顺序写进磁盘，重启后还在。只改同组内的相对顺序，不改置顶状态：
+    /// 排序永远是置顶组在前、非置顶组在后，组内按数组顺序排，所以写回时
+    /// 按“置顶组新顺序 + 非置顶组新顺序 + 已归档原样”重组数组；已归档的
+    /// 分支不在侧边栏拖拽列表里，位置不动。拖到自己身上或目标不存在时不动。
+    func moveRole(_ id: UUID, before targetID: UUID) {
+        guard let project, id != targetID else { return }
+        let visible = RoleOrdering.sorted(project.roles.filter { !$0.archived })
+        let reordered = RoleOrdering.moved(roles: visible, from: id, before: targetID)
+        guard reordered.map(\.id) != visible.map(\.id) else { return }
+        let pinned = reordered.filter(\.pinned)
+        let unpinned = reordered.filter { !$0.pinned }
+        let archived = project.roles.filter(\.archived)
+        let byID = Dictionary(uniqueKeysWithValues: project.roles.map { ($0.id, $0) })
+        let next = (pinned + unpinned + archived).compactMap { byID[$0.id] }
+        _ = update(project.id) { $0.roles = next }
     }
 
     /// 收藏 / 取消收藏一条消息：好回复留着以后找，配合对话头的“只看收藏”筛出来。

@@ -70,6 +70,30 @@ enum GlobalSearch {
         projects.flatMap { searchCards(in: $0, query: query) }
     }
 
+    /// 命中词分段（GitHub / Linear 的搜索结果思路）：摘要里光写命中处前后
+    /// 的上下文还不够，命中词本身加粗才一眼看到为什么这条被搜出来；
+    /// Markdown 渲染里做命中高亮成本高、容易把渲染弄乱，摘要是纯文本，
+    /// 在这里分段加粗是安全的。返回 (文本, 是否命中) 的段，空查询或
+    /// 没有命中时整段都是未命中。
+    static func highlightedSegments(_ text: String, query: String) -> [(text: String, matched: Bool)] {
+        let needle = query.trimmed.lowercased()
+        guard !needle.isEmpty, !text.isEmpty else { return [(text, false)] }
+        var segments: [(text: String, matched: Bool)] = []
+        var cursor = text.startIndex
+        let lower = text.lowercased()
+        while let found = lower[cursor...].range(of: needle) {
+            if found.lowerBound > cursor {
+                segments.append((String(text[cursor..<found.lowerBound]), false))
+            }
+            segments.append((String(text[found]), true))
+            cursor = found.upperBound
+        }
+        if cursor < text.endIndex {
+            segments.append((String(text[cursor...]), false))
+        }
+        return segments.isEmpty ? [(text, false)] : segments
+    }
+
     /// 可搜的正文：用户消息存的是带 “[DevRelay 角色]” 前缀的完整口令，
 //  搜的时候只搜 “[本轮请求]” 后面的真正请求，别让前缀里的角色名误命中。
     static func searchableText(_ message: RelayMessage) -> String {
