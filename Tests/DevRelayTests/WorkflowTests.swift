@@ -1287,7 +1287,7 @@ struct WorkflowTests {
         "instructions":"做主业务","messages":[{"id":"6F2B1C3A-0000-4000-8000-000000000003",
         "isUser":false,"text":"你好"}]}],"cards":[{"id":"6F2B1C3A-0000-4000-8000-000000000004",
         "source":"6F2B1C3A-0000-4000-8000-000000000002","target":"6F2B1C3A-0000-4000-8000-000000000002",
-        "title":"卡","brief":"做","acceptance":"- 一\n- 二"}]}]}
+        "title":"卡","brief":"做","acceptance":"- 一\\n- 二"}]}]}
         """.data(using: .utf8)!
         let restored = try JSONDecoder().decode(RelayData.self, from: data)
         let role = try require(restored.projects.first?.roles.first)

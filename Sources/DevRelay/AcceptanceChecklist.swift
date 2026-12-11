@@ -25,7 +25,7 @@ enum AcceptanceChecklist {
     }
 
     private static func stripped(_ line: String) -> String {
-        var text = line.trimmed
+        let text = line.trimmed
         for marker in ["- ", "• ", "* "] {
             if text.hasPrefix(marker) { return String(text.dropFirst(marker.count)).trimmed }
         }
