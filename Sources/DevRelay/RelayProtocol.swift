@@ -93,7 +93,11 @@ enum RelayProtocol {
         else { return (reply, []) }
 
         var cards: [RelayCard] = []
+        var seen: Set<String> = []
         for proposal in proposals {
+            // AI 一次返回两张完全相同的卡时只留一张：按目标+标题+口令去重。
+            let key = proposal.target + "\n" + proposal.title.trimmed + "\n" + proposal.brief.trimmed
+            guard seen.insert(key).inserted else { continue }
             guard let destination = UUID(uuidString: proposal.target),
                   destination != source.id,
                   let role = project.role(destination), !role.archived,

@@ -744,6 +744,17 @@ struct CardReviewSheet: View {
             .disabled(editing.title.trimmed.isEmpty || editing.brief.trimmed.isEmpty)
         } else {
             Button("关闭") { dismiss() }.relayAction().keyboardShortcut(.cancelAction)
+            // 看完卡直接跳到接收分支的对话，不用再去侧边栏找。
+            if let target = project.role(card.target), !target.archived {
+                Button {
+                    store.selectRole(target.id)
+                    dismiss()
+                } label: {
+                    Label("打开\(target.name)分支", systemImage: "bubble.left")
+                }
+                .relayAction()
+                .help("打开接收分支的对话")
+            }
             if card.status == .pending {
                 Button("撤销卡片", role: .destructive) { confirmation = .cancel }
                     .relayAction()
