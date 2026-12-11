@@ -2228,6 +2228,14 @@ struct GlobalSearchSheet: View {
                                                 .font(.system(size: 11, weight: .semibold))
                                                 .foregroundStyle(RelayPalette.ink)
                                                 .lineLimit(1)
+                                            // 有备注标记：卡片上写了自己的备注（为什么先不确认、
+                                            // 要等谁）时，搜到之前就知道这张卡留过话；和交接
+                                            // 面板的卡片行同一条线，没备注时不占地方。
+                                            if !hit.card.note.trimmed.isEmpty {
+                                                Text("有备注")
+                                                    .font(.system(size: 11, weight: .medium))
+                                                    .foregroundStyle(RelayPalette.accent)
+                                            }
                                             Text("\(hit.sourceName) → \(hit.targetName)")
                                                 .font(.system(size: 11))
                                                 .foregroundStyle(RelayPalette.muted)
@@ -2269,6 +2277,15 @@ struct GlobalSearchSheet: View {
                                             Text(hit.message.isUser ? "我的消息" : "AI 回复")
                                                 .font(.system(size: 11))
                                                 .foregroundStyle(RelayPalette.muted)
+                                            // 回答模型：分支中途换过模型时，同一句话在不同模型
+                                            // 嘴里是两个答案，跳过去之前先看这句是谁答的；
+                                            // 和对话里 AI 回复旁的模型标注同一条线。
+                                            if let model = ConversationExport.modelLabel(for: hit.message) {
+                                                Text(model)
+                                                    .font(.system(size: 11))
+                                                    .foregroundStyle(RelayPalette.muted)
+                                                    .lineLimit(1)
+                                            }
                                             // 收藏标记：星标的消息是对话里的要点，全局搜到时
                                             // 也标出来，跳过去之前就知道这条留过；没收藏时不占地方。
                                             if hit.message.starred {

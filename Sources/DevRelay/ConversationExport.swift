@@ -77,6 +77,24 @@ enum ConversationExport {
         message.isUser || !message.cancelled ? "" : " · 已中止"
     }
 
+    /// 引用原文：应用里消息上方有“引用原文”芯片，点一下能跳回去；导出
+    /// 成文件后芯片没了，读的人不知道这句是在回哪句。按 quoteID 在同一
+    /// 份消息里找原文，取首行摘要（和输入框上方引用条同一口径）；原文
+    /// 不在导出里（被筛选掉或删掉了）就不写，不编造。
+    static func quotedText(for message: RelayMessage, in messages: [RelayMessage],
+                           displayText: (RelayMessage) -> String) -> String? {
+        guard let quoteID = message.quoteID,
+              let quoted = messages.first(where: { $0.id == quoteID }) else { return nil }
+        let label = MessageQuote.stripLabel(displayText(quoted))
+        guard !label.isEmpty else { return nil }
+        return label
+    }
+
+    static func quoteLine(for message: RelayMessage, in messages: [RelayMessage],
+                          displayText: (RelayMessage) -> String) -> String? {
+        quotedText(for: message, in: messages, displayText: displayText).map { "引用：\($0)" }
+    }
+
     /// 导出文件头的分支备注行：分支备注是“一句话说明这个分支负责什么”，
     /// 导出发给别人复盘时，备注跟着文件走，不用另写说明；没写备注时不写这行。
     static func noteLine(for role: RelayRole) -> String? {
@@ -117,6 +135,10 @@ enum ConversationExport {
                 lines.append("### \(message.isUser ? "用户" : role.name) · \(timestamp(for: message, after: previous))\(model)\(cancelledLabel(for: message))")
                 previous = message
                 lines.append("")
+                if let quote = quoteLine(for: message, in: role.messages,
+                                         displayText: { displayText(for: $0, from: role, in: project) }) {
+                    lines.append(quote)
+                }
                 if !text.trimmed.isEmpty { lines.append(text) }
                 if message.starred { lines.append("- 已收藏") }
                 for attachment in message.attachments ?? [] {
@@ -167,6 +189,9 @@ enum ConversationExport {
             lines.append("## \(message.isUser ? "用户" : role.name) · \(timestamp(for: message, after: previous))\(model)\(cancelledLabel(for: message))")
             previous = message
             lines.append("")
+            if let quote = quoteLine(for: message, in: messages, displayText: displayText) {
+                lines.append(quote)
+            }
             if !text.trimmed.isEmpty { lines.append(text) }
             if message.starred { lines.append("- 已收藏") }
             for attachment in message.attachments ?? [] {
@@ -248,6 +273,7 @@ enum ConversationExport {
             ".message.user{background:#FFF6F1;border-color:#F5D9CC}",
             ".head{font-size:12px;color:#636363;margin-bottom:6px}",
             ".star{color:#E85A24}",
+            ".quote{font-size:12px;color:#636363;margin:0 0 6px;border-left:2px solid #E85A24;padding-left:8px}",
             ".body{white-space:pre-wrap;word-break:break-word;font-size:14px}",
             ".activity{margin-top:10px;padding-top:8px;border-top:1px dashed #E6E5E3;color:#636363;font-size:12px}",
             "h2{font-size:16px;margin:28px 0 10px}",
@@ -271,6 +297,9 @@ enum ConversationExport {
             parts.append("<div class=\"head\">\(escaping(who)) · \(escaping(timestamp(for: message, after: previous)))\(model)\(cancelled)"
                 + (message.starred ? " <span class=\"star\">★ 已收藏</span>" : "") + "</div>")
             previous = message
+            if let quote = quoteLine(for: message, in: messages, displayText: displayText) {
+                parts.append("<div class=\"quote\">\(escaping(quote))</div>")
+            }
             if !text.trimmed.isEmpty { parts.append("<div class=\"body\">\(escaping(text))</div>") }
             for attachment in message.attachments ?? [] {
                 parts.append("<div class=\"head\">附件：\(escaping(attachment.name))</div>")
@@ -346,6 +375,9 @@ enum ConversationExport {
             let model = modelLabel(for: message).map { " · 模型：\($0)" } ?? ""
             lines.append("\(message.isUser ? "用户" : role.name) · \(timestamp(for: message, after: previous))\(model)\(cancelledLabel(for: message))：")
             previous = message
+            if let quote = quoteLine(for: message, in: messages, displayText: displayText) {
+                lines.append(quote)
+            }
             if !text.trimmed.isEmpty { lines.append(text) }
             if message.starred { lines.append("已收藏") }
             for attachment in message.attachments ?? [] {
@@ -380,6 +412,7 @@ enum ConversationExport {
             var model: String?
             var cancelled: Bool
             var quoteID: UUID?
+            var quote: String?
         }
         struct ExportedCard: Codable {
             var title: String
@@ -422,7 +455,8 @@ enum ConversationExport {
                     text: text, created: isoString(from: message.created), starred: message.starred,
                     attachments: (message.attachments ?? []).map(\.name),
                     activity: message.activity ?? [], model: modelLabel(for: message),
-                    cancelled: message.cancelled, quoteID: message.quoteID)
+                    cancelled: message.cancelled, quoteID: message.quoteID,
+                    quote: quotedText(for: message, in: messages, displayText: displayText))
             },
             cards: relatedCards(for: role, in: cards).map { card in
                 ExportedCard(title: card.title, status: card.status.title,

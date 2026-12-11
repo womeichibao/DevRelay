@@ -2287,6 +2287,12 @@ private struct ConversationView: View {
                 }
             }
             if !choices.isEmpty { Divider() }
+            // 没有可用模型：菜单里只剩“下一个模型”和“分支设置…”，不写
+            // 一句会以为是菜单没加载出来；写明了就知道要去模型配置里启用。
+            if choices.isEmpty {
+                Text("没有可用模型")
+                    .foregroundStyle(RelayPalette.muted)
+            }
             // 下一个模型（Raycast 循环切换的思路）：不用在列表里一个个找，
             // 点一下就换到下一个，绕一圈回到开头。
             Button("下一个模型") { store.cycleModel() }
@@ -2353,6 +2359,10 @@ private struct ConversationView: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(RelayRowStyle(selected: index == slashIndex))
+                // 鼠标悬停的行和键盘选中的行是同一行：只用鼠标点没问题，但
+                // 悬停后按回车会选中键盘记住的另一行；悬停就同步下标，
+                // 回车选的就是鼠标下面那一行。
+                .onHover { if $0 { slashIndex = index } }
                 .accessibilityLabel(command.name + "，" + command.hint)
             }
         }
@@ -2477,6 +2487,10 @@ private struct ConversationView: View {
                                 .contentShape(Rectangle())
                             }
                             .buttonStyle(RelayRowStyle(selected: index == mentionIndex))
+                            // 鼠标悬停的行和键盘选中的行是同一行：悬停后按回车
+                            // 会选中键盘记住的另一行，提错人；悬停就同步下标，
+                            // 回车选的就是鼠标下面那一行。
+                            .onHover { if $0 { mentionIndex = index } }
                             .accessibilityLabel("提及\(target.name)")
                             .id(index)
                         }
