@@ -36,6 +36,14 @@ enum BranchAttachments {
         }
     }
 
+    /// 按文件名搜附件：空查询返回全部，不区分大小写；和类型筛选叠加用，
+    /// 附件多了先按类型收窄、再按名字找，比一条一条翻快。
+    static func search(entries: [BranchAttachmentEntry], query: String) -> [BranchAttachmentEntry] {
+        let query = query.trimmed
+        guard !query.isEmpty else { return entries }
+        return entries.filter { $0.attachment.name.localizedCaseInsensitiveContains(query) }
+    }
+
     /// 按消息顺序收集全部附件：同一条消息多个附件按原顺序排，
     /// 没有正文的消息用“用户消息”/“AI 回复”当摘要。
     static func collect(from messages: [RelayMessage]) -> [BranchAttachmentEntry] {
