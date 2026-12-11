@@ -1038,7 +1038,7 @@ final class RelayStore {
     }
 }
 
-private extension Array where Element: Identifiable {
+extension Array where Element: Identifiable {
     mutating func replaceByID(_ item: Element) {
         if let index = firstIndex(where: { $0.id == item.id }) {
             self[index] = item
