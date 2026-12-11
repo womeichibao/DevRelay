@@ -43,7 +43,14 @@ struct WorkflowTests {
         try tests.cardFilterAppliesStatusTargetQuery()
         try tests.conversationExportMarkdown()
         try tests.quickSwitchFiltersAndSorts()
-        print("工作流、模型、项目设置、附件与 Markdown 38 项检查通过。")
+        try tests.roleOrderingPutsPinnedFirst()
+        try tests.pinTogglePersists()
+        try tests.messageQuoteFormatsQuote()
+        try tests.roleNoteIsSavedWithRole()
+        try await tests.unreadCountMarksReadOnSelect()
+        try tests.cardTimelineShowsCreatedAndStatus()
+        try tests.cardCancelStampsUpdated()
+        print("工作流、模型、项目设置、附件与 Markdown 45 项检查通过。")
     }
 
     func routesApprovedTaskAndResult() async throws {
@@ -1103,6 +1110,118 @@ struct WorkflowTests {
         try check(QuickSwitch.filter(items, query: "claude").map(\.name) == ["测试"])
         try check(QuickSwitch.filter(items, query: "示例").count == 3)
         try check(QuickSwitch.filter(items, query: "不存在").isEmpty)
+    }
+
+    func roleOrderingPutsPinnedFirst() throws {
+        // 分支置顶：置顶的排前面，组内保持原有顺序；都没置顶时顺序不变。
+        let project = RelayProject(name: "示例", directory: "/tmp")
+        let roles = project.roles
+        try check(RoleOrdering.sorted(roles).map(\.id) == roles.map(\.id))
+        var pinned = roles
+        pinned[1].pinned = true
+        let sorted = RoleOrdering.sorted(pinned)
+        try check(sorted.first?.id == roles[1].id)
+        try check(sorted.dropFirst().map(\.id) == [roles[0].id, roles[2].id])
+    }
+
+    func pinTogglePersists() throws {
+        // 置顶切换进磁盘：置顶一次为 true，再点一次回 false。
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let storage = directory.appending(path: "local.json")
+        let store = RelayStore(dataURL: storage) { _, _, _, _, _ in AgentReply(text: "已核对。") }
+        store.addProject(name: "样本项目", directory: directory.path)
+        let role = try require(store.project?.business)
+        try check(!role.pinned)
+        store.togglePin(role.id)
+        try check(store.project?.role(role.id)?.pinned == true)
+        store.togglePin(role.id)
+        try check(store.project?.role(role.id)?.pinned == false)
+    }
+
+    func messageQuoteFormatsQuote() throws {
+        // 引用回复：取前 3 行非空行、行首加 "> "，单行超长截断，空文本不引用。
+        try check(MessageQuote.quote("第一行\n\n第二行\n第三行\n第四行") == "> 第一行\n> 第二行\n> 第三行")
+        try check(MessageQuote.quote("  带空格  ") == "> 带空格")
+        try check(MessageQuote.quote(String(repeating: "字", count: 130)).count == 123)
+        try check(MessageQuote.quote("   \n  ") == "")
+    }
+
+    func roleNoteIsSavedWithRole() throws {
+        // 分支备注：随分支设置保存，首尾空白去掉；没填备注的分支备注为空。
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let storage = directory.appending(path: "local.json")
+        let store = RelayStore(dataURL: storage) { _, _, _, _, _ in AgentReply(text: "已核对。") }
+        store.addProject(name: "样本项目", directory: directory.path)
+        var role = try require(store.project?.business)
+        try check(role.note.isEmpty)
+        role.note = "  只维护主 PRD，不写代码  "
+        try check(store.saveRole(role))
+        try check(store.project?.role(role.id)?.note == "只维护主 PRD，不写代码")
+    }
+
+    func unreadCountMarksReadOnSelect() async throws {
+        // 未读角标：消息送到没在看的分支时计数（回传轮次的用户消息 + 回复共 2 条），
+        // 点开分支后清零；正在看的分支新消息不算未读。
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let storage = directory.appending(path: "local.json")
+        let store = RelayStore(dataURL: storage) { _, _, _, _, _ in AgentReply(text: "已核对。") }
+        store.addProject(name: "样本项目", directory: directory.path)
+        let business = try require(store.project?.business)
+        let developer = try require(store.project?.roles.first { $0.kind == .developer })
+        store.selectRole(developer.id)
+        let card = RelayCard(source: developer.id, target: business.id, title: "核对", brief: "核对一下")
+        store.saveCard(card)
+        let saved = try require(store.project?.cards.first)
+        store.confirmCard(saved.id)
+        try await waitForTurns(store)
+        try check(store.project?.role(business.id)?.unreadCount == 2)
+        try check(store.project?.role(developer.id)?.unreadCount == 0)
+        store.selectRole(business.id)
+        try check(store.project?.role(business.id)?.unreadCount == 0)
+    }
+
+    func cardTimelineShowsCreatedAndStatus() throws {
+        // 卡片时间线：待确认只有创建节点；已送达多一个状态节点，并算等待时长。
+        let now = Date()
+        let created = now.addingTimeInterval(-86400 * 2)
+        let pending = RelayCard(source: UUID(), target: UUID(), title: "一", brief: "一", created: created)
+        try check(CardTimeline.events(for: pending).count == 1)
+        try check(CardTimeline.waitedLabel(for: pending, now: now) == "已等待 2 天")
+        var sent = RelayCard(source: UUID(), target: UUID(), title: "二", brief: "二",
+                             status: .sent, created: created)
+        sent.updated = now.addingTimeInterval(-3600)
+        let events = CardTimeline.events(for: sent)
+        try check(events.count == 2)
+        try check(events.last?.title == "已送达")
+        try check(CardTimeline.waitedLabel(for: sent, now: now) == "创建到已送达共 1 天")
+        // 旧数据没有状态变化时间：只显示创建节点，不编造第二个节点。
+        var legacy = RelayCard(source: UUID(), target: UUID(), title: "三", brief: "三",
+                               status: .sent, created: created)
+        legacy.updated = nil
+        try check(CardTimeline.events(for: legacy).count == 1)
+    }
+
+    func cardCancelStampsUpdated() throws {
+        // 撤销卡片时打上状态变化时间：时间线第二个节点的日期有来源。
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let storage = directory.appending(path: "local.json")
+        let store = RelayStore(dataURL: storage) { _, _, _, _, _ in AgentReply(text: "已核对。") }
+        store.addProject(name: "样本项目", directory: directory.path)
+        let business = try require(store.project?.business)
+        let developer = try require(store.project?.roles.first { $0.kind == .developer })
+        let card = RelayCard(source: business.id, target: developer.id, title: "核对", brief: "核对一下")
+        store.saveCard(card)
+        let saved = try require(store.project?.cards.first)
+        try check(saved.updated == nil)
+        store.cancelCard(saved.id)
+        let cancelled = try require(store.project?.cards.first)
+        try check(cancelled.status == .cancelled)
+        try check(cancelled.updated != nil)
+        try check(cancelled.updated ?? .distantPast >= cancelled.created)
     }
 
     private func fixture() throws -> URL {

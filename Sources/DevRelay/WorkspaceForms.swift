@@ -242,6 +242,13 @@ struct RoleSettingsSheet: View {
                     }
 
                     VStack(alignment: .leading, spacing: 7) {
+                        FormLabel("分支备注（可选）")
+                        TextField("一句话说明这个分支负责什么，侧边栏直接显示", text: $role.note)
+                            .relayInput()
+                            .accessibilityLabel("分支备注")
+                    }
+
+                    VStack(alignment: .leading, spacing: 7) {
                         FormLabel("项目工作目录")
                         Text(project.directory)
                             .font(.system(size: 12, design: .monospaced))
@@ -696,9 +703,37 @@ struct CardReviewSheet: View {
                         .allowsHitTesting(false)
                 }
             }
+            timeline(card: card)
             if let error { Text(error).font(.caption).foregroundStyle(RelayPalette.warning) }
         }
         .padding(24)
+    }
+
+    /// 卡片时间线（Linear / GitHub 的时间线思路）：创建节点 + 最近一次状态变化节点，
+    /// 下面一行写这张卡等了多久；待确认放超过一天用警告色提醒。
+    private func timeline(card: RelayCard) -> some View {
+        let events = CardTimeline.events(for: card)
+        let waited = CardTimeline.waitedSeconds(for: card)
+        return VStack(alignment: .leading, spacing: 8) {
+            FormLabel("时间线")
+            ForEach(Array(events.enumerated()), id: \.offset) { index, event in
+                HStack(spacing: 8) {
+                    Circle()
+                        .fill(index == events.count - 1 ? RelayPalette.accent : RelayPalette.muted)
+                        .frame(width: 7, height: 7)
+                        .accessibilityHidden(true)
+                    Text(event.title)
+                        .font(.system(size: 12, weight: .medium))
+                    Spacer()
+                    Text(RelayTime.agoString(from: event.date))
+                        .font(.system(size: 11))
+                        .foregroundStyle(RelayPalette.muted)
+                }
+            }
+            Text(CardTimeline.waitedLabel(for: card))
+                .font(.system(size: 11))
+                .foregroundStyle(waited > 86400 ? RelayPalette.warning : RelayPalette.muted)
+        }
     }
 
     private func routeEndpoint(_ title: String, role: RelayRole?, fallback: String) -> some View {
