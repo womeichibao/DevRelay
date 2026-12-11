@@ -44,6 +44,8 @@ struct WorkflowTests {
         try tests.dataBackupKeepsPreviousSave()
         try tests.conversationSearchFindsMatches()
         try tests.conversationSearchOptionsMatchCaseAndWholeWord()
+        try tests.globalSearchOptionsMatchCaseAndWholeWord()
+        try tests.globalSearchHighlightAndSnippetRespectOptions()
         try tests.slashCommandsMatchAndExpand()
         try tests.cardFilterAppliesStatusTargetQuery()
         try tests.conversationExportMarkdown()
@@ -92,6 +94,7 @@ struct WorkflowTests {
         try tests.messageDaysGroupsByDayAndLabels()
         try tests.messageDaysJumpTargetsListDays()
         try tests.dayCollapseTogglesExceptToday()
+        try tests.dayCollapseCollapseAllExcludesToday()
         try tests.dayCollapseExpandsJumpTargetDay()
         try tests.dayCollapsePersistsAcrossRestarts()
         try tests.messageClockStringShowsTime()
@@ -173,6 +176,7 @@ struct WorkflowTests {
         try tests.modelAvailabilityWarnsWhenDisabledOrRemoved()
         try tests.modelAvailabilityBlocksSendWhenUnusable()
         try tests.pendingOverviewGroupsPendingAcrossProjects()
+        try tests.pendingOverviewGroupsOverdueOnly()
         try tests.pendingOverviewSectionsGroupByTargetRole()
         try tests.pendingOverviewSectionsFallbackForMissingTarget()
         try tests.pendingOverviewJumpSwitchesProjectAndOpensCard()
@@ -235,7 +239,7 @@ struct WorkflowTests {
         try tests.appearancePreferenceMapsAndPersists()
         try tests.sidebarWidthClampsAndPersists()
         try tests.claudeSessionsCarryLastActive()
-        print("工作流、模型、项目设置、附件与 Markdown 229 项检查通过。")
+        print("工作流、模型、项目设置、附件与 Markdown 233 项检查通过。")
     }
 
     func routesApprovedTaskAndResult() async throws {
@@ -1518,6 +1522,80 @@ struct WorkflowTests {
         try check(ConversationSearch.matches(in: messages, query: "卡", text: \.text).count == 3)
     }
 
+    func globalSearchOptionsMatchCaseAndWholeWord() throws {
+        // 全局搜索选项：和对话内 ⌘F 同一口径，默认不区分大小写、包含匹配；
+        // 区分大小写时 "Card" 不命中 "card"；全词匹配时 "卡" 不命中 "卡片"；
+        // 四类结果（消息、卡片、附件、分支）都按同一口径算。
+        var project = RelayProject(name: "示例", directory: "/tmp")
+        let business = try require(project.business)
+        let developer = try require(project.roles.first { $0.kind == .developer })
+        addMessage("Card", to: business.id, in: &project)
+        addMessage("Cards", to: business.id, in: &project)
+        addMessage("a Card.", to: business.id, in: &project)
+        addMessage("card", to: business.id, in: &project)
+        addMessage("卡", to: business.id, in: &project)
+        addMessage("卡片", to: business.id, in: &project)
+        addMessage("卡。", to: business.id, in: &project)
+        let sensitive = GlobalSearch.Options(caseSensitive: true)
+        try check(GlobalSearch.search(in: project, query: "Card", options: sensitive).count == 3)
+        try check(GlobalSearch.search(in: project, query: "card", options: sensitive).count == 1)
+        let whole = GlobalSearch.Options(wholeWord: true)
+        try check(GlobalSearch.search(in: project, query: "Card", options: whole).map(\.message.text) == ["Card", "a Card.", "card"])
+        try check(GlobalSearch.search(in: project, query: "卡", options: whole).map(\.message.text) == ["卡", "卡。"])
+        let both = GlobalSearch.Options(caseSensitive: true, wholeWord: true)
+        try check(GlobalSearch.search(in: project, query: "Card", options: both).map(\.message.text) == ["Card", "a Card."])
+        // 默认行为不变：不区分大小写、包含匹配。
+        try check(GlobalSearch.search(in: project, query: "Card").count == 4)
+        try check(GlobalSearch.search(in: project, query: "卡").count == 3)
+        // 卡片：标题和口令都搜，区分大小写时只命中同大小写的。
+        project.cards = [
+            RelayCard(source: business.id, target: developer.id, title: "Card", brief: "大写标题"),
+            RelayCard(source: business.id, target: developer.id, title: "小写", brief: "card 在口令里"),
+        ]
+        try check(GlobalSearch.searchCards(in: project, query: "Card", options: sensitive).map(\.card.title) == ["Card"])
+        try check(GlobalSearch.searchCards(in: project, query: "card").count == 2)
+        // 附件：文件名区分大小写。
+        addMessageWithAttachment("图", name: "Card.png", to: business.id, in: &project)
+        addMessageWithAttachment("图", name: "card.png", to: developer.id, in: &project)
+        try check(GlobalSearch.searchAttachments(in: project, query: "Card", options: sensitive).map(\.attachment.name) == ["Card.png"])
+        try check(GlobalSearch.searchAttachments(in: project, query: "card").count == 2)
+        // 分支：备注里写 "Card"，区分大小写时小写 "card" 不命中。
+        if var role = project.role(business.id) {
+            role.note = "Card 备注"
+            project.roles.replaceByID(role)
+        }
+        try check(GlobalSearch.searchRoles(in: project, query: "Card", options: sensitive).count == 1)
+        try check(GlobalSearch.searchRoles(in: project, query: "card", options: sensitive).isEmpty)
+    }
+
+    func globalSearchHighlightAndSnippetRespectOptions() throws {
+        // 高亮分段和摘要按搜索选项算：区分大小写时只加粗同大小写的，
+        // 全词时只加粗独立成词的；摘要窗口也围着符合选项的命中截。
+        let sensitive = GlobalSearch.Options(caseSensitive: true)
+        let cased = GlobalSearch.highlightedSegments("Card card", query: "Card", options: sensitive)
+        try check(cased.count == 2)
+        try check(cased[0] == ("Card", true))
+        try check(cased[1] == (" card", false))
+        let whole = GlobalSearch.Options(wholeWord: true)
+        let worded = GlobalSearch.highlightedSegments("卡片 卡", query: "卡", options: whole)
+        try check(worded.count == 2)
+        try check(worded[0] == ("卡片 ", false))
+        try check(worded[1] == ("卡", true))
+        // 默认行为不变：不区分大小写、包含匹配，两处都加粗。
+        let plain = GlobalSearch.highlightedSegments("Card card", query: "Card")
+        try check(plain.count == 3)
+        try check(plain[0] == ("Card", true))
+        try check(plain[2] == ("card", true))
+        // 摘要：小写 "card" 在前、大写 "Card" 在 100 字后；默认围着第一处
+        // 截，区分大小写时围着大写那处截，前面补省略号。
+        let body = "card " + String(repeating: "x", count: 100) + " Card"
+        let message = RelayMessage(isUser: true, text: body)
+        try check(GlobalSearch.snippet(for: message, query: "Card").hasPrefix("card"))
+        let focused = GlobalSearch.snippet(for: message, query: "Card", options: sensitive)
+        try check(focused.hasPrefix("…"))
+        try check(focused.contains("Card"))
+    }
+
     func slashCommandsMatchAndExpand() throws {
         // 斜杠指令：行首或空白后的 / 才唤出，单词里的 / 不算；前缀匹配优先。
         let atStart = try require(SlashCommands.query(in: "/派", at: NSRange(location: 2, length: 0)))
@@ -2353,6 +2431,19 @@ struct WorkflowTests {
         try check(DayCollapse.toggle(collapsed, day: today, now: now) == collapsed)
     }
 
+    func dayCollapseCollapseAllExcludesToday() throws {
+        // 一键折起全部旧日子：今天以外的天全折起来，今天不能折；
+        // 只有今天时返回空，不折任何一天。
+        let calendar = Calendar.current
+        let now = try require(calendar.date(from: DateComponents(year: 2026, month: 12, day: 11, hour: 14, minute: 32)))
+        let yesterday = calendar.startOfDay(for: try require(calendar.date(byAdding: .day, value: -1, to: now)))
+        let twoDaysAgo = calendar.startOfDay(for: try require(calendar.date(byAdding: .day, value: -2, to: now)))
+        let today = calendar.startOfDay(for: now)
+        try check(DayCollapse.collapseAll([today, yesterday, twoDaysAgo], now: now) == [yesterday, twoDaysAgo])
+        try check(DayCollapse.collapseAll([today], now: now).isEmpty)
+        try check(DayCollapse.collapseAll([], now: now).isEmpty)
+    }
+
     func dayCollapseExpandsJumpTargetDay() throws {
         // 跳转、搜索或未读分隔线指到折起来的那天时自动展开：那天本来就
         // 展开着、或消息不在列表里时不动。
@@ -2407,6 +2498,8 @@ struct WorkflowTests {
         try check(targets.count == 2)
         try check(targets.map(\.label) == ["昨天", "今天"])
         try check(targets.map(\.messageID) == [first.id, third.id])
+        // 每天几条消息跟着入口走，菜单里写清“昨天 · 2 条”。
+        try check(targets.map(\.count) == [2, 1])
         try check(MessageDays.jumpTargets(for: []).isEmpty)
     }
 
@@ -3977,6 +4070,26 @@ struct WorkflowTests {
         try check(groups[1].cards.map(\.title) == ["乙的卡"])
         try check(PendingOverview.totalPending(in: [first, second, third]) == 3)
         try check(PendingOverview.totalPending(in: [third]) == 0)
+    }
+
+    func pendingOverviewGroupsOverdueOnly() throws {
+        // 待处理总览只看超期：只留待确认里放超过一天的卡；待确认的新卡
+        // 和已送达的旧卡都不进总览；默认不过滤，和以前一样。
+        let now = Date(timeIntervalSince1970: 1_700_000_000)
+        let old = now.addingTimeInterval(-2 * 24 * 60 * 60)
+        let recent = now.addingTimeInterval(-60 * 60)
+        let dev = UUID()
+        var project = RelayProject(name: "示例", directory: "/tmp")
+        project.cards = [
+            RelayCard(source: UUID(), target: dev, title: "超期的卡", brief: "放了两天", status: .pending, created: old),
+            RelayCard(source: UUID(), target: dev, title: "刚发的卡", brief: "一小时前", status: .pending, created: recent),
+            RelayCard(source: UUID(), target: dev, title: "已送达的旧卡", brief: "放了两天", status: .sent, created: old),
+        ]
+        let overdue = PendingOverview.groups(projects: [project], overdueOnly: true, now: now)
+        try check(overdue.count == 1)
+        try check(overdue.first?.cards.map(\.title) == ["超期的卡"])
+        try check(PendingOverview.groups(projects: [project]).count == 1)
+        try check(PendingOverview.groups(projects: [project]).first?.cards.count == 2)
     }
 
     func pendingOverviewSectionsGroupByTargetRole() throws {

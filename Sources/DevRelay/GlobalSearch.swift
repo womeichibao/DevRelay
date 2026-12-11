@@ -4,6 +4,55 @@ import Foundation
 //  不记得在哪个分支时就得一个个点开翻；全局搜索在整个项目里找，
 //  点一下结果就跳到那个分支的那条消息。匹配逻辑是纯函数，方便测试。
 enum GlobalSearch {
+    /// 搜索选项（VS Code / Xcode 的搜索选项思路）：搜代码标识符时 “Card”
+    /// 和 “card” 是两个东西，“卡” 不该命中 “卡片”；对话内 ⌘F 第三十三轮
+    /// 已经有了，全局搜索还是不区分大小写的包含匹配，这里补齐同一口径。
+    /// 两个开关都关着时和以前的行为一致。
+    struct Options: Equatable, Sendable {
+        /// 区分大小写：关着时 “Card” 也能找到 “card”。
+        var caseSensitive = false
+        /// 全词匹配：开着时只找独立成词的命中，“卡” 不命中 “卡片”。
+        var wholeWord = false
+    }
+
+    /// 一段正文是否命中查询：按搜索选项走 firstMatchRange（词字符定义和
+    /// ConversationSearch 一致：字母、数字、下划线）；空查询不命中。
+    static func matches(_ text: String, query: String, options: Options = Options()) -> Bool {
+        firstMatchRange(in: text, query: query, options: options) != nil
+    }
+
+    /// 命中处在正文里的范围：摘要取上下文、高亮分段都按这个范围算，
+    /// 和匹配口径一致（区分大小写时只找同大小写的，全词时只找独立成词的）。
+    /// 小写可能改变极少数非常规字符的长度（如土耳其语 İ），和第十八轮
+    /// 命中高亮同一个取舍：返回的范围直接用来切原文。
+    static func firstMatchRange(in text: String, query: String,
+                                options: Options = Options()) -> Range<String.Index>? {
+        let needle = query.trimmed
+        guard !needle.isEmpty else { return nil }
+        let hay = options.caseSensitive ? text : text.lowercased()
+        let target = options.caseSensitive ? needle : needle.lowercased()
+        var cursor = hay.startIndex
+        while let found = hay[cursor...].range(of: target) {
+            if options.wholeWord {
+                let beforeOK = found.lowerBound == hay.startIndex
+                    || !isWordCharacter(hay[hay.index(before: found.lowerBound)])
+                let afterOK = found.upperBound == hay.endIndex
+                    || !isWordCharacter(hay[found.upperBound])
+                guard beforeOK && afterOK else {
+                    cursor = hay.index(after: found.lowerBound)
+                    continue
+                }
+            }
+            return found
+        }
+        return nil
+    }
+
+    /// 词字符：字母、数字、下划线，和 ConversationSearch 同一条定义。
+    private static func isWordCharacter(_ character: Character) -> Bool {
+        character.isLetter || character.isNumber || character == "_"
+    }
+
     struct Hit: Identifiable, Sendable {
         let roleID: UUID
         let roleName: String
@@ -16,12 +65,12 @@ enum GlobalSearch {
 
     /// 按项目里的分支顺序、分支内按消息顺序返回命中。query 为空时返回空数组；
     /// 已归档的分支不搜，归档就是不想再被翻出来。
-    static func search(in project: RelayProject, query: String) -> [Hit] {
-        let needle = query.trimmed.lowercased()
+    static func search(in project: RelayProject, query: String, options: Options = Options()) -> [Hit] {
+        let needle = query.trimmed
         guard !needle.isEmpty else { return [] }
         var hits: [Hit] = []
         for role in project.roles where !role.archived {
-            for message in role.messages where searchableText(message).lowercased().contains(needle) {
+            for message in role.messages where matches(searchableText(message), query: query, options: options) {
                 hits.append(Hit(roleID: role.id, roleName: role.name,
                                 projectID: project.id, projectName: project.name, message: message))
             }
@@ -31,8 +80,8 @@ enum GlobalSearch {
 
     /// 跨项目搜：在全部项目里找，记得一句话、连哪个项目都不记得时也不用
     /// 一个个切过去翻；按项目顺序、项目内按分支顺序返回命中。
-    static func search(in projects: [RelayProject], query: String) -> [Hit] {
-        projects.flatMap { search(in: $0, query: query) }
+    static func search(in projects: [RelayProject], query: String, options: Options = Options()) -> [Hit] {
+        projects.flatMap { search(in: $0, query: query, options: options) }
     }
 
     /// 交接卡命中：点一下跳到接收分支、打开这张卡的详情页。卡片的
@@ -51,13 +100,14 @@ enum GlobalSearch {
     /// 按项目里的卡片顺序返回命中：标题、口令、验收条件和备注都搜；空查询返回空数组；
     /// 接收分支已归档的卡不搜，归档就是不想再被翻出来。备注是用户自己写的
     /// “为什么先不确认、要等谁”，只记得备注里写了什么时也要能找到这张卡。
-    static func searchCards(in project: RelayProject, query: String) -> [CardHit] {
-        let needle = query.trimmed.lowercased()
+    static func searchCards(in project: RelayProject, query: String, options: Options = Options()) -> [CardHit] {
+        let needle = query.trimmed
         guard !needle.isEmpty else { return [] }
         let archived = Set(project.roles.filter(\.archived).map(\.id))
         return project.cards.compactMap { card in
             guard !archived.contains(card.target),
-                  (card.title + "\n" + card.brief + "\n" + card.acceptance + "\n" + card.note).lowercased().contains(needle)
+                  matches(card.title + "\n" + card.brief + "\n" + card.acceptance + "\n" + card.note,
+                          query: query, options: options)
             else { return nil }
             return CardHit(card: card, targetID: card.target,
                            targetName: project.role(card.target)?.name ?? "已删除",
@@ -67,8 +117,8 @@ enum GlobalSearch {
     }
 
     /// 跨项目搜卡：按项目顺序返回命中，点一下切到那个项目、打开卡片详情。
-    static func searchCards(in projects: [RelayProject], query: String) -> [CardHit] {
-        projects.flatMap { searchCards(in: $0, query: query) }
+    static func searchCards(in projects: [RelayProject], query: String, options: Options = Options()) -> [CardHit] {
+        projects.flatMap { searchCards(in: $0, query: query, options: options) }
     }
 
     /// 分支命中：只记得分支是干嘛的、不记得叫什么时，按备注或模型找；
@@ -109,14 +159,14 @@ enum GlobalSearch {
     /// 含查询词就算命中，不区分大小写；空查询返回空数组；已归档的分支
     /// 不搜，归档就是不想再被翻出来。和侧边栏分支搜索同一条匹配口径。
     static func searchRoles(in project: RelayProject, query: String,
-                            runningIDs: Set<UUID> = []) -> [RoleHit] {
-        let needle = query.trimmed.lowercased()
+                            runningIDs: Set<UUID> = [], options: Options = Options()) -> [RoleHit] {
+        let needle = query.trimmed
         guard !needle.isEmpty else { return [] }
         return project.roles.filter { !$0.archived }.compactMap { role in
             let model = role.model.isEmpty ? role.provider.title : role.model
-            guard role.name.lowercased().contains(needle)
-                || model.lowercased().contains(needle)
-                || role.note.lowercased().contains(needle) else { return nil }
+            guard matches(role.name, query: query, options: options)
+                || matches(model, query: query, options: options)
+                || matches(role.note, query: query, options: options) else { return nil }
             return RoleHit(roleID: role.id, roleName: role.name, model: model,
                            note: role.note, projectID: project.id, projectName: project.name,
                            pending: project.pendingCardCount(for: role.id),
@@ -126,8 +176,8 @@ enum GlobalSearch {
 
     /// 跨项目搜分支：按项目顺序返回命中，点一下切到那个项目、打开分支。
     static func searchRoles(in projects: [RelayProject], query: String,
-                            runningIDs: Set<UUID> = []) -> [RoleHit] {
-        projects.flatMap { searchRoles(in: $0, query: query, runningIDs: runningIDs) }
+                            runningIDs: Set<UUID> = [], options: Options = Options()) -> [RoleHit] {
+        projects.flatMap { searchRoles(in: $0, query: query, runningIDs: runningIDs, options: options) }
     }
 
     /// 附件命中：点一下跳到它所在分支的那条消息。文件名是唯一能搜到的
@@ -177,14 +227,14 @@ enum GlobalSearch {
     /// 按项目里的分支顺序、分支内按消息顺序返回附件命中：文件名含查询词
     /// 就算命中，不区分大小写；空查询返回空数组；已归档的分支不搜，
     /// 归档就是不想再被翻出来。
-    static func searchAttachments(in project: RelayProject, query: String) -> [AttachmentHit] {
-        let needle = query.trimmed.lowercased()
+    static func searchAttachments(in project: RelayProject, query: String, options: Options = Options()) -> [AttachmentHit] {
+        let needle = query.trimmed
         guard !needle.isEmpty else { return [] }
         var hits: [AttachmentHit] = []
         for role in project.roles where !role.archived {
             for message in role.messages {
                 for attachment in message.attachments ?? []
-                    where attachment.name.lowercased().contains(needle) {
+                    where matches(attachment.name, query: query, options: options) {
                     hits.append(AttachmentHit(
                         attachment: attachment, messageID: message.id,
                         messageCreated: message.created, isUser: message.isUser,
@@ -198,8 +248,8 @@ enum GlobalSearch {
     }
 
     /// 跨项目搜附件：按项目顺序返回命中，点一下切到那个项目、跳到那条消息。
-    static func searchAttachments(in projects: [RelayProject], query: String) -> [AttachmentHit] {
-        projects.flatMap { searchAttachments(in: $0, query: query) }
+    static func searchAttachments(in projects: [RelayProject], query: String, options: Options = Options()) -> [AttachmentHit] {
+        projects.flatMap { searchAttachments(in: $0, query: query, options: options) }
     }
 
     /// 结果类型（Slack / Linear 的搜索类型筛选思路）：同句话在分支、卡片、
@@ -343,19 +393,34 @@ enum GlobalSearch {
     /// 的上下文还不够，命中词本身加粗才一眼看到为什么这条被搜出来；
     /// Markdown 渲染里做命中高亮成本高、容易把渲染弄乱，摘要是纯文本，
     /// 在这里分段加粗是安全的。返回 (文本, 是否命中) 的段，空查询或
-    /// 没有命中时整段都是未命中。
-    static func highlightedSegments(_ text: String, query: String) -> [(text: String, matched: Bool)] {
-        let needle = query.trimmed.lowercased()
+    /// 没有命中时整段都是未命中。分段按搜索选项算：区分大小写时只加粗
+    /// 同大小写的，全词时只加粗独立成词的，和匹配口径一致。
+    static func highlightedSegments(_ text: String, query: String,
+                                    options: Options = Options()) -> [(text: String, matched: Bool)] {
+        let needle = query.trimmed
         guard !needle.isEmpty, !text.isEmpty else { return [(text, false)] }
+        let hay = options.caseSensitive ? text : text.lowercased()
+        let target = options.caseSensitive ? needle : needle.lowercased()
         var segments: [(text: String, matched: Bool)] = []
         var cursor = text.startIndex
-        let lower = text.lowercased()
-        while let found = lower[cursor...].range(of: needle) {
+        var searchFrom = hay.startIndex
+        while let found = hay[searchFrom...].range(of: target) {
+            if options.wholeWord {
+                let beforeOK = found.lowerBound == hay.startIndex
+                    || !isWordCharacter(hay[hay.index(before: found.lowerBound)])
+                let afterOK = found.upperBound == hay.endIndex
+                    || !isWordCharacter(hay[found.upperBound])
+                guard beforeOK && afterOK else {
+                    searchFrom = hay.index(after: found.lowerBound)
+                    continue
+                }
+            }
             if found.lowerBound > cursor {
                 segments.append((String(text[cursor..<found.lowerBound]), false))
             }
             segments.append((String(text[found]), true))
             cursor = found.upperBound
+            searchFrom = found.upperBound
         }
         if cursor < text.endIndex {
             segments.append((String(text[cursor...]), false))
@@ -374,11 +439,12 @@ enum GlobalSearch {
     }
 
     /// 摘要：命中处前后各留一点上下文，太长截断，首尾补省略号；
-//  换行压成空格，一行放得下。
-    static func snippet(for message: RelayMessage, query: String, radius: Int = 40) -> String {
+//  换行压成空格，一行放得下。摘要窗口按搜索选项找命中处：区分大小写
+//  时只围着同大小写的命中截，全词时只围着独立成词的命中截。
+    static func snippet(for message: RelayMessage, query: String, radius: Int = 40,
+                        options: Options = Options()) -> String {
         let body = searchableText(message)
-        let needle = query.trimmed.lowercased()
-        guard let range = body.lowercased().range(of: needle) else { return body.capped(120) }
+        guard let range = firstMatchRange(in: body, query: query, options: options) else { return body.capped(120) }
         let start = body.index(range.lowerBound, offsetBy: -radius, limitedBy: body.startIndex) ?? body.startIndex
         let end = body.index(range.upperBound, offsetBy: radius, limitedBy: body.endIndex) ?? body.endIndex
         var snippet = String(body[start..<end])
