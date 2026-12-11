@@ -736,6 +736,17 @@ final class RelayStore {
         _ = update(project.id) { $0.cards.replaceByID(card) }
     }
 
+    /// 验收清单全选 / 全不选（Linear / GitHub 的清单全选思路）：验收项一多，
+    /// 交付明显通过时一项一项点太费事；已经全勾上时点一下全取消。
+    /// 没有清单项时什么都不做；和单项切换同一条路，进磁盘。
+    func setAllAcceptanceItems(cardID: UUID, checked: Bool) {
+        guard let project, var card = project.cards.first(where: { $0.id == cardID }) else { return }
+        let count = AcceptanceChecklist.items(from: card.acceptance, checked: []).count
+        guard count > 0 else { return }
+        card.checkedAcceptance = checked ? Array(0..<count) : []
+        _ = update(project.id) { $0.cards.replaceByID(card) }
+    }
+
     func resolveUncertainCard(_ id: UUID, delivered: Bool) {
         guard let project, var card = project.cards.first(where: { $0.id == id }),
               card.status == .uncertain || card.status == .failed else { return }

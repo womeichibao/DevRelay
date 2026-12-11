@@ -1091,6 +1091,19 @@ struct CardReviewSheet: View {
                     Text("\(items.filter(\.checked).count)/\(items.count) 已完成")
                         .font(.system(size: 11, weight: .medium))
                         .foregroundStyle(RelayPalette.muted)
+                    // 全选 / 全不选（Linear / GitHub 的清单全选思路）：验收项一多，
+                    // 交付明显通过时一项一项点太费事；全勾上了点一下全取消。
+                    Button(AcceptanceChecklist.allChecked(Set(card.checkedAcceptance), count: items.count)
+                        ? "全部取消" : "全部勾选") {
+                        store.setAllAcceptanceItems(
+                            cardID: card.id,
+                            checked: !AcceptanceChecklist.allChecked(Set(card.checkedAcceptance), count: items.count))
+                    }
+                    .buttonStyle(.borderless)
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(RelayPalette.accent)
+                    .accessibilityLabel(AcceptanceChecklist.allChecked(Set(card.checkedAcceptance), count: items.count)
+                        ? "取消全部勾选" : "全部勾选")
                 }
                 // 验收进度条（Linear / GitHub 的清单进度思路）：只写“2/3 已完成”
                 // 不够直观，一条细进度条扫一眼就知道这张卡离能确认还有多远。
@@ -2173,58 +2186,67 @@ struct PendingOverviewSheet: View {
                                             .foregroundStyle(RelayPalette.muted)
                                     }
                                     .padding(.horizontal, 4)
-                                    ForEach(group.cards) { card in
-                                        Button {
-                                            store.jumpToCard(card.id, in: group.project.id, to: card.target)
-                                        } label: {
-                                            VStack(alignment: .leading, spacing: 4) {
-                                                Text(card.title)
-                                                    .font(.system(size: 13, weight: .semibold))
-                                                    .foregroundStyle(RelayPalette.ink)
-                                                    .lineLimit(1)
-                                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                                Text(card.brief)
-                                                    .font(.system(size: 12))
-                                                    .foregroundStyle(RelayPalette.muted)
-                                                    .lineLimit(1)
-                                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                                HStack(spacing: 6) {
-                                                    CardRoute(
-                                                        source: group.project.role(card.source)?.name ?? "来源分支",
-                                                        target: group.project.role(card.target)?.name ?? "接收分支"
-                                                    )
-                                                    Text(RelayTime.agoString(from: card.created))
-                                                        .font(.system(size: 11))
-                                                        // 超一天的待确认卡用警告色：和交接面板的卡片行
-                                                        // 同一条线，在总览里一眼看到哪张被漏了最久。
-                                                        .foregroundStyle(CardOverdue.isOverdue(card)
-                                                            ? RelayPalette.warning : RelayPalette.muted)
+                                    // 按接收分支分段：同一项目里好几个分支都有卡等着审时，
+                                    // 混在一起分不清哪张是发给谁的，每段写“发给开发 · 2 张”。
+                                    ForEach(PendingOverview.sections(for: group)) { section in
+                                        Text("发给\(section.targetName) · \(section.cards.count) 张")
+                                            .font(.system(size: 11, weight: .semibold))
+                                            .foregroundStyle(RelayPalette.muted)
+                                            .padding(.horizontal, 4)
+                                            .padding(.top, 2)
+                                        ForEach(section.cards) { card in
+                                            Button {
+                                                store.jumpToCard(card.id, in: group.project.id, to: card.target)
+                                            } label: {
+                                                VStack(alignment: .leading, spacing: 4) {
+                                                    Text(card.title)
+                                                        .font(.system(size: 13, weight: .semibold))
+                                                        .foregroundStyle(RelayPalette.ink)
+                                                        .lineLimit(1)
+                                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                                    Text(card.brief)
+                                                        .font(.system(size: 12))
+                                                        .foregroundStyle(RelayPalette.muted)
+                                                        .lineLimit(1)
+                                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                                    HStack(spacing: 6) {
+                                                        CardRoute(
+                                                            source: group.project.role(card.source)?.name ?? "来源分支",
+                                                            target: group.project.role(card.target)?.name ?? "接收分支"
+                                                        )
+                                                        Text(RelayTime.agoString(from: card.created))
+                                                            .font(.system(size: 11))
+                                                            // 超一天的待确认卡用警告色：和交接面板的卡片行
+                                                            // 同一条线，在总览里一眼看到哪张被漏了最久。
+                                                            .foregroundStyle(CardOverdue.isOverdue(card)
+                                                                ? RelayPalette.warning : RelayPalette.muted)
+                                                    }
+                                                }
+                                                .padding(.horizontal, 12)
+                                                .padding(.vertical, 9)
+                                                .frame(maxWidth: .infinity, alignment: .leading)
+                                                .background(RelayPalette.paper.opacity(0.75),
+                                                            in: RoundedRectangle(cornerRadius: 10))
+                                            }
+                                            .buttonStyle(.plain)
+                                            .accessibilityLabel("打开\(card.title)")
+                                            // 右键快捷处理：同交接面板的卡片行，待确认卡在总览
+                                            // 里也能直接确认或撤销，不用先跳过去再点开详情。
+                                            .contextMenu {
+                                                Button("确认发送") { store.confirmCard(card.id) }
+                                                    .disabled(store.isRunning(card.target))
+                                                Button("撤销") { store.cancelCard(card.id) }
+                                                Button("复制口令") {
+                                                    _ = copyMessageText(RelayProtocol.delivery(
+                                                        card, project: group.project,
+                                                        nickname: group.project.role(card.target)?.name ?? "接收分支"))
                                                 }
                                             }
-                                            .padding(.horizontal, 12)
-                                            .padding(.vertical, 9)
-                                            .frame(maxWidth: .infinity, alignment: .leading)
-                                            .background(RelayPalette.paper.opacity(0.75),
-                                                        in: RoundedRectangle(cornerRadius: 10))
-                                        }
-                                        .buttonStyle(.plain)
-                                        .accessibilityLabel("打开\(card.title)")
-                                        // 右键快捷处理：同交接面板的卡片行，待确认卡在总览
-                                        // 里也能直接确认或撤销，不用先跳过去再点开详情。
-                                        .contextMenu {
-                                            Button("确认发送") { store.confirmCard(card.id) }
-                                                .disabled(store.isRunning(card.target))
-                                            Button("撤销") { store.cancelCard(card.id) }
-                                            Button("复制口令") {
-                                                _ = copyMessageText(RelayProtocol.delivery(
-                                                    card, project: group.project,
-                                                    nickname: group.project.role(card.target)?.name ?? "接收分支"))
-                                            }
-                                        }
                                     }
                                 }
                             }
                         }
+                    }
                     }
                     .frame(maxHeight: 380)
                 }

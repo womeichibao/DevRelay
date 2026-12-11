@@ -49,6 +49,19 @@ enum AcceptanceChecklist {
         return next
     }
 
+    /// 是否全部勾选：清单为空时为 false，免得空清单也显示“全部取消”；
+    /// 旧的勾选里超出清单范围的下标不算数，只看 0..<count 是不是都在里面。
+    static func allChecked(_ checked: Set<Int>, count: Int) -> Bool {
+        guard count > 0 else { return false }
+        return Set(0..<count).isSubset(of: checked)
+    }
+
+    /// 全选 / 全不选：还没全勾上时返回全部下标，全勾上了返回空集合；
+    /// 旧的勾选里超出清单范围的下标顺手丢掉。
+    static func toggledAll(_ checked: Set<Int>, count: Int) -> Set<Int> {
+        allChecked(checked, count: count) ? [] : Set(0..<count)
+    }
+
     /// 验收进度（Linear / GitHub 的任务清单进度思路）：已勾选占全部的比例，
     /// 0 到 1 之间；没有清单项时为 0，界面上不显示进度条。
     static func progress(items: [AcceptanceChecklistItem]) -> Double {
