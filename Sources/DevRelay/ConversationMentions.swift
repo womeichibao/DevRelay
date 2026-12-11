@@ -42,6 +42,17 @@ enum ConversationMentions {
         )))
     }
 
+    /// 输入框上方的一行提示：@ 了谁、发送后会请 AI 给谁生成待确认交接；
+    /// 口令一长就容易忘了 @ 的是谁，发送前看一眼，不用等 AI 建了卡才发现
+    /// 提错了人。没有 @ 提及时返回 nil，不显示。纯函数，方便测试。
+    static func targetSummary(for text: String, in project: RelayProject, excluding source: UUID) -> String? {
+        let targets = handoff(in: text, recipients: eligible(in: project, excluding: source)).targetIDs
+        guard !targets.isEmpty else { return nil }
+        let names = targets.compactMap { project.role($0)?.name }
+        guard !names.isEmpty else { return nil }
+        return "将请 AI 生成交接给：\(names.joined(separator: "、"))"
+    }
+
     private static func match(in text: String, from index: String.Index, recipients: [RelayRole])
         -> (role: RelayRole, range: Range<String.Index>)? {
         let nameStart = text.index(after: index)
