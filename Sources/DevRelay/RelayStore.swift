@@ -866,7 +866,8 @@ final class RelayStore {
     }
 
     @discardableResult
-    func send(_ message: String, from roleID: UUID? = nil, onDelivery: ((Bool) -> Void)? = nil) -> Bool {
+    func send(_ message: String, from roleID: UUID? = nil, quoteID: UUID? = nil,
+              onDelivery: ((Bool) -> Void)? = nil) -> Bool {
         guard let project, let role, roleID == nil || roleID == role.id,
               !role.archived else { return false }
         let message = message.trimmed
@@ -887,6 +888,7 @@ final class RelayStore {
                 let files = try saveAttachments(drafts)
                 let entry = QueuedMessage(text: message, files: files, handoffTargets: targets,
                                           handoffAttachments: handoff.targetIDs.isEmpty ? nil : attachments,
+                                          quoteID: quoteID,
                                           onDelivery: onDelivery)
                 guard let queue = SendQueue.enqueue(entry, into: queuedMessages[role.id] ?? []) else {
                     errorMessage = "排队已满（最多 \(SendQueue.maximumQueued) 条），等本轮结束再发。"
@@ -911,19 +913,21 @@ final class RelayStore {
                               }
                               onDelivery?(success)
                           },
-                          handoffTargets: targets, handoffAttachments: attachments)
+                          handoffTargets: targets, handoffAttachments: attachments, quoteID: quoteID)
                 return true
             }
 
             let resolved = try resolvedRole(role)
             let files = try saveAttachments(drafts)
-            startTurn(project: project, role: resolved, message: message, files: files, cardID: nil) { success in
-                if success {
-                    let sent = Set(drafts.map(\.id))
-                    self.attachmentDrafts[role.id]?.removeAll { sent.contains($0.id) }
-                }
-                onDelivery?(success)
-            }
+            startTurn(project: project, role: resolved, message: message, files: files, cardID: nil,
+                      onDelivery: { success in
+                          if success {
+                              let sent = Set(drafts.map(\.id))
+                              self.attachmentDrafts[role.id]?.removeAll { sent.contains($0.id) }
+                          }
+                          onDelivery?(success)
+                      },
+                      quoteID: quoteID)
             return true
         } catch {
             errorMessage = error.localizedDescription
@@ -957,7 +961,8 @@ final class RelayStore {
         queuedMessages[roleID] = rest.isEmpty ? nil : rest
         startTurn(project: project, role: role, message: next.text, files: next.files, cardID: nil,
                   onDelivery: next.onDelivery,
-                  handoffTargets: next.handoffTargets, handoffAttachments: next.handoffAttachments)
+                  handoffTargets: next.handoffTargets, handoffAttachments: next.handoffAttachments,
+                  quoteID: next.quoteID)
     }
 
     /// 全部标为已读（Slack / Telegram 的思路）：回来一看好几个分支都有未读角标，
@@ -1070,6 +1075,7 @@ final class RelayStore {
     private func startTurn(project: RelayProject, role: RelayRole, message: String, files: [RelayInputFile],
                            cardID: UUID?, onDelivery: ((Bool) -> Void)? = nil,
                            handoffTargets: [RelayRole] = [], handoffAttachments: [RelayAttachment]? = nil,
+                           quoteID: UUID? = nil,
                            appendUserMessage: Bool = true) {
         let request = message.isEmpty ? "请查看附件。" : message
         // 只记普通对话的口令：派单（有 cardID）和 @提及交接（有 handoffTargets）不记，
@@ -1103,7 +1109,8 @@ final class RelayStore {
         if appendUserMessage {
             _ = update(project.id) { current in
                 guard var bound = current.role(role.id) else { return }
-                bound.messages.append(RelayMessage(isUser: true, text: request, attachments: attachments))
+                bound.messages.append(RelayMessage(isUser: true, text: request, attachments: attachments,
+                                                   quoteID: quoteID))
                 current.roles.replaceByID(bound)
                 markReadIfSelected(role.id, in: &current)
             }

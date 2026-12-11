@@ -509,7 +509,7 @@ struct WorkspaceView: View {
             Button("取消", role: .cancel) { confirmDeleteRole = nil }
         } message: {
             if let id = confirmDeleteRole, let role = store.project?.role(id) {
-                Text("会删除「\(role.name)」的全部消息，并撤销它名下未完成的交接。已送达/已回传的记录会保留。")
+                Text("会删除「\(role.name)」的全部消息（共 \(role.messages.count) 条），并撤销它名下未完成的交接。已送达/已回传的记录会保留。")
             } else {
                 Text("会删除这个分支的全部消息，并撤销它名下未完成的交接。")
             }
@@ -1000,6 +1000,17 @@ private struct ConversationView: View {
     // 只滚到那条消息还不够，长对话里一眼找不到它；⌘F 的当前匹配有淡色底，
     // 跳过来的目标也一样给三秒淡色底，找得到再消失。
     @State private var jumpHighlightID: UUID?
+    // 正在引用的那条原文（Slack / ChatGPT 的引用回复思路）：引用块插进
+    // 输入框的同时记下原文 id，发送时一起存到新消息上，之后点“引用原文”
+    // 才能跳回去；ConversationView 按分支建，切分支就清掉。
+    @State private var quotedMessageID: UUID?
+
+    /// 正在引用的原文：只在当前对话里找得到时才算，翻页或清空对话后找
+    /// 不到就不显示引用条，发送时也不带引用 id，不指到一条不存在的消息。
+    private var quotedMessage: RelayMessage? {
+        guard let quotedMessageID else { return nil }
+        return messages.first { $0.id == quotedMessageID }
+    }
     @FocusState private var searchFocused: Bool
     // 只看收藏（Slack / ChatGPT 的星标筛选）：对话长了，好回复不用一页一页翻。
     @State private var showingStarredOnly = false
@@ -1358,7 +1369,7 @@ private struct ConversationView: View {
                                             AssistantMessage(role: role, message: message, reply: messageText(message),
                                                              retry: message.id == messages.last?.id && !store.isRunning(role.id)
                                                                 ? { store.retryLastTurn(for: role.id) } : nil,
-                                                             quote: { insertQuote($0) },
+                                                             quote: { insertQuote($0, messageID: $1) },
                                                              starred: message.starred,
                                                              toggleStar: { store.toggleStarred(messageID: message.id, for: role.id) },
                                                              turnDuration: message.id == messages.last?.id
@@ -1828,6 +1839,22 @@ private struct ConversationView: View {
     private func userMessage(_ message: RelayMessage) -> some View {
         let text = messageText(message)
         return VStack(alignment: .leading, spacing: 7) {
+            // 引用原文（Slack / ChatGPT 的引用回复思路）：这条消息是回哪句
+            // 的，点一下跳回原文那条，三秒高亮标出来；原文被筛选藏起来或
+            // 清空对话删掉了就跳不过去，不显示，免得点一下没反应。
+            if let quoteID = message.quoteID,
+               let quoted = displayedMessages.first(where: { $0.id == quoteID }) {
+                Button { store.jumpToMessage(quoteID, in: role.id) } label: {
+                    Label("引用原文「\(MessageQuote.stripLabel(messageText(quoted)))」",
+                          systemImage: "arrow.uturn.left")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(RelayPalette.paper.opacity(0.85))
+                        .lineLimit(1)
+                }
+                .buttonStyle(.borderless)
+                .help("跳到引用的那条原文")
+                .accessibilityLabel("跳到引用的原文")
+            }
             if !text.isEmpty {
                 FoldableMessage(source: text, inverted: true)
             }
@@ -1845,7 +1872,7 @@ private struct ConversationView: View {
                 .foregroundStyle(message.starred ? RelayPalette.accent : RelayPalette.paper.opacity(0.75))
                 .help(message.starred ? "取消收藏这条消息" : "收藏这条消息")
                 .accessibilityLabel(message.starred ? "取消收藏这条消息" : "收藏这条消息")
-                Button("引用") { insertQuote(messageText(message)) }
+                Button("引用") { insertQuote(messageText(message), messageID: message.id) }
                     .buttonStyle(.borderless)
                     .font(.system(size: 11, weight: .medium))
                     .foregroundStyle(RelayPalette.paper.opacity(0.75))
@@ -1879,7 +1906,7 @@ private struct ConversationView: View {
         // 右键一点就能复制、引用、收藏，不用先把鼠标挪到操作行上。
         .contextMenu {
             Button("复制文本") { _ = copyMessageText(text) }
-            Button("引用这条消息") { insertQuote(messageText(message)) }
+            Button("引用这条消息") { insertQuote(messageText(message), messageID: message.id) }
             // 编辑后重新发送（Slack / ChatGPT 的改口令思路）：口令里有个错别字
             // 或想换个说法，不用整条重敲，原文填回输入框改几个字就能发；
             // 只对纯文本消息开这个口，带附件的消息改了文字附件就丢了，先不给。
@@ -1924,7 +1951,7 @@ private struct ConversationView: View {
                 .foregroundStyle(message.starred ? RelayPalette.accent : RelayPalette.muted)
                 .help(message.starred ? "取消收藏这条消息" : "收藏这条消息")
                 .accessibilityLabel(message.starred ? "取消收藏这条消息" : "收藏这条消息")
-                Button("引用") { insertQuote(messageText(message)) }
+                Button("引用") { insertQuote(messageText(message), messageID: message.id) }
                     .buttonStyle(.borderless)
                     .font(.system(size: 11, weight: .medium))
                     .foregroundStyle(RelayPalette.accent)
@@ -1947,7 +1974,7 @@ private struct ConversationView: View {
         // 右键菜单：同用户消息，复制、引用、收藏都在右键里，不用先摸悬停按钮。
         .contextMenu {
             Button("复制文本") { _ = copyMessageText(messageText(message)) }
-            Button("引用这条消息") { insertQuote(messageText(message)) }
+            Button("引用这条消息") { insertQuote(messageText(message), messageID: message.id) }
             Button(message.starred ? "取消收藏" : "收藏消息") {
                 store.toggleStarred(messageID: message.id, for: role.id)
             }
@@ -2087,6 +2114,9 @@ private struct ConversationView: View {
                 queuedStrip
                     .padding(.horizontal, 11)
                     .padding(.top, 9)
+            }
+            if quotedMessage != nil {
+                quoteStrip
             }
             ZStack(alignment: .topLeading) {
                 if showingComposerPreview {
@@ -2482,12 +2512,43 @@ private struct ConversationView: View {
 
     /// 把一条消息引用进输入框（ChatGPT / Slack 的引用回复）：引用块插到光标处，
     /// 后面空一行接着写；引用文本过长时由 MessageQuote 截断，空文本不插入。
-    private func insertQuote(_ text: String) {
+    /// 同时记下原文 id：发送时存到新消息上，之后点“引用原文”跳回去；只记
+    /// 同一对话里的消息，清空对话或切分支后找不到了就不带。
+    private func insertQuote(_ text: String, messageID: UUID? = nil) {
         let quote = MessageQuote.quote(text)
         guard !quote.isEmpty else { return }
+        quotedMessageID = messageID
         let location = min(cursor?.location ?? prompt.utf16.count, prompt.utf16.count)
         let range = Range(NSRange(location: location, length: 0), in: prompt) ?? prompt.endIndex..<prompt.endIndex
         replaceInput(range, with: quote + "\n\n")
+    }
+
+    /// 输入框上方的引用条：正在引用哪句写在上面，点叉取消引用；只在原文
+    /// 还在当前对话里时显示，找不到了就不占地方、发送时也不带引用 id。
+    private var quoteStrip: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "text.quote")
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(RelayPalette.accent)
+                .accessibilityHidden(true)
+            if let quoted = quotedMessage {
+                Text("正在引用「\(MessageQuote.stripLabel(messageText(quoted)))」")
+                    .font(.system(size: 12))
+                    .foregroundStyle(RelayPalette.muted)
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 4)
+            Button { quotedMessageID = nil } label: {
+                Image(systemName: "xmark.circle.fill")
+                    .font(.system(size: 12))
+                    .foregroundStyle(RelayPalette.muted)
+            }
+            .buttonStyle(.plain)
+            .help("取消引用")
+            .accessibilityLabel("取消引用")
+        }
+        .padding(.horizontal, 11)
+        .padding(.top, 9)
     }
 
     private var attachmentDrafts: [AttachmentDraft] { store.attachmentDrafts[role.id] ?? [] }
@@ -2606,11 +2667,12 @@ private struct ConversationView: View {
         guard !sendingAttachments, attachmentLoads == 0,
               ModelAvailability.sendBlockedReason(for: role, catalog: store.modelCatalog) == nil else { return }
         let text = prompt
+        let quoteID = quotedMessage?.id
         if attachmentDrafts.isEmpty {
-            if store.send(prompt, from: role.id) { recordSentPrompt(text); clearPrompt() }
+            if store.send(prompt, from: role.id, quoteID: quoteID) { recordSentPrompt(text); clearPrompt() }
         } else {
             sendingAttachments = true
-            if !store.send(prompt, from: role.id, onDelivery: { success in
+            if !store.send(prompt, from: role.id, quoteID: quoteID, onDelivery: { success in
                 sendingAttachments = false
                 if success { recordSentPrompt(text); clearPrompt() }
             }) { sendingAttachments = false }
@@ -2630,6 +2692,7 @@ private struct ConversationView: View {
     private func clearPrompt() {
         prompt = ""
         cursor = NSRange(location: 0, length: 0)
+        quotedMessageID = nil
     }
 
     private func prepareHandoff() {
@@ -2700,8 +2763,9 @@ struct AssistantMessage: View {
     let message: RelayMessage
     let reply: String
     var retry: (() -> Void)? = nil
-    // 引用这条回复进输入框（ChatGPT / Slack 的引用回复）：由 ConversationView 插到光标处。
-    var quote: ((String) -> Void)? = nil
+    // 引用这条回复进输入框（ChatGPT / Slack 的引用回复）：由 ConversationView 插到光标处，
+    // 同时把这条回复的 id 传回去，发送时存到新消息上，之后点“引用原文”跳回来。
+    var quote: ((String, UUID) -> Void)? = nil
     // 收藏这条回复（Slack / ChatGPT 的星标）：已收藏的回复星标一直显示，没收藏的只在悬停或聚焦时显示。
     var starred: Bool = false
     var toggleStar: (() -> Void)? = nil
@@ -2783,7 +2847,7 @@ struct AssistantMessage: View {
                         .accessibilityLabel(starred ? "取消收藏这条回复" : "收藏这条回复")
                     }
                     if hovering || focused, let quote {
-                        Button { quote(reply) } label: {
+                        Button { quote(reply, message.id) } label: {
                             Label("引用回复", systemImage: "text.quote")
                                 .labelStyle(.iconOnly)
                                 .font(.system(size: 11, weight: .medium))
@@ -2822,7 +2886,7 @@ struct AssistantMessage: View {
             Button("复制 Markdown 原文") { _ = copyMessageText(reply) }
             Button("复制纯文本") { _ = copyMessageText(MessageCopy.plainText(from: reply)) }
             if let quote {
-                Button("引用回复") { quote(reply) }
+                Button("引用回复") { quote(reply, message.id) }
             }
             if let toggleStar {
                 Button(starred ? "取消收藏" : "收藏消息", action: toggleStar)

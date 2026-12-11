@@ -8,6 +8,7 @@ struct QueuedMessage {
     var files: [RelayInputFile]
     var handoffTargets: [RelayRole]
     var handoffAttachments: [RelayAttachment]? = nil
+    var quoteID: UUID? = nil
     var onDelivery: ((Bool) -> Void)? = nil
 }
 
