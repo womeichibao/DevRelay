@@ -27,6 +27,7 @@ enum KeyboardShortcuts {
         KeyboardShortcutItem(id: "new-project", keys: "⇧⌘N", action: "新建项目"),
         KeyboardShortcutItem(id: "focus-composer", keys: "⌘L", action: "聚焦输入框"),
         KeyboardShortcutItem(id: "toggle-handoff-pane", keys: "⌘⌥I", action: "隐藏/显示右侧交接面板"),
+        KeyboardShortcutItem(id: "toggle-sidebar", keys: "⌘B", action: "隐藏/显示侧边栏"),
         KeyboardShortcutItem(id: "scroll-top", keys: "⌘↑", action: "跳到对话顶部"),
         KeyboardShortcutItem(id: "scroll-bottom", keys: "⌘↓", action: "跳到对话底部"),
         KeyboardShortcutItem(id: "copy", keys: "⌘C", action: "复制获得焦点的 AI 回复"),

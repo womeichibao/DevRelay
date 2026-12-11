@@ -38,6 +38,11 @@ struct DevRelayApp: App {
                     .disabled(store.data.projects.count < 2)
             }
             CommandMenu("显示") {
+                // 隐藏/显示左侧边栏（VS Code / Slack 的侧边栏开关）：14 英寸屏幕上
+                // 对话区窄了就把侧边栏藏起来专心看对话，⌘K、⌘⌥←/→ 还能切项目；
+                // 偏好存在 UserDefaults。
+                Button(store.showSidebar ? "隐藏侧边栏" : "显示侧边栏") { store.toggleSidebar() }
+                    .keyboardShortcut("b", modifiers: .command)
                 // 隐藏/显示右侧交接面板（VS Code / Slack 的面板开关）：14 英寸屏幕上
                 // 对话区窄了就把面板藏起来，要审卡时再打开；偏好存在 UserDefaults。
                 Button(store.showHandoffPane ? "隐藏交接面板" : "显示交接面板") { store.toggleHandoffPane() }

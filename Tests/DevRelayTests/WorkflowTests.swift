@@ -70,6 +70,7 @@ struct WorkflowTests {
         try tests.branchAttachmentsCollectInOrder()
         try tests.recentRolesRecordAndLoad()
         try tests.messageDaysGroupsByDayAndLabels()
+        try tests.messageDaysJumpTargetsListDays()
         try tests.messageClockStringShowsTime()
         try tests.roleStatusRunningAwaitingIdle()
         try tests.cardFilterCountsPerStatus()
@@ -132,6 +133,7 @@ struct WorkflowTests {
         try tests.dataBackupRestoreRejectsInvalidData()
         try tests.backupImportReplacesProjectsAndRecoversSendingCards()
         try tests.globalSearchFindsAcrossProjects()
+        try tests.globalSearchFindsAttachmentsByFilename()
         try tests.globalSearchCardsAcrossProjects()
         try tests.jumpToMessageAcrossProjectsSwitchesProject()
         try tests.branchAttachmentMessageIDResolves()
@@ -144,6 +146,7 @@ struct WorkflowTests {
         try tests.attachmentSizeDecodesFromOldData()
         try tests.attachmentDraftRecordsSize()
         try tests.conversationExportHTMLStructuresPage()
+        try tests.conversationExportProjectMarkdown()
         try tests.cardNoteDecodesFromOldDataAndSaves()
         try tests.scrollShortcutsAreListed()
         try tests.roleConfigTextSummarizesSettings()
@@ -152,14 +155,16 @@ struct WorkflowTests {
         try tests.connectionTestSummaryFormatsLatency()
         try tests.deleteConnectionBlocksWhenInUseAndRemovesWhenFree()
         try tests.handoffPaneTogglePersistsInUserDefaults()
+        try tests.sidebarTogglePersistsInUserDefaults()
         try tests.turnLogKeepsOnlyRecentTen()
+        try tests.turnAttentionNudgesOnlyOnNewCompletion()
         try await tests.recentTurnsRecordSuccessAndFailure()
         try tests.modelMenuChoicesListCurrentProviderModels()
         try tests.modelMenuChoicesForCompatibleListsConnections()
         try tests.modelMenuSwitchModelUpdatesRole()
         try tests.clearAttachmentsRemovesAllDrafts()
         try await tests.quickActionCancelFailedCard()
-        print("工作流、模型、项目设置、附件与 Markdown 154 项检查通过。")
+        print("工作流、模型、项目设置、附件与 Markdown 159 项检查通过。")
     }
 
     func routesApprovedTaskAndResult() async throws {
@@ -1736,6 +1741,22 @@ struct WorkflowTests {
         try check(MessageDays.groups(for: []).isEmpty)
     }
 
+    func messageDaysJumpTargetsListDays() throws {
+        // 按日期跳转：每天一个入口，文案和分隔线一致，跳到那天第一条消息；
+        // 空对话没有入口。
+        let calendar = Calendar.current
+        let now = try require(calendar.date(from: DateComponents(year: 2026, month: 12, day: 11, hour: 14, minute: 32)))
+        let yesterday = try require(calendar.date(byAdding: .day, value: -1, to: now))
+        let first = RelayMessage(isUser: true, text: "昨天一", created: yesterday)
+        let second = RelayMessage(isUser: false, text: "昨天二", created: yesterday.addingTimeInterval(60))
+        let third = RelayMessage(isUser: true, text: "今天", created: now)
+        let targets = MessageDays.jumpTargets(for: [first, second, third], now: now)
+        try check(targets.count == 2)
+        try check(targets.map(\.label) == ["昨天", "今天"])
+        try check(targets.map(\.messageID) == [first.id, third.id])
+        try check(MessageDays.jumpTargets(for: []).isEmpty)
+    }
+
     func messageClockStringShowsTime() throws {
         // 消息时刻只显示时和分：14:32、09:05，不带日期，日期由分隔线承担。
         let afternoon = try require(Calendar.current.date(from: DateComponents(year: 2026, month: 12, day: 11, hour: 14, minute: 32)))
@@ -2068,6 +2089,7 @@ struct WorkflowTests {
         try check(items.contains { $0.keys == "⇧⌘N" && $0.action.contains("新建项目") })
         try check(items.contains { $0.keys == "⌘L" && $0.action.contains("聚焦输入框") })
         try check(items.contains { $0.keys == "⌘⌥I" && $0.action.contains("交接面板") })
+        try check(items.contains { $0.keys == "⌘B" && $0.action.contains("侧边栏") })
     }
 
     func projectAdjacentIndexWrapsAround() throws {
@@ -3241,9 +3263,68 @@ struct WorkflowTests {
         try check(draft.attachment.size == 100)
     }
 
-    private func addMessage(_ text: String, to roleID: UUID, in project: inout RelayProject, isUser: Bool = true) {
+    func globalSearchFindsAttachmentsByFilename() throws {
+        // 全局搜索搜附件：只记得文件名、不记得在哪个分支时也能找到；
+        // 按分支顺序返回，文件名不区分大小写；已归档的分支不搜；
+        // 空查询不返回；跨项目也能搜。
+        var project = RelayProject(name: "示例", directory: "/tmp")
+        let business = try require(project.business)
+        let developer = try require(project.roles.first { $0.kind == .developer })
+        addMessage("需求说明", to: business.id, in: &project)
+        addMessageWithAttachment("接口文档.pdf", name: "登录接口.PDF", to: developer.id, in: &project)
+        addMessageWithAttachment("截图", name: "登录页.png", to: business.id, in: &project, isUser: false)
+        var hits = GlobalSearch.searchAttachments(in: project, query: "登录")
+        try check(hits.map(\.attachment.name) == ["登录接口.PDF", "登录页.png"])
+        try check(hits.map(\.roleID) == [developer.id, business.id])
+        try check(hits.map(\.projectName) == ["示例", "示例"])
+        try check(hits.first?.isUser == true)
+        try check(GlobalSearch.searchAttachments(in: project, query: "PDF").count == 1)
+        try check(GlobalSearch.searchAttachments(in: project, query: "").isEmpty)
+        try check(GlobalSearch.searchAttachments(in: project, query: "不存在").isEmpty)
+        var archivedDeveloper = developer
+        archivedDeveloper.archived = true
+        project.roles.replaceByID(archivedDeveloper)
+        hits = GlobalSearch.searchAttachments(in: project, query: "登录")
+        try check(hits.map(\.attachment.name) == ["登录页.png"])
+        var other = RelayProject(name: "另一项目", directory: "/tmp/other")
+        let otherBusiness = try require(other.business)
+        addMessageWithAttachment("补充", name: "登录流程.docx", to: otherBusiness.id, in: &other)
+        let cross = GlobalSearch.searchAttachments(in: [project, other], query: "登录")
+        try check(cross.map(\.attachment.name) == ["登录页.png", "登录流程.docx"])
+        try check(cross.last?.projectName == "另一项目")
+    }
+
+    func conversationExportProjectMarkdown() throws {
+        // 导出整个项目：项目名、工作目录打头，全部支按分支分节；
+        // 用户消息去掉 “[DevRelay 角色]” 前缀只留真正请求，AI 回复
+        // 去掉交接块；交接卡跟在各自的分支后面；已归档的分支标出来。
+        var project = RelayProject(name: "示例项目", directory: "/tmp/示例")
+        let business = try require(project.business)
+        let developer = try require(project.roles.first { $0.kind == .developer })
+        addMessage("[DevRelay 角色]\n开发\n[本轮请求]\n真正请求是登录", to: business.id, in: &project)
+        addMessageWithAttachment("已核对。", name: "截图.png", to: developer.id, in: &project, isUser: false)
+        project.cards.append(RelayCard(source: business.id, target: developer.id,
+                                       title: "落地登录", brief: "实现登录表单"))
+        var archivedDeveloper = developer
+        archivedDeveloper.archived = true
+        project.roles.replaceByID(archivedDeveloper)
+        let text = ConversationExport.projectMarkdown(project: project)
+        try check(text.contains("# 示例项目"))
+        try check(text.contains("工作目录：/tmp/示例"))
+        try check(text.contains("## 主业务"))
+        try check(text.contains("## 开发（已归档）"))
+        try check(text.contains("真正请求是登录"))
+        try check(!text.contains("[DevRelay 角色]"))
+        try check(text.contains("已核对。"))
+        try check(text.contains("附件：截图.png"))
+        try check(text.contains("落地登录"))
+    }
+
+    private func addMessageWithAttachment(_ text: String, name: String, to roleID: UUID,
+                                          in project: inout RelayProject, isUser: Bool = true) {
         guard var role = project.role(roleID) else { return }
-        role.messages.append(RelayMessage(isUser: isUser, text: text))
+        role.messages.append(RelayMessage(isUser: isUser, text: text,
+                                          attachments: [RelayAttachment(name: name, isImage: name.hasSuffix(".png"))]))
         project.roles.replaceByID(role)
     }
 
@@ -3415,6 +3496,33 @@ struct WorkflowTests {
         try check(HandoffPaneVisibility.load() == false)
         let reopened = RelayStore(dataURL: storage) { _, _, _, _, _ in AgentReply(text: "已核对。") }
         try check(reopened.showHandoffPane == false)
+    }
+
+    func sidebarTogglePersistsInUserDefaults() throws {
+        // 侧边栏显隐：和交接面板同一套做法，默认显示，toggle 后写进
+        // UserDefaults，重启后读回来还是藏着。
+        defer { UserDefaults.standard.removeObject(forKey: SidebarVisibility.defaultsKey) }
+        UserDefaults.standard.removeObject(forKey: SidebarVisibility.defaultsKey)
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let storage = directory.appending(path: "local.json")
+        let store = RelayStore(dataURL: storage) { _, _, _, _, _ in AgentReply(text: "已核对。") }
+        try check(store.showSidebar == true)
+        store.toggleSidebar()
+        try check(store.showSidebar == false)
+        try check(SidebarVisibility.load() == false)
+        let reopened = RelayStore(dataURL: storage) { _, _, _, _, _ in AgentReply(text: "已核对。") }
+        try check(reopened.showSidebar == false)
+    }
+
+    func turnAttentionNudgesOnlyOnNewCompletion() throws {
+        // 轮次完成提醒：只有“多了一条新记录”且应用不在前台时才提醒；
+        // 应用在前台不用提醒，新一轮开始清掉旧记录时也不提醒。
+        try check(TurnAttention.shouldNudge(oldCount: 0, newCount: 1, appActive: false) == true)
+        try check(TurnAttention.shouldNudge(oldCount: 1, newCount: 2, appActive: false) == true)
+        try check(TurnAttention.shouldNudge(oldCount: 0, newCount: 1, appActive: true) == false)
+        try check(TurnAttention.shouldNudge(oldCount: 1, newCount: 1, appActive: false) == false)
+        try check(TurnAttention.shouldNudge(oldCount: 1, newCount: 0, appActive: false) == false)
     }
 
     func turnLogKeepsOnlyRecentTen() throws {
