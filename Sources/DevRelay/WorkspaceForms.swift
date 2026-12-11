@@ -1447,7 +1447,7 @@ struct AttachmentsSheet: View {
         return Group {
             if entry.attachment.isImage {
                 Button { previewID = entry.attachment.id } label: {
-                    rowContent(entry)
+                    rowContent(entry, url: url)
                 }
                 .buttonStyle(.plain)
                 .help("预览 \(entry.attachment.name)")
@@ -1473,7 +1473,7 @@ struct AttachmentsSheet: View {
                         return
                     }
                 } label: {
-                    rowContent(entry)
+                    rowContent(entry, url: url)
                 }
                 .buttonStyle(.plain)
                 .help("打开 \(entry.attachment.name)")
@@ -1498,14 +1498,12 @@ struct AttachmentsSheet: View {
         }
     }
 
-    private func rowContent(_ entry: BranchAttachmentEntry) -> some View {
+    private func rowContent(_ entry: BranchAttachmentEntry, url: URL?) -> some View {
         HStack(spacing: 10) {
-            Image(systemName: entry.attachment.isImage ? "photo" : "doc")
-                .font(.system(size: 13, weight: .medium))
-                .foregroundStyle(RelayPalette.muted)
-                .frame(width: 30, height: 24)
-                .background(RelayPalette.slip, in: RoundedRectangle(cornerRadius: 4))
-                .accessibilityHidden(true)
+            // 图片行先看缩略图：截图一多，只看名字分不清哪张是哪张，缩略图
+            // 一眼认出来；和已发附件条同一份 AttachmentThumbnail，读不到
+            // 文件时回退到通用图标。
+            AttachmentThumbnail(attachment: entry.attachment, url: url)
             VStack(alignment: .leading, spacing: 2) {
                 Text(entry.attachment.name)
                     .font(.system(size: 13, weight: .medium))
@@ -1885,6 +1883,13 @@ struct GlobalSearchSheet: View {
                                             .font(.system(size: 12))
                                             .foregroundStyle(RelayPalette.ink)
                                             .lineLimit(2)
+                                            .frame(maxWidth: .infinity, alignment: .leading)
+                                        // 消息摘要：同名文件好几个时，只看名字分不清是为哪句话发的，
+                                        // 看一眼摘要才知道，不用点进去再翻上下文。
+                                        Text(hit.snippet)
+                                            .font(.system(size: 11))
+                                            .foregroundStyle(RelayPalette.muted)
+                                            .lineLimit(1)
                                             .frame(maxWidth: .infinity, alignment: .leading)
                                         // 文件大小：搜到同名文件时一眼看出是哪个，旧数据没有大小时不显示。
                                         if let size = hit.attachment.size {
