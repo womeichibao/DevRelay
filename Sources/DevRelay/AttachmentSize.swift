@@ -8,4 +8,14 @@ enum AttachmentSize {
         if bytes < 1024 * 1024 { return "\(bytes / 1024) KB" }
         return String(format: "%.1f MB", Double(bytes) / Double(1024 * 1024))
     }
+
+    /// 草稿附件总计：N 个附件、共 X MB / 40 MB；快到上限时调用方用警告色。
+    static func draftSummary(count: Int, totalBytes: Int) -> String {
+        "\(count) 个附件 · 共 \(string(bytes: totalBytes)) / \(string(bytes: AttachmentDraft.maximumTotalSize))"
+    }
+
+    /// 快到上限：合计达到上限的 80% 就提醒，别等到发送时才报 40 MB 的错。
+    static func isNearLimit(totalBytes: Int, limit: Int = AttachmentDraft.maximumTotalSize) -> Bool {
+        totalBytes >= limit * 4 / 5
+    }
 }
