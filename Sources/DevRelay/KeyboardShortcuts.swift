@@ -23,6 +23,8 @@ enum KeyboardShortcuts {
         KeyboardShortcutItem(id: "newline", keys: "Ctrl+回车", action: "换行"),
         KeyboardShortcutItem(id: "send-command", keys: "⌘+回车", action: "发送消息"),
         KeyboardShortcutItem(id: "cancel-turn", keys: "⌘.", action: "停止当前轮次"),
+        KeyboardShortcutItem(id: "new-role", keys: "⌘N", action: "新建对话分支"),
+        KeyboardShortcutItem(id: "new-project", keys: "⇧⌘N", action: "新建项目"),
         KeyboardShortcutItem(id: "copy", keys: "⌘C", action: "复制获得焦点的 AI 回复"),
         KeyboardShortcutItem(id: "escape", keys: "Esc", action: "关闭搜索或建议列表"),
         KeyboardShortcutItem(id: "next-model", keys: "⌘⌥M", action: "切换到下一个模型"),

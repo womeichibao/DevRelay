@@ -16,6 +16,9 @@ struct DevRelayApp: App {
         .defaultSize(width: 1220, height: 780)
         .commands {
             CommandMenu("文件") {
+                Button("新建项目…") { store.showNewProject = true }
+                    .keyboardShortcut("n", modifiers: [.command, .shift])
+                Divider()
                 Button("导出数据备份…") { exportBackup() }
                 Button("从备份恢复…") { importBackup() }
             }
@@ -35,6 +38,12 @@ struct DevRelayApp: App {
                     .disabled(store.data.projects.count < 2)
             }
             CommandMenu("对话") {
+                // 新建对话分支（Raycast / Linear 的键盘建分支）：不用摸到侧边栏
+                // 点加号，⌘N 直接开表单；没有项目时禁用。
+                Button("新建对话分支…") { store.showNewRole = true }
+                    .keyboardShortcut("n", modifiers: .command)
+                    .disabled(store.data.projects.isEmpty)
+                Divider()
                 // 停止当前轮次（macOS 里 ⌘. 是通用的“取消”）：轮次跑太久时
                 // 键盘上直接停，不用摸到鼠标点“停止”。
                 Button("停止当前轮次") { store.cancelCurrentTurn() }
