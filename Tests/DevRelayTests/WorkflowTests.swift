@@ -45,6 +45,7 @@ struct WorkflowTests {
         try tests.cardFilterAppliesStatusTargetQuery()
         try tests.conversationExportMarkdown()
         try tests.conversationExportIncludesAnswerModel()
+        try tests.conversationExportIncludesRoleNote()
         try tests.codeBlockFileSuggestedFilename()
         try tests.exportStarredMessagesOnly()
         try tests.mentionTargetSummaryListsRecipients()
@@ -78,6 +79,7 @@ struct WorkflowTests {
         try tests.messageDaysGroupsByDayAndLabels()
         try tests.messageDaysJumpTargetsListDays()
         try tests.messageClockStringShowsTime()
+        try tests.messageFullTimeStringShowsDateAndTime()
         try tests.roleStatusRunningAwaitingIdle()
         try tests.cardFilterCountsPerStatus()
         try tests.messageSpeakerFilterApplies()
@@ -131,6 +133,7 @@ struct WorkflowTests {
         try tests.cardOverdueOldestDaysForRole()
         try tests.selectedRoleRestoresAfterRestart()
         try tests.globalSearchFindsCards()
+        try tests.globalSearchFindsCardsByNote()
         try tests.jumpToCardSelectsTargetAndClosesSearch()
         try tests.conversationExportIncludesAttachmentList()
         try tests.modelAvailabilityWarnsWhenDisabledOrRemoved()
@@ -144,6 +147,7 @@ struct WorkflowTests {
         try tests.backupImportReplacesProjectsAndRecoversSendingCards()
         try tests.globalSearchFindsAcrossProjects()
         try tests.globalSearchFindsAttachmentsByFilename()
+        try tests.globalSearchAttachmentHitShowsSnippet()
         try tests.globalSearchCardsAcrossProjects()
         try tests.jumpToMessageAcrossProjectsSwitchesProject()
         try tests.branchAttachmentMessageIDResolves()
@@ -184,7 +188,7 @@ struct WorkflowTests {
         try tests.roleLastMessageAgoText()
         try tests.globalSearchSortsNewestFirst()
         try tests.claudeSessionsCarryLastActive()
-        print("工作流、模型、项目设置、附件与 Markdown 179 项检查通过。")
+        print("工作流、模型、项目设置、附件与 Markdown 183 项检查通过。")
     }
 
     func routesApprovedTaskAndResult() async throws {
@@ -1499,6 +1503,41 @@ struct WorkflowTests {
         try check(whole.contains(" · 模型：gpt-5\n"))
     }
 
+    func conversationExportIncludesRoleNote() throws {
+        // 导出对话带分支备注：分支备注是“一句话说明这个分支负责什么”，
+        // 导出发给别人复盘时，备注跟着文件走，不用另写说明；没写备注时不写这行。
+        let project = RelayProject(name: "示例", directory: "/tmp")
+        var role = try require(project.business)
+        role.note = "  只维护主 PRD，不写代码  "
+        let messages = [RelayMessage(isUser: true, text: "核对退款规则")]
+        let markdown = ConversationExport.markdown(projectName: project.name, role: role,
+                                                   messages: messages, displayText: \.text)
+        try check(markdown.contains("分支备注：只维护主 PRD，不写代码\n"))
+        let text = ConversationExport.plainText(projectName: project.name, role: role,
+                                                messages: messages, displayText: \.text)
+        try check(text.contains("分支备注：只维护主 PRD，不写代码\n"))
+        let html = ConversationExport.html(projectName: project.name, role: role,
+                                           messages: messages, displayText: \.text)
+        try check(html.contains("分支备注：只维护主 PRD，不写代码"))
+        let json = ConversationExport.json(projectName: project.name, role: role,
+                                           messages: messages, displayText: \.text)
+        try check(json.contains("\"note\" : \"只维护主 PRD，不写代码\""))
+
+        var plainRole = try require(project.business)
+        plainRole.note = ""
+        let plainMarkdown = ConversationExport.markdown(projectName: project.name, role: plainRole,
+                                                        messages: messages, displayText: \.text)
+        try check(!plainMarkdown.contains("分支备注"))
+        try check(plainMarkdown.hasPrefix("# 示例 — 主业务\n\n模型：Codex\n"))
+
+        var projectWithNote = RelayProject(name: "示例", directory: "/tmp")
+        var business = try require(projectWithNote.business)
+        business.note = "只维护主 PRD，不写代码"
+        projectWithNote.roles.replaceByID(business)
+        let whole = ConversationExport.projectMarkdown(project: projectWithNote)
+        try check(whole.contains("## 主业务\n\n模型：Codex\n分支备注：只维护主 PRD，不写代码\n"))
+    }
+
     func codeBlockFileSuggestedFilename() throws {
         // 代码块保存为文件：后缀按语言栏里的语言定，大小写和版本号不影响；
         // 不认识的语言和没写语言的都存成 .txt，不猜错后缀。
@@ -1966,6 +2005,15 @@ struct WorkflowTests {
         try check(RelayTime.clockString(from: afternoon) == "14:32")
         let morning = try require(Calendar.current.date(from: DateComponents(year: 2026, month: 12, day: 11, hour: 9, minute: 5)))
         try check(RelayTime.clockString(from: morning) == "09:05")
+    }
+
+    func messageFullTimeStringShowsDateAndTime() throws {
+        // 时刻悬停显示完整日期时间：只看“14:32”不知道是哪一天，往前翻几天前
+        // 的消息时鼠标停在时刻上看一眼就知道，不用再去找日期分隔线。
+        let afternoon = try require(Calendar.current.date(from: DateComponents(year: 2026, month: 12, day: 11, hour: 14, minute: 32)))
+        try check(RelayTime.fullString(from: afternoon) == "2026年12月11日 14:32")
+        let morning = try require(Calendar.current.date(from: DateComponents(year: 2026, month: 1, day: 5, hour: 9, minute: 5)))
+        try check(RelayTime.fullString(from: morning) == "2026年1月5日 09:05")
     }
 
     func roleStatusRunningAwaitingIdle() throws {
@@ -3091,6 +3139,21 @@ struct WorkflowTests {
         try check(GlobalSearch.searchCards(in: project, query: "登录").isEmpty)
     }
 
+    func globalSearchFindsCardsByNote() throws {
+        // 全局搜索搜卡片备注：备注是用户自己写的“为什么先不确认、要等谁”，
+        // 只记得备注里写了什么时也要能找到这张卡；标题、口令、验收照常搜。
+        var project = RelayProject(name: "示例", directory: "/tmp")
+        let business = try require(project.business)
+        let developer = try require(project.roles.first { $0.kind == .developer })
+        project.cards = [RelayCard(source: business.id, target: developer.id,
+                                   title: "实现登录", brief: "按 PRD 做登录表单", acceptance: "能登录",
+                                   note: "等老父亲确认后再发")]
+        try check(GlobalSearch.searchCards(in: project, query: "老父亲").count == 1)
+        try check(GlobalSearch.searchCards(in: project, query: "等老父亲确认").first?.card.title == "实现登录")
+        try check(GlobalSearch.searchCards(in: project, query: "登录").count == 1)
+        try check(GlobalSearch.searchCards(in: project, query: "不存在").isEmpty)
+    }
+
     func jumpToCardSelectsTargetAndClosesSearch() throws {
         // 全局搜索跳到交接卡：先切到接收分支，记下要打开的卡，再关掉搜索面板；
         // 卡片详情由工作台在面板关掉后弹出来。
@@ -3676,6 +3739,25 @@ struct WorkflowTests {
         let cross = GlobalSearch.searchAttachments(in: [project, other], query: "登录")
         try check(cross.map(\.attachment.name) == ["登录页.png", "登录流程.docx"])
         try check(cross.last?.projectName == "另一项目")
+    }
+
+    func globalSearchAttachmentHitShowsSnippet() throws {
+        // 全局搜索附件结果显示消息摘要：同名文件好几个时，只看名字分不清
+        // 是为哪句话发的，看一眼摘要才知道；超长首行截断加省略号，没有
+        // 正文的消息写“用户消息”/“AI 回复”。
+        var project = RelayProject(name: "示例", directory: "/tmp")
+        let business = try require(project.business)
+        let developer = try require(project.roles.first { $0.kind == .developer })
+        addMessageWithAttachment("登录接口文档第一行\n第二行说明", name: "登录接口.PDF", to: developer.id, in: &project)
+        addMessageWithAttachment("", name: "空消息.png", to: business.id, in: &project, isUser: false)
+        addMessageWithAttachment(String(repeating: "长", count: 50), name: "长说明.txt", to: developer.id, in: &project)
+        let hits = GlobalSearch.searchAttachments(in: project, query: "登录")
+        try check(hits.first?.snippet == "登录接口文档第一行")
+        let empty = GlobalSearch.searchAttachments(in: project, query: "空消息")
+        try check(empty.first?.snippet == "AI 回复")
+        let long = GlobalSearch.searchAttachments(in: project, query: "长说明")
+        try check(long.first?.snippet.count == 41)
+        try check(long.first?.snippet.hasSuffix("…") == true)
     }
 
     func globalSearchSortsNewestFirst() throws {

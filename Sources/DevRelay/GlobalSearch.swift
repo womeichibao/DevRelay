@@ -36,7 +36,7 @@ enum GlobalSearch {
     }
 
     /// 交接卡命中：点一下跳到接收分支、打开这张卡的详情页。卡片的
-    /// 标题和口令都搜，状态和路由一起显示，点开前就知道是哪张卡。
+    /// 标题、口令、验收条件和备注都搜，状态和路由一起显示，点开前就知道是哪张卡。
     struct CardHit: Identifiable, Sendable {
         let card: RelayCard
         let targetID: UUID
@@ -48,15 +48,16 @@ enum GlobalSearch {
         var id: UUID { card.id }
     }
 
-    /// 按项目里的卡片顺序返回命中：标题、口令、验收条件都搜；空查询返回空数组；
-    /// 接收分支已归档的卡不搜，归档就是不想再被翻出来。
+    /// 按项目里的卡片顺序返回命中：标题、口令、验收条件和备注都搜；空查询返回空数组；
+    /// 接收分支已归档的卡不搜，归档就是不想再被翻出来。备注是用户自己写的
+    /// “为什么先不确认、要等谁”，只记得备注里写了什么时也要能找到这张卡。
     static func searchCards(in project: RelayProject, query: String) -> [CardHit] {
         let needle = query.trimmed.lowercased()
         guard !needle.isEmpty else { return [] }
         let archived = Set(project.roles.filter(\.archived).map(\.id))
         return project.cards.compactMap { card in
             guard !archived.contains(card.target),
-                  (card.title + "\n" + card.brief + "\n" + card.acceptance).lowercased().contains(needle)
+                  (card.title + "\n" + card.brief + "\n" + card.acceptance + "\n" + card.note).lowercased().contains(needle)
             else { return nil }
             return CardHit(card: card, targetID: card.target,
                            targetName: project.role(card.target)?.name ?? "已删除",
@@ -81,8 +82,37 @@ enum GlobalSearch {
         let roleName: String
         let projectID: UUID
         let projectName: String
+        /// 附件所在消息的首行摘要：同名文件好几个时，只看名字分不清是为
+        /// 哪句话发的，看摘要才知道。
+        let snippet: String
 
         var id: UUID { attachment.id }
+
+        /// 显式写出 memberwise 初始化：只加 snippet 一个带默认值的字段时，
+        /// 合成的 memberwise 初始化在 CI 上可能不认这个参数（第二十八轮的
+        /// QuickSwitchItem 就是这么红的），显式写出来最稳。
+        init(attachment: RelayAttachment, messageID: UUID, messageCreated: Date, isUser: Bool,
+             roleID: UUID, roleName: String, projectID: UUID, projectName: String,
+             snippet: String = "") {
+            self.attachment = attachment
+            self.messageID = messageID
+            self.messageCreated = messageCreated
+            self.isUser = isUser
+            self.roleID = roleID
+            self.roleName = roleName
+            self.projectID = projectID
+            self.projectName = projectName
+            self.snippet = snippet
+        }
+    }
+
+    /// 附件命中行的消息摘要：取那条消息的首行（最多 40 字），和附件一览的
+    /// 摘要同一条线；用户消息去掉 “[DevRelay 角色]” 前缀、只留真正请求；
+    /// 没有正文的消息写“用户消息”/“AI 回复”，不留空。
+    static func snippet(for message: RelayMessage) -> String {
+        let firstLine = searchableText(message).components(separatedBy: .newlines)
+            .map(\.trimmed).first { !$0.isEmpty } ?? ""
+        return firstLine.isEmpty ? (message.isUser ? "用户消息" : "AI 回复") : firstLine.capped(40)
     }
 
     /// 按项目里的分支顺序、分支内按消息顺序返回附件命中：文件名含查询词
@@ -100,7 +130,8 @@ enum GlobalSearch {
                         attachment: attachment, messageID: message.id,
                         messageCreated: message.created, isUser: message.isUser,
                         roleID: role.id, roleName: role.name,
-                        projectID: project.id, projectName: project.name))
+                        projectID: project.id, projectName: project.name,
+                        snippet: snippet(for: message)))
                 }
             }
         }
