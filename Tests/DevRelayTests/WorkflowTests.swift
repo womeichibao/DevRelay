@@ -69,7 +69,13 @@ struct WorkflowTests {
         try tests.cardFilterCountsPerStatus()
         try tests.messageSpeakerFilterApplies()
         try tests.projectNoteIsSavedWithProject()
-        print("工作流、模型、项目设置、附件与 Markdown 64 项检查通过。")
+        try tests.messageFoldNeedsFoldAndPreview()
+        try tests.messageFoldPreviewHardCutsLongParagraph()
+        try tests.messageFoldPreviewClosesCodeFence()
+        try tests.cardOverdueCountsPendingOlderThanADay()
+        try tests.cardGroupingGroupsByTargetInOrder()
+        try tests.conversationStartersForEachRole()
+        print("工作流、模型、项目设置、附件与 Markdown 70 项检查通过。")
     }
 
     func routesApprovedTaskAndResult() async throws {
@@ -1490,6 +1496,81 @@ struct WorkflowTests {
         let legacy = #"{"id":"6F2B1C3A-0000-4000-8000-000000000001","name":"旧项目","directory":"/tmp"}"#.data(using: .utf8)!
         let restored = try JSONDecoder().decode(RelayProject.self, from: legacy)
         try check(restored.note.isEmpty)
+    }
+
+    func messageFoldNeedsFoldAndPreview() throws {
+        // 长消息折叠：1200 字以内不折；超了先看开头，预览优先在段落边界断开。
+        let short = String(repeating: "字", count: 800)
+        try check(!MessageFold.needsFold(short))
+        try check(MessageFold.preview(short) == short)
+        let first = String(repeating: "甲", count: 500)
+        let second = String(repeating: "乙", count: 1500)
+        let long = first + "\n\n" + second
+        try check(MessageFold.needsFold(long))
+        try check(MessageFold.preview(long) == first)
+        try check(MessageFold.preview(long).count < long.count)
+    }
+
+    func messageFoldPreviewHardCutsLongParagraph() throws {
+        // 没有段落边界的长段落：预览硬切到 1200 字，不多不少。
+        let long = String(repeating: "字", count: 2000)
+        try check(MessageFold.preview(long).count == MessageFold.threshold)
+    }
+
+    func messageFoldPreviewClosesCodeFence() throws {
+        // 预览里被截断的代码块要补结束标记，否则渲染会把后面的内容吞进代码块。
+        let head = "```swift\n" + String(repeating: "x", count: 1300)
+        try check(MessageFold.needsFold(head))
+        try check(MessageFold.preview(head).hasSuffix("\n```"))
+        // 围栏本来就成对时不补。
+        let closed = "```\ncode\n```\n" + String(repeating: "y", count: 1300)
+        try check(!MessageFold.preview(closed).hasSuffix("\n```"))
+    }
+
+    func cardOverdueCountsPendingOlderThanADay() throws {
+        // 超期提醒：只有待确认且放超过一天的卡才算；已发送的不算，刚放的不算。
+        let now = Date()
+        let source = UUID()
+        let target = UUID()
+        let old = RelayCard(source: source, target: target, title: "老", brief: "老",
+                            status: .pending, created: now.addingTimeInterval(-90000))
+        let fresh = RelayCard(source: source, target: target, title: "新", brief: "新",
+                              status: .pending, created: now.addingTimeInterval(-3600))
+        let sent = RelayCard(source: source, target: target, title: "已发", brief: "已发",
+                             status: .sent, created: now.addingTimeInterval(-200000))
+        try check(CardOverdue.overdue(cards: [old, fresh, sent], now: now).map(\.title) == ["老"])
+        try check(CardOverdue.summary(for: [fresh, sent], now: now) == nil)
+        let summary = try require(CardOverdue.summary(for: [old, fresh], now: now))
+        try check(summary.contains("1 张待确认卡已放超过 1 天"))
+        try check(summary.contains("已等 1 天"))
+    }
+
+    func cardGroupingGroupsByTargetInOrder() throws {
+        // 按接收分支分组：分组顺序按卡片首次出现的接收分支排，组内保持原有顺序。
+        let source = UUID()
+        let dev = UUID()
+        let tester = UUID()
+        let cards = [
+            RelayCard(source: source, target: dev, title: "一", brief: "一"),
+            RelayCard(source: source, target: tester, title: "二", brief: "二"),
+            RelayCard(source: source, target: dev, title: "三", brief: "三"),
+        ]
+        let groups = CardGrouping.groups(cards: cards)
+        try check(groups.map(\.target) == [dev, tester])
+        try check(groups[0].cards.map(\.title) == ["一", "三"])
+        try check(groups[1].cards.map(\.title) == ["二"])
+        try check(CardGrouping.groups(cards: []).isEmpty)
+    }
+
+    func conversationStartersForEachRole() throws {
+        // 快捷开场：每个角色都有建议，主业务的第一条就是派单；没有空建议。
+        for kind in RoleKind.allCases {
+            let suggestions = ConversationStarters.suggestions(for: kind)
+            try check(!suggestions.isEmpty)
+            try check(suggestions.allSatisfy { !$0.trimmed.isEmpty })
+        }
+        try check(ConversationStarters.suggestions(for: .business).first?.contains("任务卡") == true)
+        try check(ConversationStarters.suggestions(for: .requirement).first?.contains("合并") == true)
     }
 
     func branchAttachmentsCollectInOrder() throws {
