@@ -487,7 +487,7 @@ struct RoleSettingsSheet: View {
             .disabled(role.name.trimmed.isEmpty)
         }
         .sheet(isPresented: $showSessions) {
-            SessionPickerSheet(store: store, role: role) { choice in
+            SessionPickerSheet(store: store, role: role, onUnbind: { role.sessionID = nil }) { choice in
                 role.sessionID = choice.id
             }
         }
@@ -646,6 +646,10 @@ struct RoleSettingsSheet: View {
 private struct SessionPickerSheet: View {
     let store: RelayStore
     let role: RelayRole
+    // 解除绑定：绑错会话或这个会话在 CLI 里删了，留着绑定每次打开都报错；
+    // 以前只能去分支设置里把会话 ID 文本框清空，藏得深，选会话的地方
+    // 直接给个口子更顺手；点下去只是把 id 清掉，保存按钮照常负责落盘。
+    let onUnbind: (() -> Void)?
     let onChoose: (SessionChoice) -> Void
 
     @Environment(\.dismiss) private var dismiss
@@ -747,6 +751,15 @@ private struct SessionPickerSheet: View {
             Button("刷新") { Task { await loadSessions() } }
                 .relayAction()
                 .disabled(loading)
+            // 解除绑定：当前绑着会话时才显示，没绑定时没东西可解；
+            // 解完下次发送会创建新会话，旧会话在 CLI 里不受影响。
+            if role.sessionID != nil {
+                Button("解除绑定", role: .destructive) {
+                    onUnbind?()
+                    dismiss()
+                }
+                .relayAction()
+            }
             Button("取消") { dismiss() }.relayAction().keyboardShortcut(.cancelAction)
             Button("使用选中的会话") {
                 guard let session = sessions.first(where: { $0.id == selected }) else { return }
@@ -998,6 +1011,33 @@ struct CardReviewSheet: View {
             .padding(.vertical, 11)
             .background(RelayPalette.slip.opacity(0.74), in: RoundedRectangle(cornerRadius: 12))
             .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(RelayPalette.line) }
+
+            // 确认发送被禁用的原因：灰掉的按钮不说原因，等于让用户猜是卡坏了
+            // 还是自己没权限；接收分支归档了发不出去、正在执行要等它结束。
+            // 只有待确认卡才有确认按钮，别的状态不显示这行。
+            if card.status == .pending {
+                if project.role(card.target)?.archived == true {
+                    HStack(spacing: 5) {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(RelayPalette.warning)
+                            .accessibilityHidden(true)
+                        Text("接收分支已归档，无法发送；恢复分支后才能确认。")
+                            .font(.system(size: 12))
+                            .foregroundStyle(RelayPalette.warning)
+                    }
+                } else if store.isRunning(card.target) {
+                    HStack(spacing: 5) {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(RelayPalette.warning)
+                            .accessibilityHidden(true)
+                        Text("接收分支正在执行，等它结束再确认发送。")
+                            .font(.system(size: 12))
+                            .foregroundStyle(RelayPalette.warning)
+                    }
+                }
+            }
 
             VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 7) {
@@ -1554,29 +1594,44 @@ struct AttachmentsSheet: View {
                 .padding(24)
             }
         } actions: {
-            // 导出当前列出的附件（Finder 的批量导出思路）：附件在磁盘上是
-            // 原文件，拷到一个文件夹里就能直接发给别人或归档；筛着的时候
-            // 只导筛出来的，找不到文件的跳过，导完写一句话。
-            Button("导出…") {
-                let panel = NSOpenPanel()
-                panel.canChooseDirectories = true
-                panel.canChooseFiles = false
-                panel.canCreateDirectories = true
-                panel.message = "选择一个文件夹，把当前列出的附件原文件拷过去。"
-                panel.prompt = "导出"
-                guard panel.runModal() == .OK, let folder = panel.url else { return }
-                let result = store.exportAttachments(filtered, to: folder)
-                exportResult = result.skipped == 0
-                    ? "已导出 \(result.copied) 个附件。"
-                    : "已导出 \(result.copied) 个附件，\(result.skipped) 个找不到文件已跳过。"
+            // 导出附件（Finder 的批量导出思路）：附件在磁盘上是原文件，拷到
+            // 一个文件夹里就能直接发给别人或归档；筛着的时候只导筛出来的，
+            // 想全导不用先把筛选清掉，菜单里另有一项“导出全部”；找不到文件
+            // 的跳过，导完写一句话。
+            if filtered.count == entries.count {
+                Button("导出…") { exportAttachments(filtered) }
+                    .relayAction()
+                    .disabled(filtered.isEmpty)
+                    .help("把当前列出的附件原文件拷到一个文件夹")
+            } else {
+                Menu("导出…") {
+                    Button("导出当前列出的（\(filtered.count) 个）") { exportAttachments(filtered) }
+                        .disabled(filtered.isEmpty)
+                    Button("导出全部（\(entries.count) 个）") { exportAttachments(entries) }
+                        .disabled(entries.isEmpty)
+                }
+                .relayAction()
+                .help("把附件原文件拷到一个文件夹")
             }
-            .relayAction()
-            .disabled(filtered.isEmpty)
-            .help("把当前列出的附件原文件拷到一个文件夹")
             Button("关闭") { dismiss() }
                 .relayAction(prominent: true)
                 .keyboardShortcut(.cancelAction)
         }
+    }
+
+    /// 导出一批附件到用户选的文件夹：找不到文件的跳过，导完写一句话。
+    private func exportAttachments(_ entries: [BranchAttachmentEntry]) {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.canCreateDirectories = true
+        panel.message = "选择一个文件夹，把附件原文件拷过去。"
+        panel.prompt = "导出"
+        guard panel.runModal() == .OK, let folder = panel.url else { return }
+        let result = store.exportAttachments(entries, to: folder)
+        exportResult = result.skipped == 0
+            ? "已导出 \(result.copied) 个附件。"
+            : "已导出 \(result.copied) 个附件，\(result.skipped) 个找不到文件已跳过。"
     }
 
     private func attachmentRow(_ entry: BranchAttachmentEntry) -> some View {
