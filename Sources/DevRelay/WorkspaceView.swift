@@ -551,6 +551,14 @@ struct WorkspaceView: View {
                     .foregroundStyle(RelayPalette.muted)
                     .lineLimit(1)
                     .truncationMode(.middle)
+                // 项目备注写在目录下面：切项目之前就知道这个项目是干嘛的，
+                // 不用先进去再看项目设置；没写备注时不占地方。
+                if !project.note.trimmed.isEmpty {
+                    Text(project.note)
+                        .font(.system(size: 10))
+                        .foregroundStyle(RelayPalette.muted)
+                        .lineLimit(1)
+                }
             }
         }
     }
@@ -622,6 +630,21 @@ struct WorkspaceView: View {
                             .font(.system(size: 11))
                             .foregroundStyle(RelayPalette.muted)
                             .lineLimit(1)
+                    }
+                    // 没发出去的草稿（Slack 的 Draft 标记思路）：切走的分支里还留着
+                    // 半句话时，侧边栏直接写出来，不用点进去才发现；当前分支的草稿
+                    // 就在输入框里，不重复标。
+                    if !selected, ComposerDrafts.hasDraft(for: role.id, in: composerDrafts) {
+                        HStack(spacing: 5) {
+                            Image(systemName: "pencil")
+                                .font(.system(size: 9, weight: .semibold))
+                                .foregroundStyle(RelayPalette.muted)
+                                .accessibilityHidden(true)
+                            Text("草稿")
+                                .font(.system(size: 11))
+                                .foregroundStyle(RelayPalette.muted)
+                        }
+                        .accessibilityLabel("该分支有未发送的草稿")
                     }
                     // 分支状态（Slack 的在线状态思路）：正在跑一轮、排了消息等着发、
                     // 还是派出去的任务等回传，不用点进分支就知道；空闲时不显示，别让侧边栏变吵。

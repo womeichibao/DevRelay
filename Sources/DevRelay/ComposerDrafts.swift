@@ -33,4 +33,10 @@ enum ComposerDrafts {
     static func save(_ drafts: [UUID: String]) {
         UserDefaults.standard.set(saving(drafts), forKey: defaultsKey)
     }
+
+    /// 该分支有没有没发出去的草稿：侧边栏上给个“草稿”标记，切走的分支
+    /// 里还留着半句话时不用点进去才发现；只有空白不算草稿。
+    static func hasDraft(for roleID: UUID, in drafts: [UUID: String]) -> Bool {
+        drafts[roleID]?.trimmed.isEmpty == false
+    }
 }
