@@ -1265,7 +1265,8 @@ struct WorkflowTests {
 
     func starredMessageDecodesFromOldData() throws {
         // 旧数据没有 starred 字段：按合成 Codable 的默认值解成 false，不会读坏历史。
-        let data = #"{"isUser":false,"text":"你好"}"#.data(using: .utf8)!
+        // 注意：真实旧数据一定有 id（存的时候就带了），缺的只是 starred，所以 JSON 里保留 id。
+        let data = #"{"id":"6F2B1C3A-0000-4000-8000-000000000001","isUser":false,"text":"你好"}"#.data(using: .utf8)!
         let message = try JSONDecoder().decode(RelayMessage.self, from: data)
         try check(message.starred == false)
     }
