@@ -97,7 +97,13 @@ struct WorkspaceView: View {
                     CardDraftSheet(store: store, project: project, card: card)
                 }
             case .review(let id):
-                CardReviewSheet(store: store, cardID: id)
+                // 逐张审卡：待确认按最老优先排，详情页里直接跳下一张，不用关掉再点。
+                let pending = store.project?.awaitingCards().filter { $0.status == .pending } ?? []
+                CardReviewSheet(store: store, cardID: id,
+                                nextPendingID: CardReview.nextPending(after: id, in: pending),
+                                pendingRemaining: max(0, pending.count - 1)) { nextID in
+                    sheet = .review(nextID)
+                }
             }
         }
         .sheet(isPresented: Binding(
@@ -162,6 +168,16 @@ struct WorkspaceView: View {
                             // 每天都要打开的地方，不用先开 Finder 再一层层点进去。
                             Button("在 Finder 中打开") {
                                 NSWorkspace.shared.open(URL(fileURLWithPath: project.directory))
+                            }
+                            .disabled(project.directory.isEmpty)
+                            // 在终端中打开（VS Code / Finder 的右键思路）：项目目录是每天都要
+                            // 进去跑命令的地方，直接在终端开一个窗口，不用先开终端再 cd。
+                            Button("在终端中打开") {
+                                _ = NSWorkspace.shared.open(
+                                    [URL(fileURLWithPath: project.directory)],
+                                    withAppBundleIdentifier: "com.apple.Terminal",
+                                    options: [], additionalEventParamDescriptor: nil,
+                                    launchIdentifiers: nil)
                             }
                             .disabled(project.directory.isEmpty)
                             Button(copiedDirectory ? "已复制工作目录路径" : "复制工作目录路径") {
@@ -800,7 +816,9 @@ private struct ConversationView: View {
                                                                 ? { store.retryLastTurn(for: role.id) } : nil,
                                                              quote: { insertQuote($0) },
                                                              starred: message.starred,
-                                                             toggleStar: { store.toggleStarred(messageID: message.id, for: role.id) })
+                                                             toggleStar: { store.toggleStarred(messageID: message.id, for: role.id) },
+                                                             turnDuration: message.id == messages.last?.id
+                                                                ? store.lastTurnDuration[role.id] : nil)
                                         }
                                     }
                                     .id(message.id)
@@ -1028,17 +1046,23 @@ private struct ConversationView: View {
         switch format {
         case .markdown:
             text = ConversationExport.markdown(projectName: project.name, role: role,
-                                               messages: messages, displayText: messageText)
+                                               messages: messages, displayText: messageText,
+                                               cards: project.cards,
+                                               roleName: { project.role($0)?.name ?? "" })
             fileExtension = "md"
             contentType = UTType(filenameExtension: "md") ?? .plainText
         case .plainText:
             text = ConversationExport.plainText(projectName: project.name, role: role,
-                                                messages: messages, displayText: messageText)
+                                                messages: messages, displayText: messageText,
+                                                cards: project.cards,
+                                                roleName: { project.role($0)?.name ?? "" })
             fileExtension = "txt"
             contentType = .plainText
         case .json:
             text = ConversationExport.json(projectName: project.name, role: role,
-                                           messages: messages, displayText: messageText)
+                                           messages: messages, displayText: messageText,
+                                           cards: project.cards,
+                                           roleName: { project.role($0)?.name ?? "" })
             fileExtension = "json"
             contentType = .json
         }
@@ -1729,6 +1753,9 @@ struct AssistantMessage: View {
     // 收藏这条回复（Slack / ChatGPT 的星标）：已收藏的回复星标一直显示，没收藏的只在悬停或聚焦时显示。
     var starred: Bool = false
     var toggleStar: (() -> Void)? = nil
+    // 上一轮用时（Linear / GitHub Actions 的耗时思路）：只有最后一条 AI 回复才传，
+    // 写在名字旁边，下次同样口令等多久心里有数。
+    var turnDuration: TimeInterval? = nil
     @State private var hovering = false
     @FocusState private var focused: Bool
     @State private var keyboardCopied = false
@@ -1746,6 +1773,13 @@ struct AssistantMessage: View {
                         .font(.system(size: 11))
                         .foregroundStyle(RelayPalette.muted)
                         .accessibilityLabel("发送于 \(RelayTime.clockString(from: message.created))")
+                    // 上一轮用时：这条回复跑了多久写在时刻后面。
+                    if let turnDuration {
+                        Text("用时 \(RelayTime.durationString(seconds: Int(turnDuration)))")
+                            .font(.system(size: 11))
+                            .foregroundStyle(RelayPalette.muted)
+                            .accessibilityLabel("本轮用时 \(RelayTime.durationString(seconds: Int(turnDuration)))")
+                    }
                 }
                 FoldableMessage(source: reply)
                 if let activity = message.activity, !activity.isEmpty {

@@ -19,6 +19,7 @@ swiftc -swift-version 6 -parse-as-library \
   Sources/DevRelay/BranchAttachments.swift Sources/DevRelay/RecentRoles.swift \
   Sources/DevRelay/MessageDays.swift Sources/DevRelay/RoleStatus.swift Sources/DevRelay/MessageSpeakerFilter.swift \
   Sources/DevRelay/MessageFold.swift Sources/DevRelay/CardOverdue.swift Sources/DevRelay/CardGrouping.swift \
+  Sources/DevRelay/CardReview.swift \
   Sources/DevRelay/ConversationStarters.swift Sources/DevRelay/RoleSearch.swift Sources/DevRelay/MessageCopy.swift Sources/DevRelay/RecentProjects.swift \
   Sources/DevRelay/CodexAdapter.swift Sources/DevRelay/CodexTransport.swift \
   Sources/DevRelay/ClaudeAdapter.swift Sources/DevRelay/CompatibleAdapter.swift \
