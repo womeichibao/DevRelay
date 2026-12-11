@@ -32,6 +32,62 @@ enum ConversationExport {
         return formatter.string(from: date)
     }
 
+    /// 显示用的正文（对话视图和项目导出共用这一份，别两处各写一份）：
+    /// 用户消息去掉 “[DevRelay 角色]” 前缀、只留 “[本轮请求]” 后面的
+    /// 真正请求；AI 回复去掉 <relay_tasks> 交接块，只留正文。
+    static func displayText(for message: RelayMessage, from role: RelayRole,
+                            in project: RelayProject) -> String {
+        if message.isUser, message.text.hasPrefix("[DevRelay 角色]"),
+           let request = message.text.range(of: "\n[本轮请求]\n") {
+            return String(message.text[request.upperBound...])
+        }
+        if !message.isUser { return RelayProtocol.decode(message.text, from: role, in: project).0 }
+        return message.text
+    }
+
+    /// 导出整个项目为 Markdown（Notion 的导出整个工作区思路）：数据备份
+    /// 是 JSON、只给恢复用，归档留底或发给别人看时要一份能直接读的；
+    /// 全部支的对话按分支分节写进一个文件，交接卡跟在各自的分支后面。
+    /// 纯函数，方便测试；写文件由界面层用 NSSavePanel 做。
+    static func projectMarkdown(project: RelayProject) -> String {
+        var lines: [String] = [
+            "# \(project.name)",
+            "",
+            "工作目录：\(project.directory)",
+            "",
+        ]
+        let roleName = { (id: UUID) in project.role(id)?.name ?? "" }
+        for role in project.roles {
+            lines.append("## \(role.name)\(role.archived ? "（已归档）" : "")")
+            lines.append("")
+            lines.append("模型：\(role.model.isEmpty ? role.provider.title : role.model)")
+            lines.append("")
+            var previous: RelayMessage?
+            for message in role.messages {
+                let text = displayText(for: message, from: role, in: project)
+                guard !text.trimmed.isEmpty || !(message.attachments ?? []).isEmpty else { continue }
+                lines.append("### \(message.isUser ? "用户" : role.name) · \(timestamp(for: message, after: previous))")
+                previous = message
+                lines.append("")
+                if !text.trimmed.isEmpty { lines.append(text) }
+                if message.starred { lines.append("- 已收藏") }
+                for attachment in message.attachments ?? [] {
+                    lines.append("- 附件：\(attachment.name)")
+                }
+                if let activity = message.activity, !activity.isEmpty {
+                    lines.append("")
+                    lines.append("思路与工具调用：")
+                    for step in activity { lines.append("- \(step)") }
+                }
+                lines.append("")
+            }
+            lines.append(contentsOf: cardSection(for: role, cards: project.cards,
+                                                 roleName: roleName, heading: "### 交接卡"))
+        }
+        while lines.last?.isEmpty == true { lines.removeLast() }
+        return lines.joined(separator: "\n") + "\n"
+    }
+
     /// 与本分支有关的交接卡（来源或接收是这个分支）：导出对话时顺带列出来，
     /// 汇报或复盘时不用再另开交接列表对；没有时不写这一节。
     static func relatedCards(for role: RelayRole, in cards: [RelayCard]) -> [RelayCard] {

@@ -14,6 +14,32 @@ enum HandoffPaneVisibility {
     }
 }
 
+/// 侧边栏显隐偏好的持久化：和交接面板同一套做法，只记一个 Bool，
+/// 默认显示，重启后还在；藏起来专心看对话时切项目走 ⌘K 或 ⌘⌥←/→。
+enum SidebarVisibility {
+    static let defaultsKey = "DevRelay.showSidebar"
+
+    static func load() -> Bool {
+        UserDefaults.standard.object(forKey: defaultsKey) as? Bool ?? true
+    }
+
+    static func save(_ visible: Bool) {
+        UserDefaults.standard.set(visible, forKey: defaultsKey)
+    }
+}
+
+/// 轮次完成时要不要提醒（Slack / Mail 的后台提醒思路）：轮次跑完应用
+/// 不在前台时 Dock 图标跳一下，免得切出去干别的就忘了回来看；应用
+/// 在前台时不用提醒，人正看着。纯函数，方便测试；真正跳 Dock 的
+/// NSApp.requestUserAttention 由界面层调。
+enum TurnAttention {
+    /// 轮次结束的信号是“上次用时 / 失败原因”里多了一条新记录：新一轮
+    /// 开始时会先把旧记录清掉（条数变少），跑完才记一条新的（条数变多）。
+    static func shouldNudge(oldCount: Int, newCount: Int, appActive: Bool) -> Bool {
+        !appActive && newCount > oldCount
+    }
+}
+
 @MainActor @Observable
 final class RelayStore {
     private(set) var data = RelayData()
@@ -66,6 +92,15 @@ final class RelayStore {
     func toggleHandoffPane() {
         showHandoffPane.toggle()
         HandoffPaneVisibility.save(showHandoffPane)
+    }
+    /// 左侧边栏是否显示（VS Code / Slack 的侧边栏开关思路）：14 英寸屏幕上
+    /// 对话区窄了就把侧边栏也藏起来，只留对话和交接面板；切项目、切分支
+    /// 走 ⌘K、⌘⌥←/→ 或待处理总览。偏好存在 UserDefaults，重启后还在。
+    var showSidebar = SidebarVisibility.load()
+
+    func toggleSidebar() {
+        showSidebar.toggle()
+        SidebarVisibility.save(showSidebar)
     }
     /// 聚焦输入框的请求次数（只记内存）：由应用“对话”菜单的 ⌘L 控制，
     /// 对话视图看到次数变了就把键盘焦点交回输入框，不用鼠标点回去。

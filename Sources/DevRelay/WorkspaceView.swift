@@ -50,11 +50,13 @@ struct WorkspaceView: View {
     // workspaceContent，body 只留 sheet / onChange / alert 一层。
     private var workspaceContent: some View {
         HStack(spacing: 0) {
-            sidebar.frame(width: 224)
-                .task(id: store.project?.directory) {
-                    gitBranch = store.project.flatMap { GitBranch.current(in: $0.directory) }
-                }
-            Divider()
+            if store.showSidebar {
+                sidebar.frame(width: 224)
+                    .task(id: store.project?.directory) {
+                        gitBranch = store.project.flatMap { GitBranch.current(in: $0.directory) }
+                    }
+                Divider()
+            }
             if let project = store.project {
                 ZStack {
                     if let role = store.role {
@@ -98,6 +100,22 @@ struct WorkspaceView: View {
         // 应用不在前台时也不会漏掉要审的卡；总数变了就跟着更新。
         .onAppear { updateDockBadge() }
         .onChange(of: totalPending) { _, _ in updateDockBadge() }
+        // 轮次跑完的 Dock 提醒（Slack / Mail 的后台提醒思路）：上次用时和
+        // 失败原因都是轮次结束时才记一条新的，条数变多就是一轮刚跑完；
+        // 应用不在前台时 Dock 图标跳一下，免得切出去就忘了回来看。
+        .onChange(of: store.lastTurnDuration) { old, new in
+            nudgeIfTurnFinished(oldCount: old.count, newCount: new.count)
+        }
+        .onChange(of: store.lastTurnError) { old, new in
+            nudgeIfTurnFinished(oldCount: old.count, newCount: new.count)
+        }
+    }
+
+    /// 轮次刚跑完、应用又不在前台时 Dock 图标跳一下；只跳一下，不一直跳。
+    private func nudgeIfTurnFinished(oldCount: Int, newCount: Int) {
+        guard TurnAttention.shouldNudge(oldCount: oldCount, newCount: newCount,
+                                        appActive: NSApp.isActive) else { return }
+        NSApp.requestUserAttention(.informationalRequest)
     }
 
     var body: some View {
@@ -251,6 +269,10 @@ struct WorkspaceView: View {
                                 copiedDirectory = copyMessageText(project.directory)
                             }
                             .disabled(project.directory.isEmpty)
+                            // 导出整个项目（Notion 的导出整个工作区思路）：全部支的对话
+                            // 写进一个 Markdown 文件，归档留底或发给别人看，不用一个
+                            // 分支一个分支导；数据备份是 JSON、只给恢复用。
+                            Button("导出整个项目为 Markdown…") { exportProject(project) }
                             Divider()
                             Button { sheet = .projectSettings(project) } label: {
                                 Label("项目设置…", systemImage: "gearshape")
@@ -471,6 +493,23 @@ struct WorkspaceView: View {
     /// 应用不在前台时也不会漏掉要审的卡；没有待确认时清掉徽标。
     private func updateDockBadge() {
         NSApp.dockTile.badgeLabel = totalPending > 0 ? "\(totalPending)" : ""
+    }
+
+    /// 导出整个项目：全部支的对话写进一个 Markdown 文件；文件名里的
+    /// / \ : 换成 -，免得保存面板报非法字符。
+    private func exportProject(_ project: RelayProject) {
+        let payload = Data(ConversationExport.projectMarkdown(project: project).utf8)
+        let safeName = String(project.name.trimmed.map { "/\\:".contains($0) ? "-" : $0 })
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = "\(safeName.isEmpty ? "项目" : safeName) 全部对话.md"
+        panel.allowedContentTypes = [UTType(filenameExtension: "md") ?? .plainText]
+        panel.canCreateDirectories = true
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            try payload.write(to: url, options: .atomic)
+        } catch {
+            store.errorMessage = "导出失败：\(error.localizedDescription)"
+        }
     }
 
     /// 项目菜单里的一行：当前项目打勾；最近区和全部列表共用。
@@ -929,6 +968,7 @@ private struct ConversationView: View {
     private var header: some View {
         let running = store.isRunning(role.id)
         let presence: RelayRoleAvatar.Presence = role.archived ? .still : running ? .working : .present
+        let dateTargets = MessageDays.jumpTargets(for: displayedMessages)
         return HStack(spacing: 11) {
             RelayRoleAvatar(kind: role.kind, size: 43, presence: presence, reactsToHover: !role.archived)
             VStack(alignment: .leading, spacing: 4) {
@@ -1003,6 +1043,20 @@ private struct ConversationView: View {
             .relayAction()
             .help("只看一类消息：我的消息、AI 回复或交接消息")
             .accessibilityLabel("按发言人筛选")
+            // 按日期跳转（Slack / Telegram 的日期跳转思路）：长对话按天列出来，
+            // 点哪天就滚到那天第一条消息，不用一直滚滚轮翻；被筛选藏起来的
+            // 消息滚不到，和全局搜索跳转是同一个限制。
+            Menu {
+                ForEach(dateTargets, id: \.messageID) { target in
+                    Button(target.label) { store.jumpToMessage(target.messageID, in: role.id) }
+                }
+            } label: {
+                Label("按日期跳转", systemImage: "calendar").labelStyle(.iconOnly)
+            }
+            .relayAction()
+            .help("跳到某一天的第一条消息")
+            .accessibilityLabel("按日期跳转")
+            .disabled(dateTargets.isEmpty)
             Button { searching.toggle() } label: {
                 Label("搜索对话", systemImage: "magnifyingglass").labelStyle(.iconOnly)
             }
@@ -1034,6 +1088,16 @@ private struct ConversationView: View {
             }
             .relayAction()
             .help("查看本分支发过的所有附件")
+            // 隐藏/显示左侧边栏（VS Code / Slack 的侧边栏开关）：14 英寸屏幕上
+            // 对话区窄了就把侧边栏也藏起来，只留对话和交接面板，⌘B 也能切；
+            // 藏起来后切项目、切分支走 ⌘K、⌘⌥←/→ 或待处理总览。
+            Button { store.toggleSidebar() } label: {
+                Label(store.showSidebar ? "隐藏侧边栏" : "显示侧边栏",
+                      systemImage: "sidebar.left").labelStyle(.iconOnly)
+            }
+            .relayAction()
+            .help(store.showSidebar ? "隐藏左侧边栏 (⌘B)" : "显示左侧边栏 (⌘B)")
+            .accessibilityLabel(store.showSidebar ? "隐藏侧边栏" : "显示侧边栏")
             // 隐藏/显示右侧交接面板（VS Code / Slack 的面板开关）：14 英寸屏幕上
             // 对话区窄了就把 302 宽的面板藏起来，要审卡时再打开，⌘⌥I 也能切。
             Button { store.toggleHandoffPane() } label: {
@@ -2123,12 +2187,7 @@ private struct ConversationView: View {
     }
 
     private func messageText(_ message: RelayMessage) -> String {
-        if message.isUser, message.text.hasPrefix("[DevRelay 角色]"),
-           let request = message.text.range(of: "\n[本轮请求]\n") {
-            return String(message.text[request.upperBound...])
-        }
-        if !message.isUser { return RelayProtocol.decode(message.text, from: role, in: project).0 }
-        return message.text
+        ConversationExport.displayText(for: message, from: role, in: project)
     }
 
     private func loadHistory() async {

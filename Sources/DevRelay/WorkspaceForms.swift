@@ -1543,6 +1543,10 @@ struct GlobalSearchSheet: View {
         GlobalSearch.searchCards(in: store.data.projects, query: query)
     }
 
+    private var attachmentHits: [GlobalSearch.AttachmentHit] {
+        GlobalSearch.searchAttachments(in: store.data.projects, query: query)
+    }
+
     /// 摘要里的命中词加粗（GitHub / Linear 的搜索结果思路）：分段里命中
     /// 的那段加粗，其余保持原样；空查询时整段都不加粗。
     private func highlightedText(_ text: String, query: String) -> Text {
@@ -1559,7 +1563,7 @@ struct GlobalSearchSheet: View {
                         .font(.system(size: 11, weight: .medium))
                         .foregroundStyle(RelayPalette.muted)
                         .accessibilityHidden(true)
-                    TextField("在全部对话分支和交接卡里搜索…", text: $query)
+                    TextField("在全部对话分支、交接卡和附件里搜索…", text: $query)
                         .textFieldStyle(.plain)
                         .font(.system(size: 13))
                 }
@@ -1568,15 +1572,15 @@ struct GlobalSearchSheet: View {
                 .background(RelayPalette.pane, in: Capsule())
                 .overlay { Capsule().strokeBorder(RelayPalette.line).allowsHitTesting(false) }
                 if query.trimmed.isEmpty {
-                    Text("敲几个字，在全部项目的对话分支和交接卡里找。已归档的分支不搜。")
+                    Text("敲几个字，在全部项目的对话分支、交接卡和附件文件名里找。已归档的分支不搜。")
                         .font(.system(size: 12))
                         .foregroundStyle(RelayPalette.muted)
-                } else if hits.isEmpty && cardHits.isEmpty {
+                } else if hits.isEmpty && cardHits.isEmpty && attachmentHits.isEmpty {
                     Text("没有找到「\(query)」")
                         .font(.system(size: 12))
                         .foregroundStyle(RelayPalette.muted)
                 } else {
-                    Text("共 \(hits.count) 条消息 · \(cardHits.count) 张卡")
+                    Text("共 \(hits.count) 条消息 · \(cardHits.count) 张卡 · \(attachmentHits.count) 个附件")
                         .font(.system(size: 11, weight: .medium))
                         .foregroundStyle(RelayPalette.muted)
                     ScrollView {
@@ -1653,6 +1657,47 @@ struct GlobalSearchSheet: View {
                                 }
                                 .buttonStyle(.plain)
                                 .accessibilityLabel("跳到\(hit.roleName)的消息")
+                            }
+                            // 附件命中：只记得文件名、不记得发在哪个分支时也不用
+                            // 一个个附件一览翻；点一下跳到它所在的那条消息。
+                            ForEach(attachmentHits) { hit in
+                                Button {
+                                    store.jumpToMessage(hit.messageID, in: hit.roleID, to: hit.projectID)
+                                    dismiss()
+                                } label: {
+                                    VStack(alignment: .leading, spacing: 3) {
+                                        HStack(spacing: 6) {
+                                            Image(systemName: hit.attachment.isImage ? "photo" : "doc")
+                                                .font(.system(size: 11, weight: .semibold))
+                                                .foregroundStyle(RelayPalette.accent)
+                                                .accessibilityHidden(true)
+                                            Text(hit.roleName)
+                                                .font(.system(size: 11, weight: .semibold))
+                                                .foregroundStyle(RelayPalette.accent)
+                                            Text(hit.isUser ? "我的消息" : "AI 回复")
+                                                .font(.system(size: 11))
+                                                .foregroundStyle(RelayPalette.muted)
+                                            Text(hit.projectName)
+                                                .font(.system(size: 11))
+                                                .foregroundStyle(RelayPalette.muted)
+                                                .lineLimit(1)
+                                            Text(RelayTime.agoString(from: hit.messageCreated))
+                                                .font(.system(size: 11))
+                                                .foregroundStyle(RelayPalette.muted)
+                                        }
+                                        highlightedText(hit.attachment.name, query: query)
+                                            .font(.system(size: 12))
+                                            .foregroundStyle(RelayPalette.ink)
+                                            .lineLimit(2)
+                                            .frame(maxWidth: .infinity, alignment: .leading)
+                                    }
+                                    .padding(.horizontal, 12)
+                                    .padding(.vertical, 8)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .background(RelayPalette.paper.opacity(0.75), in: RoundedRectangle(cornerRadius: 10))
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel("跳到\(hit.attachment.name)所在的消息")
                             }
                         }
                     }
