@@ -1000,12 +1000,13 @@ private struct ConversationView: View {
                 Button("导出为 Markdown") { exportConversation(format: .markdown) }
                 Button("导出为纯文本") { exportConversation(format: .plainText) }
                 Button("导出为 JSON") { exportConversation(format: .json) }
+                Button("导出为 HTML") { exportConversation(format: .html) }
                 Button("导出为 PDF") { exportConversation(format: .pdf) }
             } label: {
                 Label("导出对话", systemImage: "square.and.arrow.up").labelStyle(.iconOnly)
             }
             .relayAction()
-            .help("把当前对话导出成 Markdown、纯文本、JSON 或 PDF 文件")
+            .help("把当前对话导出成 Markdown、纯文本、JSON、HTML 或 PDF 文件")
             // 复制对话全文（ChatGPT 桌面端的复制对话）：导出要走保存面板选文件，
             // 只是想贴到别处核对时，点一下直接进剪贴板更快。
             Button { copyConversation() } label: {
@@ -1192,6 +1193,15 @@ private struct ConversationView: View {
                     }
                     .onAppear { jumpIfNeeded(proxy: proxy) }
                     .onChange(of: store.jumpToMessageID) { _, _ in jumpIfNeeded(proxy: proxy) }
+                    // ⌘↑ / ⌘↓ 跳到对话顶部 / 底部：顶部滚到第一条显示的消息，
+                    // 底部直接滚到对话末尾；被筛选藏起来的消息滚不到，和全局
+                    // 搜索跳转是同一个限制。
+                    .onChange(of: store.scrollConversationTopRequest) { _, _ in
+                        if let first = displayedMessages.first { proxy.scrollTo(first.id, anchor: .top) }
+                    }
+                    .onChange(of: store.scrollConversationBottomRequest) { _, _ in
+                        proxy.scrollTo("end-of-conversation", anchor: .bottom)
+                    }
                     .onChange(of: outer.size.height) { _, height in viewportHeight = height }
                     .onPreferenceChange(ScrollEndKey.self) { maxY in
                         isNearBottom = ConversationScroll.isNearBottom(
@@ -1328,9 +1338,9 @@ private struct ConversationView: View {
         .padding(.vertical, 4)
     }
 
-    /// 把当前对话导出成文件：Markdown、纯文本、JSON、PDF 四种格式，
+    /// 把当前对话导出成文件：Markdown、纯文本、JSON、HTML、PDF 五种格式，
     /// 选哪种都是一份完整的对话，附件只列名字，思路附在回复后。
-    private enum ExportFormat { case markdown, plainText, json, pdf }
+    private enum ExportFormat { case markdown, plainText, json, html, pdf }
 
     private func exportConversation(format: ExportFormat = .markdown) {
         let payload: Data
@@ -1358,6 +1368,13 @@ private struct ConversationView: View {
                                                    roleName: { project.role($0)?.name ?? "" }).utf8)
             fileExtension = "json"
             contentType = .json
+        case .html:
+            payload = Data(ConversationExport.html(projectName: project.name, role: role,
+                                                   messages: messages, displayText: messageText,
+                                                   cards: project.cards,
+                                                   roleName: { project.role($0)?.name ?? "" }).utf8)
+            fileExtension = "html"
+            contentType = UTType(filenameExtension: "html") ?? .plainText
         case .pdf:
             // PDF 和上面三档共用同一份 Markdown 正文：标题、正文、时间、
             // 收藏标记和交接卡都在里面，版式由 ConversationPDF 定。
@@ -2699,6 +2716,13 @@ private struct HandoffPane: View {
                         .font(.system(size: 11, weight: .semibold))
                         .foregroundStyle(RelayPalette.accent)
                         .padding(.top, 2)
+                }
+                // 有备注的卡在列表里露个标记：不用点开也知道这张卡留过话，
+                // 先不确认的原因写在里面，审的时候先看备注。
+                if !card.note.trimmed.isEmpty {
+                    Label("有备注", systemImage: "note.text")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(RelayPalette.muted)
                 }
             }
             .multilineTextAlignment(.leading)
