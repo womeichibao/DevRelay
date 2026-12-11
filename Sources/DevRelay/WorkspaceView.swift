@@ -2001,6 +2001,12 @@ private struct ConversationView: View {
                                     RelayRoleAvatar(kind: target.kind, size: 22)
                                     Text(target.name).lineLimit(1)
                                     Spacer()
+                                    // 提供方和模型写在行尾：同名分支、或一个分支换过模型时，
+                                    // 只看名字分不清提及的是哪个，行尾一眼看到底。
+                                    Text("\(target.provider.title) · \(target.model.isEmpty ? "默认模型" : target.model)")
+                                        .font(.system(size: 11))
+                                        .foregroundStyle(RelayPalette.muted)
+                                        .lineLimit(1)
                                 }
                                 .padding(.horizontal, 7)
                                 .padding(.vertical, 3)

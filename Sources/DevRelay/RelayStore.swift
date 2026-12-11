@@ -1137,7 +1137,7 @@ final class RelayStore {
                     errorMessage = error.localizedDescription
                     lastTurnError[role.id] = error.localizedDescription
                 }
-                recordTurn(.failed, for: role.id, in: project.id)
+                recordTurn(.failed, for: role.id, in: project.id, error: error.localizedDescription)
                 onDelivery?(false)
             }
         }
@@ -1146,10 +1146,12 @@ final class RelayStore {
 
     /// 轮次记录进分支的最近轮次列表：失败和中止走这里，成功那条在耗时统计
     /// 的同一个写盘里顺手记，不多写一次磁盘；开始时间拿不到时不记。
-    private func recordTurn(_ outcome: TurnRecord.Outcome, for roleID: UUID, in projectID: UUID) {
+    /// 失败的原因一起记下来，事后翻记录才知道是断网还是服务端报错。
+    private func recordTurn(_ outcome: TurnRecord.Outcome, for roleID: UUID, in projectID: UUID,
+                            error: String? = nil) {
         guard let started = turnStartedAt[roleID] else { return }
         let record = TurnRecord(started: started, duration: Date().timeIntervalSince(started),
-                                outcome: outcome)
+                                outcome: outcome, error: error)
         _ = update(projectID) { current in
             guard var bound = current.role(roleID) else { return }
             bound.recentTurns = TurnLog.appending(record, to: bound.recentTurns)

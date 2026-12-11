@@ -60,11 +60,17 @@ struct TurnRecord: Codable, Equatable, Sendable {
     var started = Date()
     var duration: TimeInterval = 0
     var outcome: Outcome = .success
+    /// 失败那轮的原因（GitHub Actions 的运行记录里失败行也写原因）：
+    /// 最近轮次只写“失败”两个字，事后翻记录不知道是断网、密钥错还是
+    /// 服务端报错；成功和中止的轮次不记，旧数据没有该字段时为 nil。
+    var error: String?
 
-    init(started: Date = Date(), duration: TimeInterval = 0, outcome: Outcome = .success) {
+    init(started: Date = Date(), duration: TimeInterval = 0, outcome: Outcome = .success,
+         error: String? = nil) {
         self.started = started
         self.duration = duration
         self.outcome = outcome
+        self.error = error
     }
 
     /// 同 TurnStats：手写解码，缺键时按默认值补，旧数据升级时不会整份读坏。
@@ -73,6 +79,7 @@ struct TurnRecord: Codable, Equatable, Sendable {
         started = try c.decodeIfPresent(Date.self, forKey: .started) ?? Date()
         duration = try c.decodeIfPresent(TimeInterval.self, forKey: .duration) ?? 0
         outcome = try c.decodeIfPresent(Outcome.self, forKey: .outcome) ?? .success
+        error = try c.decodeIfPresent(String.self, forKey: .error)
     }
 }
 

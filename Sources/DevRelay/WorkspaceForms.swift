@@ -281,6 +281,10 @@ struct RoleSettingsSheet: View {
     // 复制配置后的“已复制”提示：两秒后恢复，避免一直停在已复制上。
     @State private var copiedConfig = false
     @State private var configCopyCount = 0
+    // 测试当前分支模型的状态：模型配置里的测试用第一个已启用的模型，
+    // 分支设置里要测的是这个分支自己选的模型。
+    @State private var testingModelID: UUID?
+    @State private var testNotice: String?
 
     init(store: RelayStore, project: RelayProject, role: RelayRole) {
         self.store = store
@@ -361,17 +365,27 @@ struct RoleSettingsSheet: View {
                         VStack(alignment: .leading, spacing: 7) {
                             FormLabel("最近轮次")
                             ForEach(Array(role.recentTurns.reversed().enumerated()), id: \.offset) { _, record in
-                                HStack(spacing: 8) {
-                                    Text(RelayTime.clockString(from: record.started))
-                                        .font(.system(size: 12, design: .monospaced))
-                                    Text("用时 \(RelayTime.durationString(seconds: Int(record.duration)))")
-                                        .font(.system(size: 12))
-                                        .foregroundStyle(RelayPalette.muted)
-                                    Spacer()
-                                    Text(record.outcome.title)
-                                        .font(.system(size: 12, weight: .medium))
-                                        .foregroundStyle(record.outcome == .success
-                                            ? RelayPalette.sent : RelayPalette.warning)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    HStack(spacing: 8) {
+                                        Text(RelayTime.clockString(from: record.started))
+                                            .font(.system(size: 12, design: .monospaced))
+                                        Text("用时 \(RelayTime.durationString(seconds: Int(record.duration)))")
+                                            .font(.system(size: 12))
+                                            .foregroundStyle(RelayPalette.muted)
+                                        Spacer()
+                                        Text(record.outcome.title)
+                                            .font(.system(size: 12, weight: .medium))
+                                            .foregroundStyle(record.outcome == .success
+                                                ? RelayPalette.sent : RelayPalette.warning)
+                                    }
+                                    // 失败的原因写在行下面：只写“失败”两个字，事后翻记录
+                                    // 不知道是断网、密钥错还是服务端报错；成功和中止不写。
+                                    if let reason = record.error, !reason.trimmed.isEmpty {
+                                        Text(reason)
+                                            .font(.system(size: 11))
+                                            .foregroundStyle(RelayPalette.muted)
+                                            .lineLimit(2)
+                                    }
                                 }
                             }
                         }
@@ -538,6 +552,46 @@ struct RoleSettingsSheet: View {
                     .font(.caption)
                     .foregroundStyle(RelayPalette.muted)
             }
+            // 测试当前分支的模型（VS Code / JetBrains 的 Test Connection 思路）：
+            // 模型配置里的“测试连接”用第一个已启用的模型测，分支用的要是
+            // 另一个模型，测通了也不代表这个分支能通；分支设置里直接测
+            // 这个分支选的模型，测完写明模型名和用时。只对自配模型开放，
+            // Codex / Claude 走本机登录，不走这条测试。
+            if role.provider == .compatible, !role.model.trimmed.isEmpty,
+               store.modelCatalog.connection(role.modelConnectionID) != nil {
+                HStack(spacing: 10) {
+                    Button("测试这个模型") { testingModelID = UUID() }
+                        .relayAction()
+                        .disabled(testingModelID != nil)
+                        .help("用这个分支选的模型发一条 ping，确认聊天接口、密钥和模型都通")
+                    if testingModelID != nil { ProgressView().controlSize(.small) }
+                    if let testNotice {
+                        Text(testNotice)
+                            .font(.system(size: 12))
+                            .foregroundStyle(RelayPalette.sent)
+                    }
+                }
+            }
+        }
+        .task(id: testingModelID) { await testBranchModel() }
+    }
+
+    /// 分支设置里的模型测试：测这个分支自己选的模型，不是第一个已启用的；
+    /// 密钥从钥匙串里按接入取，和模型配置里的测试同一条请求路径。
+    private func testBranchModel() async {
+        guard let task = testingModelID,
+              let connection = store.modelCatalog.connection(role.modelConnectionID) else { return }
+        let model = role.model
+        error = nil
+        testNotice = nil
+        defer { if testingModelID == task { testingModelID = nil } }
+        do {
+            let result = try await CompatibleAdapter.testConnection(for: connection, model: model)
+            guard !Task.isCancelled, testingModelID == task else { return }
+            testNotice = ConnectionTest.summary(result)
+        } catch {
+            guard !Task.isCancelled, testingModelID == task else { return }
+            self.error = error.localizedDescription
         }
     }
 }
@@ -1777,6 +1831,16 @@ struct GlobalSearchSheet: View {
                                 }
                                 .buttonStyle(.plain)
                                 .accessibilityLabel("跳到\(hit.attachment.name)所在的消息")
+                                // 在 Finder 中显示（附件一览同款右键）：全局搜到文件时，
+                                // 想改名、压缩或发给别人，不用先跳到消息再去附件一览找，
+                                // 在结果上右键直接定位到磁盘上的原文件。
+                                .contextMenu {
+                                    if let url = store.attachmentURL(hit.attachment) {
+                                        Button("在 Finder 中显示") {
+                                            NSWorkspace.shared.activateFileViewerSelecting([url])
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
