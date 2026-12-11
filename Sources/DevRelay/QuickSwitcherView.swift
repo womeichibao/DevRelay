@@ -23,6 +23,13 @@ struct QuickSwitcherSheet: View {
 
     private var filtered: [QuickSwitchItem] { QuickSwitch.filter(items, query: query) }
 
+    /// 最近用过的分支（Raycast / Linear 的最近使用思路）：没敲字时放面板顶部，
+    /// 刚点过的直接点一下就跳过去，不用再敲字找。
+    private var recent: [QuickSwitchItem] {
+        guard query.trimmed.isEmpty else { return [] }
+        return RecentRoles.recentItems(items, ids: RecentRoles.load())
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 8) {
@@ -46,6 +53,23 @@ struct QuickSwitcherSheet: View {
             .padding(.horizontal, 14)
             .padding(.vertical, 11)
             Divider()
+            if !recent.isEmpty {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("最近")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(RelayPalette.muted)
+                        .padding(.horizontal, 14)
+                        .padding(.top, 10)
+                    ForEach(recent) { item in
+                        Button { jump(to: item.id) } label: {
+                            switcherRow(item)
+                        }
+                        .buttonStyle(.plain)
+                        .padding(.horizontal, 6)
+                    }
+                }
+                Divider()
+            }
             if filtered.isEmpty {
                 Text("没有匹配的分支")
                     .font(.system(size: 13))
@@ -55,31 +79,7 @@ struct QuickSwitcherSheet: View {
             } else {
                 List(filtered, selection: $selection) { item in
                     Button { jump(to: item.id) } label: {
-                        HStack(spacing: 10) {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(item.name)
-                                    .font(.system(size: 13, weight: .medium))
-                                Text("\(item.project) · \(item.model)")
-                                    .font(.system(size: 11))
-                                    .foregroundStyle(RelayPalette.muted)
-                            }
-                            Spacer()
-                            if item.pending > 0 {
-                                Text("\(item.pending) 张待确认")
-                                    .font(.system(size: 11, weight: .semibold))
-                                    .foregroundStyle(RelayPalette.accent)
-                                    .padding(.horizontal, 7)
-                                    .padding(.vertical, 2)
-                                    .background(RelayPalette.accentWash, in: Capsule())
-                            }
-                            if item.archived {
-                                Text("已归档")
-                                    .font(.system(size: 11))
-                                    .foregroundStyle(RelayPalette.muted)
-                            }
-                        }
-                        .padding(.vertical, 3)
-                        .contentShape(Rectangle())
+                        switcherRow(item)
                     }
                     .buttonStyle(.plain)
                     .tag(item.id)
@@ -115,6 +115,34 @@ struct QuickSwitcherSheet: View {
                 return .ignored
             }
         }
+    }
+
+    private func switcherRow(_ item: QuickSwitchItem) -> some View {
+        HStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(item.name)
+                    .font(.system(size: 13, weight: .medium))
+                Text("\(item.project) · \(item.model)")
+                    .font(.system(size: 11))
+                    .foregroundStyle(RelayPalette.muted)
+            }
+            Spacer()
+            if item.pending > 0 {
+                Text("\(item.pending) 张待确认")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(RelayPalette.accent)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 2)
+                    .background(RelayPalette.accentWash, in: Capsule())
+            }
+            if item.archived {
+                Text("已归档")
+                    .font(.system(size: 11))
+                    .foregroundStyle(RelayPalette.muted)
+            }
+        }
+        .padding(.vertical, 3)
+        .contentShape(Rectangle())
     }
 
     private func moveSelection(by delta: Int) {

@@ -57,7 +57,13 @@ struct WorkflowTests {
         try tests.conversationExportMarksStarred()
         try tests.turnElapsedStrings()
         try tests.keyboardShortcutsList()
-        print("工作流、模型、项目设置、附件与 Markdown 52 项检查通过。")
+        try tests.promptTemplatesSaveDeleteAndInsert()
+        try tests.acceptanceChecklistParsesAndToggles()
+        try tests.acceptanceChecklistTogglePersists()
+        try tests.conversationExportPlainTextAndJSON()
+        try tests.branchAttachmentsCollectInOrder()
+        try tests.recentRolesRecordAndLoad()
+        print("工作流、模型、项目设置、附件与 Markdown 58 项检查通过。")
     }
 
     func routesApprovedTaskAndResult() async throws {
@@ -1273,13 +1279,15 @@ struct WorkflowTests {
     }
 
     func oldRelayDataDecodesWithoutNewFields() throws {
-        // 整份旧数据缺后加字段（pinned/note/readCount/starred/updated）仍能解开，
+        // 整份旧数据缺后加字段（pinned/note/readCount/starred/updated/checkedAcceptance）仍能解开，
         // 各按默认值补：这是升级不丢数据的底线，之前合成 Codable 会整份抛错。
         let data = """
         {"projects":[{"id":"6F2B1C3A-0000-4000-8000-000000000001","name":"示例","directory":"/tmp",
         "roles":[{"id":"6F2B1C3A-0000-4000-8000-000000000002","kind":"business","name":"主业务",
         "instructions":"做主业务","messages":[{"id":"6F2B1C3A-0000-4000-8000-000000000003",
-        "isUser":false,"text":"你好"}]}],"cards":[]}]}
+        "isUser":false,"text":"你好"}]}],"cards":[{"id":"6F2B1C3A-0000-4000-8000-000000000004",
+        "source":"6F2B1C3A-0000-4000-8000-000000000002","target":"6F2B1C3A-0000-4000-8000-000000000002",
+        "title":"卡","brief":"做","acceptance":"- 一\\n- 二"}]}]}
         """.data(using: .utf8)!
         let restored = try JSONDecoder().decode(RelayData.self, from: data)
         let role = try require(restored.projects.first?.roles.first)
@@ -1287,6 +1295,155 @@ struct WorkflowTests {
         try check(role.note.isEmpty)
         try check(role.readCount == nil)
         try check(role.messages.first?.starred == false)
+        try check(restored.promptTemplates.isEmpty)
+        try check(restored.projects.first?.cards.first?.checkedAcceptance == [])
+    }
+
+    func promptTemplatesSaveDeleteAndInsert() throws {
+        // 口令模板：标题和正文都有的才存，空的拒绝；删掉的模板不再出现；
+        // 插入时前后不是空白就补一个空格，插完光标停在正文末尾。
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let storage = directory.appending(path: "local.json")
+        let store = RelayStore(dataURL: storage) { _, _, _, _, _ in AgentReply(text: "已核对。") }
+        store.saveTemplate(PromptTemplate(title: "  复查  ", body: "  按验收条件复查  "))
+        try check(store.data.promptTemplates.count == 1)
+        try check(store.data.promptTemplates.first?.title == "复查")
+        store.saveTemplate(PromptTemplate(title: "", body: "空标题"))
+        try check(store.data.promptTemplates.count == 1)
+        try check(store.errorMessage != nil)
+        store.errorMessage = nil
+        let reopened = RelayStore(dataURL: storage)
+        try check(reopened.data.promptTemplates.count == 1)
+        store.deleteTemplate(store.data.promptTemplates[0].id)
+        try check(store.data.promptTemplates.isEmpty)
+        store.deleteTemplate(UUID())
+        try check(store.data.promptTemplates.isEmpty)
+
+        let inserted = PromptTemplates.insert("请复查", into: "先说", at: NSRange(location: 2, length: 0))
+        try check(inserted.text == "先说 请复查")
+        try check(inserted.cursor.location == "先说 请复查".utf16.count)
+        let appended = PromptTemplates.insert("请复查", into: "", at: nil)
+        try check(appended.text == "请复查")
+        let middle = PromptTemplates.insert("请复查", into: "前面 后面", at: NSRange(location: 2, length: 0))
+        try check(middle.text == "前面 请复查 后面")
+    }
+
+    func acceptanceChecklistParsesAndToggles() throws {
+        // 验收清单：按行拆，"- "、"1. "、"• " 标记都去掉，空行跳过；勾选切换只改那一项。
+        let items = AcceptanceChecklist.items(from: "- 支持键盘提交\n1. 回归通过\n• 报错有提示\n\n普通行", checked: [1])
+        try check(items.map(\.text) == ["支持键盘提交", "回归通过", "报错有提示", "普通行"])
+        try check(items.map(\.checked) == [false, true, false, false])
+        try check(AcceptanceChecklist.items(from: "  ", checked: []).isEmpty)
+        let toggled = AcceptanceChecklist.toggled([0, 2], index: 1)
+        try check(toggled == [0, 1, 2])
+        try check(AcceptanceChecklist.toggled(toggled, index: 0) == [1, 2])
+    }
+
+    func acceptanceChecklistTogglePersists() throws {
+        // 验收清单勾选进磁盘：点一下勾上，再点一下取消，越界下标忽略，重启后还在。
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let storage = directory.appending(path: "local.json")
+        let store = RelayStore(dataURL: storage) { _, _, _, _, _ in AgentReply(text: "已核对。") }
+        store.addProject(name: "样本项目", directory: directory.path)
+        let business = try require(store.project?.business)
+        let developer = try require(store.project?.roles.first { $0.kind == .developer })
+        let card = RelayCard(source: business.id, target: developer.id, title: "核对",
+                             brief: "核对一下", acceptance: "- 支持键盘提交\n- 回归通过")
+        store.saveCard(card)
+        let saved = try require(store.project?.cards.first)
+        store.toggleAcceptanceItem(cardID: saved.id, index: 0)
+        try check(store.project?.cards.first?.checkedAcceptance == [0])
+        store.toggleAcceptanceItem(cardID: saved.id, index: 0)
+        try check(store.project?.cards.first?.checkedAcceptance == [])
+        store.toggleAcceptanceItem(cardID: saved.id, index: 5)
+        try check(store.project?.cards.first?.checkedAcceptance == [])
+        store.toggleAcceptanceItem(cardID: saved.id, index: 1)
+        let reopened = RelayStore(dataURL: storage)
+        try check(reopened.project?.cards.first?.checkedAcceptance == [1])
+    }
+
+    func recentRolesRecordAndLoad() throws {
+        // ⌘K 最近分支：刚用的排最前面，重复只留一份，最多 5 个，脏键跳过，
+        // 不在的分支不显示。
+        let first = UUID()
+        let second = UUID()
+        let recorded = RecentRoles.record([first, second], id: second)
+        try check(recorded == [second, first])
+        let capped = [UUID(), UUID(), UUID(), UUID(), UUID(), UUID()]
+            .reduce([] as [UUID]) { RecentRoles.record($0, id: $1) }
+        try check(capped.count == 5)
+        let loaded = RecentRoles.loading(["不是UUID", first.uuidString, second.uuidString])
+        try check(loaded == [first, second])
+        let items = [
+            QuickSwitchItem(id: first, name: "主业务", project: "示例", projectID: UUID(),
+                            model: "Codex", pending: 0, archived: false),
+            QuickSwitchItem(id: second, name: "开发", project: "示例", projectID: UUID(),
+                            model: "Codex", pending: 1, archived: false),
+        ]
+        try check(RecentRoles.recentItems(items, ids: [second, first, UUID()]).map(\.id) == [second, first])
+    }
+
+    func branchAttachmentsCollectInOrder() throws {
+        // 附件一览：按消息顺序收集，摘要取消息首行、超长截断，没正文时用“用户消息”。
+        let messages = [
+            RelayMessage(isUser: true, text: "先看这张图", attachments: [RelayAttachment(name: "a.png", isImage: true)]),
+            RelayMessage(isUser: false, text: "好的", attachments: []),
+            RelayMessage(isUser: false, text: "这是报告\n第二行",
+                         attachments: [RelayAttachment(name: "b.pdf", isImage: false),
+                                       RelayAttachment(name: "c.png", isImage: true)]),
+            RelayMessage(isUser: true, text: "", attachments: [RelayAttachment(name: "d.txt", isImage: false)]),
+            RelayMessage(isUser: false, text: String(repeating: "字", count: 50),
+                         attachments: [RelayAttachment(name: "e.png", isImage: true)]),
+        ]
+        let entries = BranchAttachments.collect(from: messages)
+        try check(entries.map(\.attachment.name) == ["a.png", "b.pdf", "c.png", "d.txt", "e.png"])
+        try check(entries.map(\.messageIndex) == [0, 2, 2, 3, 4])
+        try check(entries[1].snippet == "这是报告")
+        try check(entries[3].snippet == "用户消息")
+        try check(entries[0].isUserMessage)
+        try check(!entries[1].isUserMessage)
+        try check(entries[4].snippet.count == 41)
+        try check(entries[4].snippet.hasSuffix("…"))
+    }
+
+    func conversationExportPlainTextAndJSON() throws {
+        // 导出纯文本与 JSON：纯文本不带 Markdown 标记；JSON 能解回来，字段齐全。
+        let project = RelayProject(name: "示例", directory: "/tmp")
+        let role = try require(project.business)
+        let messages = [
+            RelayMessage(isUser: true, text: "核对退款规则"),
+            RelayMessage(isUser: false, text: "已核对。", attachments: [RelayAttachment(name: "截图.png", isImage: true)],
+                         activity: ["思路：读了退款代码"]),
+        ]
+        let text = ConversationExport.plainText(projectName: project.name, role: role,
+                                                messages: messages, displayText: \.text)
+        try check(text.hasPrefix("示例 — 主业务\n\n模型：Codex\n"))
+        try check(text.contains("用户：\n核对退款规则"))
+        try check(!text.contains("#"))
+        try check(text.contains("附件：截图.png"))
+
+        let json = ConversationExport.json(projectName: project.name, role: role,
+                                           messages: messages, displayText: \.text)
+        struct Decoded: Decodable {
+            struct Message: Decodable {
+                var speaker: String
+                var text: String
+                var starred: Bool
+                var attachments: [String]
+                var activity: [String]
+            }
+            var project: String
+            var role: String
+            var model: String
+            var messages: [Message]
+        }
+        let decoded = try JSONDecoder().decode(Decoded.self, from: json.data(using: .utf8)!)
+        try check(decoded.project == "示例")
+        try check(decoded.messages.count == 2)
+        try check(decoded.messages[1].attachments == ["截图.png"])
+        try check(decoded.messages[1].activity == ["思路：读了退款代码"])
     }
 
     func conversationExportMarksStarred() throws {
