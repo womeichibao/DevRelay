@@ -1,12 +1,26 @@
 import { randomUUID } from 'node:crypto'
+import { realpathSync, statSync } from 'node:fs'
 import path from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
-import type { NewRole, Project, Role } from '../../shared/project'
+import type { CodexChatBinding, NewRole, Project, Role } from '../../shared/project'
 import { builtInRoles, type RoleKind } from '../../shared/roles'
 import { UserError } from '../application/input'
 import { inTransaction } from './database'
 
 type RoleRow = Omit<Role, 'readOnly'> & { readOnly: number }
+const SQLITE_CONSTRAINT_UNIQUE = 2067
+
+function codexStorageNamespace(directory: string): string {
+  const invalidDirectory = '请选择有效的 Codex 会话存储目录。'
+  if (!path.isAbsolute(directory)) throw new UserError(invalidDirectory)
+  try {
+    const canonicalDirectory = realpathSync.native(directory)
+    if (statSync(canonicalDirectory).isDirectory()) return canonicalDirectory
+  } catch {
+    throw new UserError(invalidDirectory)
+  }
+  throw new UserError(invalidDirectory)
+}
 
 export class Projects {
   constructor(private readonly db: DatabaseSync) {}
@@ -40,11 +54,30 @@ export class Projects {
 
   roles(projectId: string): Role[] {
     const rows = this.db.prepare(`
-      SELECT roles.id, kind, name, description, read_only AS readOnly, chats.id AS chatId
+      SELECT roles.id, kind, name, description, read_only AS readOnly, chats.id AS chatId,
+             chats.codex_thread_id AS codexThreadId, chats.codex_storage_namespace AS codexStorageNamespace
       FROM roles JOIN chats ON chats.role_id = roles.id
       WHERE roles.project_id = ? ORDER BY roles.rowid
     `).all(projectId) as unknown as RoleRow[]
     return rows.map((row) => ({ ...row, readOnly: row.readOnly === 1 }))
+  }
+
+  bindCodexChat(projectId: string, chatId: string, binding: CodexChatBinding | null): void {
+    const threadId = binding?.threadId.trim() ?? null
+    if (threadId === '') throw new UserError('请填写 Codex 原生会话 ID。')
+    const namespace = binding ? codexStorageNamespace(binding.storageDirectory) : null
+    try {
+      const result = this.db.prepare(`
+        UPDATE chats SET codex_storage_namespace = ?, codex_thread_id = ?
+        WHERE project_id = ? AND id = ?
+      `).run(namespace, threadId, projectId, chatId)
+      if (!result.changes) throw new UserError('聊天不属于该项目。')
+    } catch (error) {
+      if (error instanceof Error && 'errcode' in error && error.errcode === SQLITE_CONSTRAINT_UNIQUE) {
+        throw new UserError('该 Codex 会话已绑定到其他角色。')
+      }
+      throw error
+    }
   }
 
   addRole(input: NewRole): void {

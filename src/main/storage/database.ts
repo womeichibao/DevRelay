@@ -90,6 +90,13 @@ const migrations = [
     FOREIGN KEY (project_id, attempt_id) REFERENCES dispatch_attempts(project_id, id)
   ) STRICT;
   `,
+  `
+  ALTER TABLE chats ADD COLUMN codex_storage_namespace TEXT;
+  ALTER TABLE chats ADD COLUMN codex_thread_id TEXT
+    CHECK ((codex_thread_id IS NULL) = (codex_storage_namespace IS NULL));
+  CREATE UNIQUE INDEX chats_codex_session ON chats(codex_storage_namespace, codex_thread_id)
+    WHERE codex_thread_id IS NOT NULL;
+  `,
 ]
 
 export function inTransaction<T>(db: DatabaseSync, work: () => T): T {

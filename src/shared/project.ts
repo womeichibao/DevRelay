@@ -14,6 +14,13 @@ export interface Role {
   description: string
   readOnly: boolean
   chatId: string
+  codexThreadId: string | null
+  codexStorageNamespace: string | null
+}
+
+export interface CodexChatBinding {
+  storageDirectory: string
+  threadId: string
 }
 
 export interface WorkspaceVersion {
