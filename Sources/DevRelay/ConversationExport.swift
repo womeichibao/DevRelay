@@ -192,6 +192,13 @@ enum ConversationExport {
         for card in related {
             lines.append("- [\(card.status.title)] \(card.title)（\(label(card.source, "来源分支")) → \(label(card.target, "接收分支"))）")
             if !card.brief.trimmed.isEmpty { lines.append("  口令：\(card.brief)") }
+            // 验收条件和备注是卡的核心：导出只写标题和口令，复盘的人看不出
+            // 这张卡做到什么程度算完、又为什么先不确认；勾选状态一起带上。
+            for item in AcceptanceChecklist.items(from: card.acceptance,
+                                                 checked: Set(card.checkedAcceptance)) {
+                lines.append("  \(item.checked ? "[x]" : "[ ]") \(item.text)")
+            }
+            if !card.note.trimmed.isEmpty { lines.append("  备注：\(card.note)") }
         }
         lines.append("")
         return lines
@@ -261,6 +268,13 @@ enum ConversationExport {
                     + "）</li>")
                 if !card.brief.trimmed.isEmpty {
                     parts.append("<li>口令：\(escaping(card.brief))</li>")
+                }
+                for item in AcceptanceChecklist.items(from: card.acceptance,
+                                                     checked: Set(card.checkedAcceptance)) {
+                    parts.append("<li>\(item.checked ? "[x]" : "[ ]") \(escaping(item.text))</li>")
+                }
+                if !card.note.trimmed.isEmpty {
+                    parts.append("<li>备注：\(escaping(card.note))</li>")
                 }
             }
             parts.append("</ul>")
@@ -343,6 +357,10 @@ enum ConversationExport {
             var source: String
             var target: String
             var created: String
+            var brief: String
+            var acceptance: [String]
+            var checkedAcceptance: [Int]
+            var note: String
         }
         struct ExportedAttachment: Codable {
             var name: String
@@ -377,7 +395,13 @@ enum ConversationExport {
                 ExportedCard(title: card.title, status: card.status.title,
                              source: label(card.source, "来源分支"),
                              target: label(card.target, "接收分支"),
-                             created: isoString(from: card.created))
+                             created: isoString(from: card.created),
+                             brief: card.brief,
+                             acceptance: AcceptanceChecklist.items(
+                                from: card.acceptance,
+                                checked: Set(card.checkedAcceptance)).map(\.text),
+                             checkedAcceptance: card.checkedAcceptance,
+                             note: card.note)
             },
             attachments: messages.flatMap { message in
                 (message.attachments ?? []).map { attachment in
