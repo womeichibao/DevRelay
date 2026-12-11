@@ -128,7 +128,14 @@ struct WorkflowTests {
         try tests.jumpToMessageAcrossProjectsSwitchesProject()
         try tests.branchAttachmentMessageIDResolves()
         try tests.cardMarkdownFormatsSingleCard()
-        print("工作流、模型、项目设置、附件与 Markdown 123 项检查通过。")
+        try tests.unreadJumpFindsFirstUnread()
+        try await tests.selectRoleJumpsToFirstUnread()
+        try tests.roleNamingCopyNameIsUnique()
+        try tests.duplicateRoleCopiesSettingsAndStartsFresh()
+        try tests.attachmentSizeFormatsBytes()
+        try tests.attachmentSizeDecodesFromOldData()
+        try tests.attachmentDraftRecordsSize()
+        print("工作流、模型、项目设置、附件与 Markdown 130 项检查通过。")
     }
 
     func routesApprovedTaskAndResult() async throws {
@@ -2874,6 +2881,113 @@ struct WorkflowTests {
         let bareText = CardExport.cardMarkdown(card: bare, sourceName: "主业务", targetName: "开发")
         try check(!bareText.contains("口令"))
         try check(!bareText.contains("验收"))
+    }
+
+    func unreadJumpFindsFirstUnread() throws {
+        // 第一条未读：已读数是点开前记下的，读到哪就从下一条开始算；全部读过、
+        // 旧数据没有已读数、没有消息时都没有未读。
+        let messages = (1...3).map { RelayMessage(isUser: false, text: "第\($0)条") }
+        let first = try require(UnreadJump.firstUnread(in: messages, readCount: 0))
+        try check(first.id == messages[0].id)
+        try check(first.count == 3)
+        let second = try require(UnreadJump.firstUnread(in: messages, readCount: 1))
+        try check(second.id == messages[1].id)
+        try check(second.count == 2)
+        try check(UnreadJump.firstUnread(in: messages, readCount: 3) == nil)
+        try check(UnreadJump.firstUnread(in: messages, readCount: nil) == nil)
+        try check(UnreadJump.firstUnread(in: [], readCount: 0) == nil)
+    }
+
+    func selectRoleJumpsToFirstUnread() async throws {
+        // 点开有未读的分支：跳转目标和分隔线都记成第一条未读，条数是未读数；
+        // 点开没有未读的分支：分隔线清掉，旧的跳转目标也不留。
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let storage = directory.appending(path: "local.json")
+        let store = RelayStore(dataURL: storage) { _, _, _, _, _ in AgentReply(text: "已核对。") }
+        store.addProject(name: "样本项目", directory: directory.path)
+        let business = try require(store.project?.business)
+        let developer = try require(store.project?.roles.first { $0.kind == .developer })
+        store.selectRole(developer.id)
+        let card = RelayCard(source: developer.id, target: business.id, title: "核对", brief: "核对一下")
+        store.saveCard(card)
+        let saved = try require(store.project?.cards.first)
+        store.confirmCard(saved.id)
+        try await waitForTurns(store)
+        let businessMessages = try require(store.project?.role(business.id)?.messages)
+        try check(store.project?.role(business.id)?.unreadCount == 2)
+        store.selectRole(business.id)
+        try check(store.jumpToMessageID == businessMessages[0].id)
+        try check(store.unreadDividerID == businessMessages[0].id)
+        try check(store.unreadDividerCount == 2)
+        store.selectRole(developer.id)
+        try check(store.unreadDividerID == nil)
+        try check(store.unreadDividerCount == 0)
+        try check(store.jumpToMessageID == nil)
+    }
+
+    func roleNamingCopyNameIsUnique() throws {
+        // 复制分支的名字：默认加“副本”，重名了再往后加数字；空名字先给个“分支”。
+        try check(RoleNaming.copyName(for: "开发", existing: []) == "开发 副本")
+        try check(RoleNaming.copyName(for: "开发", existing: ["开发 副本"]) == "开发 副本 2")
+        try check(RoleNaming.copyName(for: "开发", existing: ["开发 副本", "开发 副本 2"]) == "开发 副本 3")
+        try check(RoleNaming.copyName(for: "  ", existing: []) == "分支 副本")
+    }
+
+    func duplicateRoleCopiesSettingsAndStartsFresh() throws {
+        // 复制分支：提供方、模型、提示词和备注照搬，消息、会话绑定和耗时统计
+        // 不带，全新对话；名字自动加“副本”，再复制一次加数字；主业务不复制。
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let storage = directory.appending(path: "local.json")
+        let store = RelayStore(dataURL: storage) { _, _, _, _, _ in AgentReply(text: "已核对。") }
+        store.addProject(name: "样本项目", directory: directory.path)
+        var developer = try require(store.project?.roles.first { $0.kind == .developer })
+        developer.model = "gpt-6"
+        developer.instructions = "自定义提示词"
+        developer.note = "负责登录"
+        try check(store.saveRole(developer))
+        try check(store.duplicateRole(developer.id))
+        let copy = try require(store.project?.roles.first { $0.name == "开发 副本" })
+        try check(copy.kind == .developer)
+        try check(copy.model == "gpt-6")
+        try check(copy.instructions == "自定义提示词")
+        try check(copy.note == "负责登录")
+        try check(copy.messages.isEmpty)
+        try check(copy.sessionID == nil)
+        try check(copy.readCount == 0)
+        try check(copy.archived == false)
+        try check(store.duplicateRole(developer.id))
+        try check(store.project?.roles.contains { $0.name == "开发 副本 2" } == true)
+        let business = try require(store.project?.business)
+        try check(store.duplicateRole(business.id) == false)
+    }
+
+    func attachmentSizeFormatsBytes() throws {
+        // 附件大小文案：1024 以下写 B，1 MB 以下写 KB，1 MB 以上写一位小数 MB。
+        try check(AttachmentSize.string(bytes: 0) == "0 B")
+        try check(AttachmentSize.string(bytes: 512) == "512 B")
+        try check(AttachmentSize.string(bytes: 1023) == "1023 B")
+        try check(AttachmentSize.string(bytes: 1024) == "1 KB")
+        try check(AttachmentSize.string(bytes: 1536) == "1 KB")
+        try check(AttachmentSize.string(bytes: 1048575) == "1023 KB")
+        try check(AttachmentSize.string(bytes: 1048576) == "1.0 MB")
+        try check(AttachmentSize.string(bytes: 2500000) == "2.4 MB")
+    }
+
+    func attachmentSizeDecodesFromOldData() throws {
+        // 旧数据没有 size 字段：解码为 nil，不显示、不编造；有 size 时照常读出来。
+        let old = "{\"name\":\"a.pdf\",\"isImage\":false}".data(using: .utf8)!
+        let restored = try JSONDecoder().decode(RelayAttachment.self, from: old)
+        try check(restored.size == nil)
+        let sized = "{\"name\":\"a.pdf\",\"isImage\":false,\"size\":2048}".data(using: .utf8)!
+        try check(JSONDecoder().decode(RelayAttachment.self, from: sized).size == 2048)
+    }
+
+    func attachmentDraftRecordsSize() throws {
+        // 建草稿时大小按文件内容记：100 字节的文件就是 100，不用事后去磁盘上量。
+        let draft = try AttachmentDraft(name: "a.txt", data: Data(repeating: 0, count: 100))
+        try check(draft.attachment.size == 100)
     }
 
     private func addMessage(_ text: String, to roleID: UUID, in project: inout RelayProject, isUser: Bool = true) {
