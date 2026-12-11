@@ -630,6 +630,11 @@ private struct CardFields: View {
 struct CardReviewSheet: View {
     let store: RelayStore
     let cardID: UUID
+    // 逐张审卡（Linear 收件箱的思路）：待确认卡一多，审完一张直接跳下一张，
+    // 不用关掉再点；没有下一张时审完就关掉。由 WorkspaceView 按待确认列表算好传进来。
+    var nextPendingID: UUID? = nil
+    var pendingRemaining: Int = 0
+    var advance: ((UUID) -> Void)? = nil
 
     @Environment(\.dismiss) private var dismiss
     @State private var editing: RelayCard?
@@ -693,7 +698,7 @@ struct CardReviewSheet: View {
                 case .cancel:
                     Button("撤销卡片", role: .destructive) {
                         store.cancelCard(cardID)
-                        dismiss()
+                        advanceOrDismiss()
                     }
                 case .recover(let delivered):
                     Button(delivered ? "记为已送达" : "移回待确认") {
@@ -918,6 +923,11 @@ struct CardReviewSheet: View {
         .accessibilityElement(children: .combine)
     }
 
+    /// 审完一张还有下一张待确认时直接跳过去（逐张审卡），没有就关掉详情页。
+    private func advanceOrDismiss() {
+        if let next = nextPendingID { advance?(next) } else { dismiss() }
+    }
+
     @ViewBuilder
     private func buttons(card: RelayCard, in project: RelayProject) -> some View {
         if let editing {
@@ -951,13 +961,24 @@ struct CardReviewSheet: View {
                 Button("撤销卡片", role: .destructive) { confirmation = .cancel }
                     .relayAction()
                 Button("编辑") { editing = card }.relayAction()
+                // 逐张审卡：不用关掉详情页再点下一张，直接跳过去；
+                // 没有下一张时不显示，审完确认就关掉。
+                if let next = nextPendingID {
+                    Button {
+                        advance?(next)
+                    } label: {
+                        Label("下一张待确认", systemImage: "chevron.right")
+                    }
+                    .relayAction()
+                    .help(pendingRemaining > 0 ? "还有 \(pendingRemaining) 张待确认" : "跳到下一张待确认")
+                }
                 Button {
                     store.confirmCard(cardID)
                     if let storeError = store.errorMessage {
                         error = storeError
                         store.errorMessage = nil
                     } else {
-                        dismiss()
+                        advanceOrDismiss()
                     }
                 } label: {
                     Label("确认发送", systemImage: "arrow.up.right")
@@ -1189,6 +1210,15 @@ struct AttachmentsSheet: View {
                 }
                 .buttonStyle(.plain)
                 .help("打开 \(entry.attachment.name)")
+            }
+        }
+        // 在 Finder 中显示（macOS 文件浏览的右键思路）：附件在磁盘上的原文件
+        // 要改名、压缩或发给别人时，不用先猜它存在哪个目录，直接定位过去。
+        .contextMenu {
+            if let url {
+                Button("在 Finder 中显示") {
+                    NSWorkspace.shared.activateFileViewerSelecting([url])
+                }
             }
         }
     }

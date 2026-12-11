@@ -32,8 +32,15 @@ enum ConversationExport {
         return formatter.string(from: date)
     }
 
+    /// 与本分支有关的交接卡（来源或接收是这个分支）：导出对话时顺带列出来，
+    /// 汇报或复盘时不用再另开交接列表对；没有时不写这一节。
+    static func relatedCards(for role: RelayRole, in cards: [RelayCard]) -> [RelayCard] {
+        cards.filter { $0.source == role.id || $0.target == role.id }
+    }
+
     static func markdown(projectName: String, role: RelayRole, messages: [RelayMessage],
-                         displayText: (RelayMessage) -> String) -> String {
+                         displayText: (RelayMessage) -> String,
+                         cards: [RelayCard] = [], roleName: @escaping (UUID) -> String = { _ in "" }) -> String {
         var lines: [String] = [
             "# \(projectName) — \(role.name)",
             "",
@@ -59,14 +66,36 @@ enum ConversationExport {
             }
             lines.append("")
         }
+        lines.append(contentsOf: cardSection(for: role, cards: cards, roleName: roleName,
+                                             heading: "## 交接卡"))
         // 去掉末尾多余的空行，文件末尾只留一个换行。
         while lines.last?.isEmpty == true { lines.removeLast() }
         return lines.joined(separator: "\n") + "\n"
     }
 
+    /// 交接卡一节的文本行：Markdown 用 `## 交接卡` 标题，纯文本用 `交接卡：`；
+    /// 每张卡一行状态加标题加路由，口令写在下一行缩进处。
+    private static func cardSection(for role: RelayRole, cards: [RelayCard],
+                                    roleName: @escaping (UUID) -> String, heading: String) -> [String] {
+        let related = relatedCards(for: role, in: cards)
+        guard !related.isEmpty else { return [] }
+        let label = { (id: UUID, fallback: String) -> String in
+            let name = roleName(id)
+            return name.isEmpty ? fallback : name
+        }
+        var lines = [heading, ""]
+        for card in related {
+            lines.append("- [\(card.status.title)] \(card.title)（\(label(card.source, "来源分支")) → \(label(card.target, "接收分支"))）")
+            if !card.brief.trimmed.isEmpty { lines.append("  口令：\(card.brief)") }
+        }
+        lines.append("")
+        return lines
+    }
+
     /// 纯文本导出：同一份对话，不带 Markdown 标记，粘贴到别处不用再清格式。
     static func plainText(projectName: String, role: RelayRole, messages: [RelayMessage],
-                          displayText: (RelayMessage) -> String) -> String {
+                          displayText: (RelayMessage) -> String,
+                          cards: [RelayCard] = [], roleName: @escaping (UUID) -> String = { _ in "" }) -> String {
         var lines: [String] = [
             "\(projectName) — \(role.name)",
             "",
@@ -90,6 +119,8 @@ enum ConversationExport {
             }
             lines.append("")
         }
+        lines.append(contentsOf: cardSection(for: role, cards: cards, roleName: roleName,
+                                             heading: "交接卡："))
         while lines.last?.isEmpty == true { lines.removeLast() }
         return lines.joined(separator: "\n") + "\n"
     }
@@ -97,7 +128,8 @@ enum ConversationExport {
     /// JSON 导出：同一份对话，结构化数据，方便别的工具读取或归档。
     /// 编码失败时返回空消息列表的 JSON，不抛错、不拦导出。
     static func json(projectName: String, role: RelayRole, messages: [RelayMessage],
-                     displayText: (RelayMessage) -> String) -> String {
+                     displayText: (RelayMessage) -> String,
+                     cards: [RelayCard] = [], roleName: @escaping (UUID) -> String = { _ in "" }) -> String {
         struct ExportedMessage: Codable {
             var speaker: String
             var text: String
@@ -106,11 +138,23 @@ enum ConversationExport {
             var attachments: [String]
             var activity: [String]
         }
+        struct ExportedCard: Codable {
+            var title: String
+            var status: String
+            var source: String
+            var target: String
+            var created: String
+        }
         struct ExportedConversation: Codable {
             var project: String
             var role: String
             var model: String
             var messages: [ExportedMessage]
+            var cards: [ExportedCard]
+        }
+        let label = { (id: UUID, fallback: String) -> String in
+            let name = roleName(id)
+            return name.isEmpty ? fallback : name
         }
         let exported = ExportedConversation(
             project: projectName, role: role.name,
@@ -123,6 +167,12 @@ enum ConversationExport {
                     text: text, created: isoString(from: message.created), starred: message.starred,
                     attachments: (message.attachments ?? []).map(\.name),
                     activity: message.activity ?? [])
+            },
+            cards: relatedCards(for: role, in: cards).map { card in
+                ExportedCard(title: card.title, status: card.status.title,
+                             source: label(card.source, "来源分支"),
+                             target: label(card.target, "接收分支"),
+                             created: isoString(from: card.created))
             })
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]

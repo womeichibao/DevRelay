@@ -14,6 +14,9 @@ final class RelayStore {
     private(set) var streamingText: [UUID: String] = [:]
     /// 各分支本轮开始执行的时间：执行中显示“已用几秒”，轮次结束即清掉。
     private(set) var turnStartedAt: [UUID: Date] = [:]
+    /// 各分支上一轮成功跑完用了多久（只记内存，不进磁盘）：回复旁写“用时几秒”，
+    /// 下次同样口令等多久心里有数；新一轮开始时清掉，失败和中止不记。
+    private(set) var lastTurnDuration: [UUID: TimeInterval] = [:]
     /// 各分支最近一次轮次失败的原因（只记内存，不进磁盘）：失败只弹一次 alert
     /// 很容易错过，原因留在对话里，下一轮开始时清掉。
     private(set) var lastTurnError: [UUID: String] = [:]
@@ -711,6 +714,7 @@ final class RelayStore {
         runningRoles.insert(role.id)
         // 新一轮开始，上一轮的失败横幅就清掉：原因只留到下一轮开始。
         lastTurnError[role.id] = nil
+        lastTurnDuration[role.id] = nil
         turnActivity[role.id] = ["AI 正在思考…"]
         streamingText[role.id] = ""
         turnStartedAt[role.id] = Date()
@@ -750,6 +754,10 @@ final class RelayStore {
                 let saved = finish(projectID: project.id, roleID: role.id, message: request,
                                    attachments: attachments, reply: reply, cardID: cardID,
                                    handoffTargets: handoffTargets, handoffAttachments: handoffAttachments)
+                // 上一轮用时记下来：turnStartedAt 在 defer 里才清，这里还能读到。
+                if let started = turnStartedAt[role.id] {
+                    lastTurnDuration[role.id] = Date().timeIntervalSince(started)
+                }
                 onDelivery?(saved)
             } catch {
                 if token.isCancelled || error is CancellationError {

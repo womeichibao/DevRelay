@@ -93,7 +93,11 @@ struct WorkflowTests {
         try tests.cardExportMarkdownListsStatusRouteAndBrief()
         try tests.branchAttachmentsFilterSplitsImagesAndFiles()
         try tests.branchAttachmentsSearchByName()
-        print("工作流、模型、项目设置、附件与 Markdown 88 项检查通过。")
+        try tests.cardReviewNextPendingMovesThroughPendingCards()
+        try tests.turnDurationStrings()
+        try await tests.turnDurationIsRecordedAfterSuccessfulTurn()
+        try tests.conversationExportIncludesRelatedCards()
+        print("工作流、模型、项目设置、附件与 Markdown 92 项检查通过。")
     }
 
     func routesApprovedTaskAndResult() async throws {
@@ -2101,6 +2105,95 @@ struct WorkflowTests {
         let images = BranchAttachments.filter(entries: entries, kind: .images)
         try check(BranchAttachments.search(entries: images, query: "登录").count == 2)
         try check(BranchAttachments.search(entries: images, query: "PDF").isEmpty)
+    }
+
+    func cardReviewNextPendingMovesThroughPendingCards() throws {
+        // 逐张审卡：按待确认顺序往后跳，最后一张没有下一张，当前不在列表里
+        // 时从第一张开始，空列表也没有下一张。
+        let first = RelayCard(source: UUID(), target: UUID(), title: "一", brief: "一")
+        let second = RelayCard(source: UUID(), target: UUID(), title: "二", brief: "二")
+        let third = RelayCard(source: UUID(), target: UUID(), title: "三", brief: "三")
+        let pending = [first, second, third]
+        try check(CardReview.nextPending(after: first.id, in: pending) == second.id)
+        try check(CardReview.nextPending(after: second.id, in: pending) == third.id)
+        try check(CardReview.nextPending(after: third.id, in: pending) == nil)
+        try check(CardReview.nextPending(after: UUID(), in: pending) == first.id)
+        try check(CardReview.nextPending(after: first.id, in: []) == nil)
+    }
+
+    func turnDurationStrings() throws {
+        // 上一轮用时文案：60 秒内只显示秒，60 秒以上显示分和秒，1 小时以上显示小时和分。
+        try check(RelayTime.durationString(seconds: 0) == "0 秒")
+        try check(RelayTime.durationString(seconds: 45) == "45 秒")
+        try check(RelayTime.durationString(seconds: 75) == "1 分 15 秒")
+        try check(RelayTime.durationString(seconds: 3665) == "1 小时 1 分")
+        try check(RelayTime.durationString(seconds: -10) == "0 秒")
+        // 执行中计时和上一轮用时共用同一份文案，改一处两处都对。
+        let start = Date(timeIntervalSince1970: 0)
+        try check(RelayTime.elapsedString(from: start, now: start.addingTimeInterval(75)) == "1 分 15 秒")
+    }
+
+    func turnDurationIsRecordedAfterSuccessfulTurn() async throws {
+        // 上一轮用时：轮次成功跑完才记，失败和中止不记；只记内存，不进磁盘。
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let storage = directory.appending(path: "local.json")
+        let store = RelayStore(dataURL: storage) { _, _, _, _, _ in AgentReply(text: "已完成。") }
+        store.addProject(name: "示例", directory: directory.path)
+        let roleID = try require(store.role?.id)
+        try check(store.lastTurnDuration[roleID] == nil)
+        try check(store.send("做完发我"))
+        try await waitForTurns(store)
+        let duration = try require(store.lastTurnDuration[roleID])
+        try check(duration >= 0)
+    }
+
+    func conversationExportIncludesRelatedCards() throws {
+        // 导出对话附带交接卡：只列来源或接收是这个分支的卡，状态、路由、口令都在；
+        // 和这个分支无关的卡不列；没有相关卡时不写这一节。
+        let project = RelayProject(name: "示例", directory: "/tmp")
+        let business = try require(project.business)
+        let developer = try require(project.roles.first { $0.kind == .developer })
+        let messages = [RelayMessage(isUser: true, text: "开工")]
+        let related = RelayCard(source: business.id, target: developer.id,
+                                title: "落地登录", brief: "实现登录表单")
+        let unrelated = RelayCard(source: UUID(), target: UUID(), title: "别家的卡", brief: "别家")
+        let cards = [related, unrelated]
+        let roleName = { (id: UUID) in project.role(id)?.name ?? "" }
+        let markdown = ConversationExport.markdown(projectName: project.name, role: business,
+                                                   messages: messages, displayText: \.text,
+                                                   cards: cards, roleName: roleName)
+        try check(markdown.contains("## 交接卡"))
+        try check(markdown.contains("[待确认] 落地登录（主业务 → 开发）"))
+        try check(markdown.contains("口令：实现登录表单"))
+        try check(!markdown.contains("别家的卡"))
+        let text = ConversationExport.plainText(projectName: project.name, role: business,
+                                                messages: messages, displayText: \.text,
+                                                cards: cards, roleName: roleName)
+        try check(text.contains("交接卡："))
+        try check(text.contains("[待确认] 落地登录"))
+        let json = ConversationExport.json(projectName: project.name, role: business,
+                                           messages: messages, displayText: \.text,
+                                           cards: cards, roleName: roleName)
+        struct Decoded: Decodable {
+            struct Card: Decodable {
+                var title: String
+                var status: String
+                var source: String
+                var target: String
+            }
+            var cards: [Card]
+        }
+        let decoded = try JSONDecoder().decode(Decoded.self, from: json.data(using: .utf8)!)
+        try check(decoded.cards.count == 1)
+        try check(decoded.cards.first?.title == "落地登录")
+        try check(decoded.cards.first?.status == "待确认")
+        try check(decoded.cards.first?.source == "主业务")
+        try check(decoded.cards.first?.target == "开发")
+        // 没有相关卡时不写交接卡一节，旧导出行为不变。
+        let empty = ConversationExport.markdown(projectName: project.name, role: business,
+                                                messages: messages, displayText: \.text)
+        try check(!empty.contains("交接卡"))
     }
 
     private func fixture() throws -> URL {

@@ -562,7 +562,13 @@ enum RelayTime {
 
     /// 执行中已用时间：轮次跑了多久一眼看到，跑得久了就知道该等还是该停。
     static func elapsedString(from date: Date, now: Date = Date()) -> String {
-        let seconds = max(0, Int(now.timeIntervalSince(date)))
+        durationString(seconds: max(0, Int(now.timeIntervalSince(date))))
+    }
+
+    /// 一段时长：60 秒内只显示秒，60 秒以上显示分和秒，1 小时以上显示小时和分。
+    /// 上一轮用时和执行中计时共用，免得两处文案写岔。
+    static func durationString(seconds: Int) -> String {
+        let seconds = max(0, seconds)
         if seconds < 60 { return "\(seconds) 秒" }
         if seconds < 3600 { return "\(seconds / 60) 分 \(String(format: "%02d", seconds % 60)) 秒" }
         return "\(seconds / 3600) 小时 \(seconds % 3600 / 60) 分"
