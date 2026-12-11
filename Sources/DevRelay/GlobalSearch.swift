@@ -112,6 +112,35 @@ enum GlobalSearch {
         projects.flatMap { searchAttachments(in: $0, query: query) }
     }
 
+    /// 结果排序（GitHub / Linear 的搜索排序思路）：默认按分支顺序，和对话里
+    /// 的顺序一致；切到最新优先时，同句话在好几个分支出现过，先看到最近那条。
+    enum Sort: String, CaseIterable, Identifiable {
+        case branchOrder, newestFirst
+
+        var id: Self { self }
+
+        var title: String {
+            switch self {
+            case .branchOrder: "按分支顺序"
+            case .newestFirst: "最新优先"
+            }
+        }
+    }
+
+    /// 最新优先：按时间倒序，同一时间的命中保持原来的分支顺序
+    /// （Swift 的 sorted 是稳定排序）；按分支顺序时原样返回。
+    static func sorted(_ hits: [Hit], by sort: Sort) -> [Hit] {
+        sort == .newestFirst ? hits.sorted { $0.message.created > $1.message.created } : hits
+    }
+
+    static func sorted(_ hits: [CardHit], by sort: Sort) -> [CardHit] {
+        sort == .newestFirst ? hits.sorted { $0.card.created > $1.card.created } : hits
+    }
+
+    static func sorted(_ hits: [AttachmentHit], by sort: Sort) -> [AttachmentHit] {
+        sort == .newestFirst ? hits.sorted { $0.messageCreated > $1.messageCreated } : hits
+    }
+
     /// 命中词分段（GitHub / Linear 的搜索结果思路）：摘要里光写命中处前后
     /// 的上下文还不够，命中词本身加粗才一眼看到为什么这条被搜出来；
     /// Markdown 渲染里做命中高亮成本高、容易把渲染弄乱，摘要是纯文本，

@@ -588,6 +588,13 @@ private struct SessionPickerSheet: View {
                                         .foregroundStyle(.secondary)
                                         .lineLimit(1)
                                         .truncationMode(.middle)
+                                    // 最后活动时间：标题相似的会话好几个时，先看最近动过哪个；
+                                    // 拿不到时间时不显示，不编造。
+                                    if let lastActive = session.lastActive {
+                                        Text("最后活动：\(RelayTime.agoString(from: lastActive))")
+                                            .font(.system(size: 11))
+                                            .foregroundStyle(.secondary)
+                                    }
                                 }
                             }
                             .padding(.vertical, 5)
@@ -1154,6 +1161,26 @@ struct CardReviewSheet: View {
                 .relayAction(prominent: true)
                 .disabled(project.role(card.target)?.archived != false || store.isRunning(card.target))
                 .help("把口令发给当前接收分支")
+                // 确认后直接看接收分支跑起来：确认完通常就想盯着目标分支
+                // 的执行，不用关掉详情页再去侧边栏找；接收分支正在执行或
+                // 已归档时不给，和“确认发送”是同一套禁用条件。
+                if let target = project.role(card.target), !target.archived {
+                    Button {
+                        store.confirmCard(cardID)
+                        if let storeError = store.errorMessage {
+                            error = storeError
+                            store.errorMessage = nil
+                        } else {
+                            store.selectRole(target.id)
+                            dismiss()
+                        }
+                    } label: {
+                        Label("确认并打开\(target.name)分支", systemImage: "arrow.up.right.circle")
+                    }
+                    .relayAction()
+                    .disabled(store.isRunning(card.target))
+                    .help("把口令发给接收分支，并打开它的对话看执行")
+                }
             }
             if card.status == .uncertain || card.status == .failed {
                 Button("撤销卡片", role: .destructive) { confirmation = .cancel }
@@ -1551,18 +1578,19 @@ struct DiagnosticsSheet: View {
 struct GlobalSearchSheet: View {
     let store: RelayStore
     @State private var query = ""
+    @State private var sort: GlobalSearch.Sort = .branchOrder
     @Environment(\.dismiss) private var dismiss
 
     private var hits: [GlobalSearch.Hit] {
-        GlobalSearch.search(in: store.data.projects, query: query)
+        GlobalSearch.sorted(GlobalSearch.search(in: store.data.projects, query: query), by: sort)
     }
 
     private var cardHits: [GlobalSearch.CardHit] {
-        GlobalSearch.searchCards(in: store.data.projects, query: query)
+        GlobalSearch.sorted(GlobalSearch.searchCards(in: store.data.projects, query: query), by: sort)
     }
 
     private var attachmentHits: [GlobalSearch.AttachmentHit] {
-        GlobalSearch.searchAttachments(in: store.data.projects, query: query)
+        GlobalSearch.sorted(GlobalSearch.searchAttachments(in: store.data.projects, query: query), by: sort)
     }
 
     /// 摘要里的命中词加粗（GitHub / Linear 的搜索结果思路）：分段里命中
@@ -1598,9 +1626,36 @@ struct GlobalSearchSheet: View {
                         .font(.system(size: 12))
                         .foregroundStyle(RelayPalette.muted)
                 } else {
-                    Text("共 \(hits.count) 条消息 · \(cardHits.count) 张卡 · \(attachmentHits.count) 个附件")
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(RelayPalette.muted)
+                    HStack {
+                        Text("共 \(hits.count) 条消息 · \(cardHits.count) 张卡 · \(attachmentHits.count) 个附件")
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(RelayPalette.muted)
+                        Spacer()
+                        // 结果排序：同句话在好几个分支出现过时，最新优先先看到
+                        // 最近那条；默认按分支顺序，和对话里的顺序一致。
+                        Menu {
+                            ForEach(GlobalSearch.Sort.allCases) { option in
+                                Button { sort = option } label: {
+                                    if sort == option {
+                                        Label(option.title, systemImage: "checkmark")
+                                    } else {
+                                        Text(option.title)
+                                    }
+                                }
+                            }
+                        } label: {
+                            HStack(spacing: 3) {
+                                Image(systemName: "arrow.up.arrow.down")
+                                    .font(.system(size: 9, weight: .medium))
+                                Text(sort.title)
+                            }
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(RelayPalette.muted)
+                        }
+                        .menuStyle(.borderlessButton)
+                        .help("搜索结果按分支顺序或最新优先排序")
+                        .accessibilityLabel("搜索结果排序，当前\(sort.title)")
+                    }
                     ScrollView {
                         LazyVStack(alignment: .leading, spacing: 4) {
                             ForEach(cardHits) { hit in
