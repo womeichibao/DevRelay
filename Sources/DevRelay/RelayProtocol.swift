@@ -42,6 +42,17 @@ enum RelayProtocol {
         """
     }
 
+    static func handoffIntent(targets: [RelayRole]) -> String {
+        guard !targets.isEmpty else { return "" }
+        let list = targets.map { "- \($0.id.uuidString)：\($0.name)" }.joined(separator: "\n")
+        return """
+
+        [交接意向]
+        用户希望把这件事交给下面列出的会话，而不是直接按原文建卡。请先理解请求内容：例如“第一阶段”要到 PRD 或项目文档里查它指什么、包含哪些内容和验收条件，再按上面的交接规则用 <relay_tasks> 生成待确认任务卡，brief 和验收条件由你组织成接收方可直接执行的完整口令，不要直接复述用户原文。卡片由用户审核后才发送。
+        \(list)
+        """
+    }
+
     static func delivery(_ card: RelayCard, project: RelayProject, nickname: String) -> String {
         let source = project.role(card.source)?.name ?? "项目成员"
         let heading = switch card.kind {

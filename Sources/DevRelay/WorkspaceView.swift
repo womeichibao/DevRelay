@@ -497,32 +497,28 @@ private struct ConversationView: View {
                         } else if message.isUser {
                             userMessage(message)
                         } else {
-                            let reply = messageText(message)
-                            HStack(alignment: .top, spacing: 10) {
-                                RelayRoleAvatar(kind: role.kind, size: 31)
-                                VStack(alignment: .leading, spacing: 5) {
-                                    Text(role.name)
-                                        .font(.system(size: 11, weight: .semibold))
-                                        .foregroundStyle(RelayPalette.muted)
-                                    MarkdownMessageView(source: reply)
-                                        .equatable()
-                                    CopyReplyButton(source: reply)
-                                }
-                                .padding(.top, 2)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                            }
+                            AssistantMessage(role: role, message: message, reply: messageText(message))
                         }
                     }
                     if store.isRunning(role.id) || refreshing {
-                        HStack(spacing: 10) {
+                        HStack(alignment: .top, spacing: 10) {
                             if store.isRunning(role.id) {
                                 RelayRoleAvatar(kind: role.kind, size: 31, presence: .working)
                             } else {
                                 ProgressView().controlSize(.small).frame(width: 31)
                             }
-                            Text(store.isRunning(role.id) ? "执行中" : "读取会话历史")
-                                .font(.system(size: 12))
-                                .foregroundStyle(RelayPalette.muted)
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(store.isRunning(role.id) ? "执行中" : "读取会话历史")
+                                    .font(.system(size: 12))
+                                    .foregroundStyle(RelayPalette.muted)
+                                if store.isRunning(role.id) {
+                                    ForEach(store.turnActivity[role.id] ?? ["AI 正在思考…"], id: \.self) { step in
+                                        Text(step)
+                                            .font(.system(size: 11))
+                                            .foregroundStyle(RelayPalette.muted)
+                                    }
+                                }
+                            }
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
                     }
@@ -539,6 +535,14 @@ private struct ConversationView: View {
                 .padding(.horizontal, 22)
                 .padding(.vertical, 22)
                 .frame(maxWidth: .infinity)
+            }
+            .onAppear {
+                // 进对话默认看到最新消息：只在进入、历史加载、消息变化时滚到底部，
+                // 不在每次重绘时强制滚动，方便用户手动上翻看历史。
+                proxy.scrollTo("end-of-conversation", anchor: .bottom)
+            }
+            .onChange(of: historyKey) { _, _ in
+                proxy.scrollTo("end-of-conversation", anchor: .bottom)
             }
             .onChange(of: messages.count) { _, _ in
                 proxy.scrollTo("end-of-conversation", anchor: .bottom)
@@ -614,6 +618,8 @@ private struct ConversationView: View {
     private var composer: some View {
         let handoff = ConversationMentions.handoff(in: prompt, recipients: mentionRecipients)
         let preparesCards = !handoff.targetIDs.isEmpty
+        // 主业务/子需求的 @提及由当前 AI 先理解再生成待确认卡，其他角色仍直接建卡。
+        let aiMediatedHandoff = preparesCards && (role.kind == .business || role.kind == .requirement)
         return VStack(alignment: .leading, spacing: 5) {
             if let query = activeMention, !sendingAttachments {
                 mentionSuggestions(query)
@@ -670,14 +676,16 @@ private struct ConversationView: View {
                 }
                 quickModelMenu
                 Button(action: sendPrompt) {
-                    Label(preparesCards ? "生成交接" : "发送", systemImage: preparesCards ? "arrow.up.right" : "arrow.up")
+                    Label(aiMediatedHandoff ? "让 AI 生成交接" : preparesCards ? "生成交接" : "发送",
+                          systemImage: preparesCards ? "arrow.up.right" : "arrow.up")
                         .fixedSize()
                 }
                 .relayAction(prominent: true)
-                .keyboardShortcut(.return, modifiers: .command)
                 .disabled(store.isRunning(role.id) || attachmentLoads > 0 || (attachmentDrafts.isEmpty
-                    && (prompt.trimmed.isEmpty || (preparesCards && handoff.brief.isEmpty))))
-                .help(preparesCards ? "为提及的会话生成待确认交接（⌘↩）" : "发送消息（⌘↩）")
+                    && (prompt.trimmed.isEmpty || (!aiMediatedHandoff && preparesCards && handoff.brief.isEmpty))))
+                .help(aiMediatedHandoff
+                    ? "让当前 AI 理解请求后生成待确认交接，仍需你审核卡内容、确认后才发送（回车发送，Ctrl+回车换行）"
+                    : preparesCards ? "为提及的会话生成待确认交接（回车发送，Ctrl+回车换行）" : "发送消息（回车发送，Ctrl+回车换行）")
             }
             .padding([.horizontal, .bottom], 10)
         }
@@ -748,7 +756,9 @@ private struct ConversationView: View {
 
     private func mentionSuggestions(_ query: ConversationMentions.Query) -> some View {
         VStack(alignment: .leading, spacing: 3) {
-            Text("提及会话后生成待确认交接")
+            Text(role.kind == .business || role.kind == .requirement
+                ? "提及会话后，由当前 AI 理解请求再生成待确认交接"
+                : "提及会话后生成待确认交接")
                 .font(.system(size: 11, weight: .medium))
                 .foregroundStyle(RelayPalette.muted)
                 .padding(.horizontal, 8)
@@ -942,6 +952,44 @@ private struct ConversationView: View {
             historyError = error.localizedDescription
         }
         if !Task.isCancelled { refreshing = false }
+    }
+}
+
+// AI 回复：复制按钮只在鼠标移到本条回复上时显示，思路与工具调用可折叠查看。
+struct AssistantMessage: View {
+    let role: RelayRole
+    let message: RelayMessage
+    let reply: String
+    @State private var hovering = false
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 10) {
+            RelayRoleAvatar(kind: role.kind, size: 31)
+            VStack(alignment: .leading, spacing: 5) {
+                Text(role.name)
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(RelayPalette.muted)
+                MarkdownMessageView(source: reply)
+                    .equatable()
+                if let activity = message.activity, !activity.isEmpty {
+                    DisclosureGroup("思路与工具调用（\(activity.count)）") {
+                        VStack(alignment: .leading, spacing: 3) {
+                            ForEach(activity, id: \.self) { step in
+                                Text(step)
+                                    .font(.system(size: 11))
+                                    .foregroundStyle(RelayPalette.muted)
+                            }
+                        }
+                    }
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(RelayPalette.muted)
+                }
+                CopyReplyButton(source: reply, visible: hovering)
+            }
+            .padding(.top, 2)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .onHover { hovering = $0 }
     }
 }
 

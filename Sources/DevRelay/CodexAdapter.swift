@@ -183,7 +183,7 @@ enum CodexAdapter {
                 if let details = event["params"] as? CodexObject,
                    details["threadId"] as? String == threadID,
                    let method = event["method"] as? String,
-                   method == "turn/completed" || method == "item/completed"
+                   method == "turn/completed" || method == "item/completed" || method == "item/started"
                 { earlyEvents.append(event) }
             }
         } catch let rejection as CodexRejection {
@@ -216,17 +216,24 @@ enum CodexAdapter {
         }
 
         var text = delivery.result(items: finished["items"] as? [CodexObject] ?? [])
+        var finalItems = finished["items"] as? [CodexObject] ?? []
         if text.isEmpty, let page = try? connection.request("thread/turns/list", [
             "threadId": threadID, "limit": 10, "sortDirection": "desc", "itemsView": "full",
         ]), let turns = page["data"] as? [CodexObject],
            let persisted = turns.first(where: { $0["id"] as? String == turnID })
         {
-            text = delivery.result(items: persisted["items"] as? [CodexObject] ?? [])
+            finalItems = persisted["items"] as? [CodexObject] ?? []
+            text = delivery.result(items: finalItems)
         }
         guard !text.isEmpty else {
             throw PartiallySent(message: "Codex 轮次已完成，未返回可交接的文本结果。请在会话历史中核对。", sessionID: threadID)
         }
-        return AgentReply(text: text, sessionID: threadID)
+        var activity = delivery.activity
+        for item in finalItems {
+            if let summary = CodexDelivery.summarize(item: item),
+               !activity.contains(summary), activity.count < 20 { activity.append(summary) }
+        }
+        return AgentReply(text: text, sessionID: threadID, activity: activity)
     }
 
     private static func connect(directory: String?) throws -> CodexConnection {
@@ -288,6 +295,8 @@ private struct CodexDelivery {
     let turnID: String
     var completed: CodexObject?
     private var items: [CodexObject] = []
+    // 本轮收集到的思路与工具调用摘要（去重、上限 20 条）。
+    var activity: [String] = []
 
     init(threadID: String, turnID: String) {
         self.threadID = threadID
@@ -296,6 +305,7 @@ private struct CodexDelivery {
 
     mutating func consume(_ event: CodexObject) {
         guard let params = event["params"] as? CodexObject, params["threadId"] as? String == threadID else { return }
+        if let item = params["item"] as? CodexObject { record(Self.summarize(item: item)) }
         switch event["method"] as? String {
         case "item/completed" where params["turnId"] as? String == turnID:
             if let item = params["item"] as? CodexObject, item["type"] as? String == "agentMessage" { items.append(item) }
@@ -303,6 +313,47 @@ private struct CodexDelivery {
             if let turn = params["turn"] as? CodexObject, turn["id"] as? String == turnID { completed = turn }
         default:
             break
+        }
+    }
+
+    private mutating func record(_ summary: String?) {
+        guard let summary = summary?.trimmed, !summary.isEmpty,
+              activity.last != summary, activity.count < 20 else { return }
+        activity.append(summary)
+    }
+
+    // 把 Codex 轮次里非最终回复的 item 翻译成一条可读摘要；agentMessage 不是活动。
+    static func summarize(item: CodexObject) -> String? {
+        guard let type = item["type"] as? String else { return nil }
+        switch type {
+        case "agentMessage":
+            return nil
+        case "reasoning":
+            guard let text = (item["text"] as? String)?.trimmed, !text.isEmpty else { return "思考" }
+            let first = text.split(whereSeparator: \.isNewline).first.map(String.init) ?? ""
+            return first.isEmpty ? "思考" : "思考：" + first.capped(80)
+        case "commandExecution":
+            let command = (item["command"] as? String)?.trimmed
+                ?? (item["aggregatedCommand"] as? String)?.trimmed ?? ""
+            return command.isEmpty ? "执行命令" : "执行命令：" + command.capped(120)
+        case "fileChange":
+            if let changes = item["changes"] as? [CodexObject], let first = changes.first {
+                let path = (first["path"] as? String) ?? (first["file"] as? String) ?? ""
+                return path.isEmpty ? "修改文件" : "修改文件：" + path.capped(120)
+            }
+            return "修改文件"
+        case "webSearch":
+            let query = (item["query"] as? String)?.trimmed ?? ""
+            return query.isEmpty ? "联网搜索" : "联网搜索：" + query.capped(80)
+        case "mcpToolCall", "toolCall":
+            let name = (item["tool"] as? String) ?? (item["name"] as? String) ?? ""
+            return name.isEmpty ? "调用工具" : "调用工具：" + name.capped(80)
+        case "todoList":
+            return "更新待办"
+        case "error":
+            return nil
+        default:
+            return "执行：" + type.capped(80)
         }
     }
 

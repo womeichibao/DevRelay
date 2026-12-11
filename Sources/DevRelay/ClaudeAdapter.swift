@@ -180,7 +180,8 @@ enum ClaudeAdapter {
             throw PartiallySent(message: "Claude Code 回执的会话与绑定不一致，请核对会话。",
                                 sessionID: knownSessionID(sessionID, directory: directory))
         }
-        return AgentReply(text: text, sessionID: sessionID)
+        // Claude Code --print 只返回最终结果，没有逐条工具调用事件，这里只记真实的执行阶段，不编造工具名。
+        return AgentReply(text: text, sessionID: sessionID, activity: ["Claude Code 正在执行", "已返回结果"])
     }
 
     private static func readResult(_ reader: FileHandle, streaming: Bool) -> PrintResult? {

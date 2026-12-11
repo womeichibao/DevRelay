@@ -150,6 +150,9 @@ struct ComposerTextView: NSViewRepresentable {
             let modifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
             if modifiers == .command, event.charactersIgnoringModifiers == "\r", !hasMarkedText() {
                 onSubmit?()
+            } else if modifiers == .control, event.charactersIgnoringModifiers == "\r", !hasMarkedText() {
+                // Ctrl+回车换行，不提交。
+                insertText("\n", replacementRange: selectedRange())
             } else {
                 super.keyDown(with: event)
             }
@@ -176,6 +179,12 @@ struct ComposerTextView: NSViewRepresentable {
 
         func textView(_ textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
             guard !textView.hasMarkedText() else { return false }
+            if commandSelector == #selector(NSResponder.insertNewline(_:)) {
+                // 回车发送；提及建议打开时回车先选提及。Ctrl+回车是 insertLineBreak，走默认换行。
+                if parent.onCommand(commandSelector) { return true }
+                parent.onSubmit()
+                return true
+            }
             return parent.onCommand(commandSelector)
         }
 

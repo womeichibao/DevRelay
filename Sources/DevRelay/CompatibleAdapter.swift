@@ -175,7 +175,8 @@ enum CompatibleAdapter {
         else {
             throw PartiallySent(message: "兼容模型服务已应答，回执里找不到消息正文。请检查响应是否兼容 Chat Completions。")
         }
-        return AgentReply(text: reply, sessionID: nil)
+        // 自配模型用非流式 Chat Completions，没有工具调用事件，这里只记真实的执行阶段，不编造工具名。
+        return AgentReply(text: reply, sessionID: nil, activity: ["正在调用兼容模型", "已返回结果"])
     }
 
     private static func authorizedRequest(url: URL, key: String?) -> URLRequest {
