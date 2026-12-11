@@ -11,6 +11,8 @@ struct QuickSwitchItem: Identifiable, Sendable {
     let model: String
     let pending: Int
     let archived: Bool
+    /// 正在执行一轮：跳过去之前就知道这个分支正在跑，不用切过去才发现。
+    let running: Bool = false
 }
 
 enum QuickSwitch {
