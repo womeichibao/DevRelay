@@ -2561,7 +2561,7 @@ struct WorkflowTests {
         try check(GlobalSearch.search(in: project, query: "开发").isEmpty)
         try check(GlobalSearch.search(in: project, query: "").isEmpty)
         try check(GlobalSearch.search(in: project, query: "不存在的词").isEmpty)
-        var archivedDeveloper = developer
+        var archivedDeveloper = try require(project.role(developer.id))
         archivedDeveloper.archived = true
         project.roles.replaceByID(archivedDeveloper)
         hits = GlobalSearch.search(in: project, query: "验证码")
@@ -3306,7 +3306,9 @@ struct WorkflowTests {
         addMessageWithAttachment("已核对。", name: "截图.png", to: developer.id, in: &project, isUser: false)
         project.cards.append(RelayCard(source: business.id, target: developer.id,
                                        title: "落地登录", brief: "实现登录表单"))
-        var archivedDeveloper = developer
+        // 归档前先取当前角色：developer 是加消息之前取的旧快照，直接
+        // replaceByID 会把刚加的消息一起盖掉。
+        var archivedDeveloper = try require(project.role(developer.id))
         archivedDeveloper.archived = true
         project.roles.replaceByID(archivedDeveloper)
         let text = ConversationExport.projectMarkdown(project: project)
