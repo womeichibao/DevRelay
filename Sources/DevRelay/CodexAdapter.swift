@@ -305,7 +305,7 @@ private struct CodexDelivery {
 
     mutating func consume(_ event: CodexObject) {
         guard let params = event["params"] as? CodexObject, params["threadId"] as? String == threadID else { return }
-        if let item = params["item"] as? CodexObject { record(summarize(item: item)) }
+        if let item = params["item"] as? CodexObject { record(Self.summarize(item: item)) }
         switch event["method"] as? String {
         case "item/completed" where params["turnId"] as? String == turnID:
             if let item = params["item"] as? CodexObject, item["type"] as? String == "agentMessage" { items.append(item) }
