@@ -18,6 +18,9 @@ struct DevRelayApp: App {
                 Button("快速切换分支…") { store.showQuickSwitcher = true }
                     .keyboardShortcut("k", modifiers: .command)
             }
+            CommandMenu("帮助") {
+                Button("快捷键一览…") { store.showShortcuts = true }
+            }
         }
     }
 }

@@ -847,3 +847,35 @@ struct RelayTextArea: View {
             .accessibilityLabel(title)
     }
 }
+
+/// 快捷键一览：帮助菜单里打开，Grokbot 的满胶囊形态——按键是胶囊，说明在右。
+struct ShortcutsSheet: View {
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        DialogFrame(title: "快捷键一览", symbol: "keyboard", width: 420) {
+            VStack(alignment: .leading, spacing: 4) {
+                ForEach(KeyboardShortcuts.all) { item in
+                    HStack(spacing: 12) {
+                        Text(item.keys)
+                            .font(.system(size: 12, weight: .semibold, design: .monospaced))
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 4)
+                            .background(RelayPalette.paper, in: Capsule())
+                            .overlay { Capsule().strokeBorder(RelayPalette.line).allowsHitTesting(false) }
+                        Text(item.action)
+                            .font(.system(size: 13))
+                            .foregroundStyle(RelayPalette.ink)
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.horizontal, 24)
+                    .padding(.vertical, 5)
+                }
+            }
+            .padding(.vertical, 12)
+        } actions: {
+            Button("好", role: .cancel) { dismiss() }
+                .relayAction(prominent: true)
+        }
+    }
+}
