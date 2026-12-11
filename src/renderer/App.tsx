@@ -2,6 +2,7 @@ import { createResource, createSignal, For, onCleanup, Show } from 'solid-js'
 import { activityReason, type TaskCard } from '../shared/task'
 import { Avatar } from './Avatar'
 import { CodexBindingForm } from './CodexBindingForm'
+import { CodexChatHistory } from './CodexChatHistory'
 import { DraftDialog, errorText, SimulationDialog } from './task-dialogs'
 import { TaskDetails, TaskMessage } from './tasks'
 
@@ -50,6 +51,11 @@ export function App() {
   const roles = () => current()?.roles ?? []
   const findRole = (id: string) => roles().find((item) => item.chatId === id)
   const role = () => findRole(chatId()) ?? roles()[0]
+  const historyKey = () => {
+    const active = role()
+    return active?.codexThreadId && active.codexStorageNamespace
+      ? JSON.stringify([active.chatId, active.codexStorageNamespace, active.codexThreadId]) : false
+  }
   const business = () => roles().find((item) => item.kind === 'business')
   const selected = () => current()?.tasks.find((card) => card.id === taskId())
   const activity = () => current()?.activity
@@ -225,13 +231,15 @@ export function App() {
               disabled={addingProject() || projects.loading}>添加项目</button></Show>
           </div>}>
             {(active) => <>
-              <article class="message">
+              <Show when={historyKey()} keyed fallback={<article class="message">
                 <Avatar kind={active().kind} name={active().name} size="large" />
                 <div class="message-content">
                   <div class="message-author">{active().name}</div>
                   <p class="bubble">{active().description}。</p>
                 </div>
-              </article>
+              </article>}>
+                {(_key) => <CodexChatHistory projectId={projectId()} role={active()} />}
+              </Show>
               <For each={chatCards()}>{(card) => <TaskMessage card={card} author={active()}
                 target={active().kind === 'business' ? findRole(card.targetChatId) : undefined}
                 selected={taskId() === card.id && detailsOpen() && !roleSettings()}

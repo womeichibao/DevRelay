@@ -1,7 +1,8 @@
-import { BrowserWindow, dialog, ipcMain, type IpcMainInvokeEvent } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, type IpcMainInvokeEvent } from 'electron'
 import { pathToFileURL } from 'node:url'
 import type { Reply } from '../shared/bridge'
 import type { TaskRef } from '../shared/task'
+import { readCodexHistory } from './application/codex-history'
 import { fields, requiredText, revisionNumber, UserError } from './application/input'
 import type { TaskWorkflow } from './application/task-workflow'
 import type { Projects } from './storage/projects'
@@ -73,6 +74,17 @@ export function registerIpc(
       storageDirectory: requiredText(request.storageDirectory, 'Codex 存储目录', 4096),
       threadId: requiredText(request.threadId, '原生会话 ID', 100),
     })
+  })
+  handle('chat:codex-history', (input) => {
+    const request = fields(input)
+    const projectId = requiredText(request.projectId, '项目', 100)
+    const chatId = requiredText(request.chatId, '角色聊天', 100)
+    const role = projects.roles(projectId).find((candidate) => candidate.chatId === chatId)
+    if (!role?.codexThreadId || !role.codexStorageNamespace) {
+      throw new UserError('该角色尚未绑定 Codex 会话。')
+    }
+    return readCodexHistory({ threadId: role.codexThreadId, storageDirectory: role.codexStorageNamespace },
+      process.env.DEVRELAY_CODEX_SOCKET, app.getVersion())
   })
 
   handle('simulation:set', (input) => {

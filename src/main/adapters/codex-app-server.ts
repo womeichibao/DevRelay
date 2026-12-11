@@ -66,6 +66,7 @@ export class CodexAppServer {
     private readonly socket: WebSocket,
     private readonly closed: Promise<Closure>,
     readonly userAgent: string,
+    readonly codexHome: string | null,
   ) {}
 
   static async connect(socketPath: string, clientVersion: string): Promise<CodexAppServer> {
@@ -83,7 +84,7 @@ export class CodexAppServer {
 
     try {
       await once(socket, 'open')
-      const result = await request<{ userAgent?: string }>(socket, initializeId, 'initialize', {
+      const result = await request<{ userAgent?: string; codexHome?: string }>(socket, initializeId, 'initialize', {
         clientInfo: { name: 'devrelay', version: clientVersion },
       })
       const userAgent = result?.userAgent
@@ -91,7 +92,8 @@ export class CodexAppServer {
         throw new Error('Codex initialize 回执缺少 userAgent。')
       }
       await send(socket, { method: 'initialized' })
-      return new CodexAppServer(socket, closed, userAgent)
+      const codexHome = typeof result.codexHome === 'string' ? result.codexHome : null
+      return new CodexAppServer(socket, closed, userAgent, codexHome)
     } catch (error) {
       socket.terminate()
       await closed

@@ -99,6 +99,10 @@ h1, h2, h3, p { margin: 0; }
 .message-content { min-width: 0; flex: 1; }
 .message-author { color: var(--muted); font-size: 12px; font-weight: 620; margin-bottom: 6px; }
 .bubble { display: inline-block; padding: 10px 14px; background: var(--bubble); border-radius: 5px 15px 15px 15px; line-height: 1.65; overflow-wrap: anywhere; }
+.history-status { color: var(--muted); }
+.history-bubble { white-space: pre-wrap; }
+.history-user { text-align: right; }
+.history-user .bubble { text-align: left; background: var(--project); border-radius: 15px 5px 15px 15px; }
 .composer { margin: 0 clamp(16px, 2.5vw, 30px) 19px; border: 1px solid var(--line); border-radius: 24px; padding: 11px 17px; }
 
 .detail-pane { min-height: 0; display: flex; flex-direction: column; background: var(--detail); border-left: 1px solid var(--line); }

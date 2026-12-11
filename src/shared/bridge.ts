@@ -7,6 +7,7 @@ export interface DevRelayApi {
   getProject(projectId: string): Promise<ProjectSnapshot>
   addRole(input: NewRole): Promise<void>
   bindCodexChat(input: SaveCodexChatBinding): Promise<void>
+  readCodexHistory(projectId: string, chatId: string): Promise<CodexHistoryMessage[]>
   setSimulation(input: SimulationInput): Promise<void>
   saveDraft(input: TaskDraft): Promise<string>
   holdTask(input: TaskRef): Promise<void>
@@ -16,3 +17,8 @@ export interface DevRelayApi {
 }
 
 export type Reply<T> = { ok: true; value: T } | { ok: false; message: string }
+
+export interface CodexHistoryMessage {
+  author: 'user' | 'assistant'
+  text: string
+}

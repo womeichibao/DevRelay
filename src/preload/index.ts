@@ -13,6 +13,7 @@ const api: DevRelayApi = {
   getProject: (projectId) => invoke('project:snapshot', projectId),
   addRole: (input) => invoke('role:add', input),
   bindCodexChat: (input) => invoke('chat:bind-codex', input),
+  readCodexHistory: (projectId, chatId) => invoke('chat:codex-history', { projectId, chatId }),
   setSimulation: (input) => invoke('simulation:set', input),
   saveDraft: (input) => invoke('task:save-draft', input),
   holdTask: (input) => invoke('task:hold', input),
