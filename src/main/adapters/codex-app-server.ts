@@ -116,6 +116,18 @@ export class CodexAppServer {
     return { threadId: result.thread.id, turns: page.data, nextCursor: page.nextCursor ?? null }
   }
 
+  async startReadOnlyTurn(threadId: string, text: string): Promise<string> {
+    const result = await request<{ turn: { id: string } }>(this.socket, this.nextRequestId++, 'turn/start', {
+      threadId,
+      input: [{ type: 'text', text }],
+      sandboxPolicy: { type: 'readOnly', networkAccess: false },
+      approvalPolicy: 'never',
+    })
+    const turnId = result?.turn?.id
+    if (typeof turnId !== 'string' || !turnId) throw new Error('Codex turn/start 回执缺少原生轮次 ID。')
+    return turnId
+  }
+
   close(): Promise<number> {
     if (this.closing) return this.closing
     const initiated = this.socket.readyState === WebSocket.OPEN
