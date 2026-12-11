@@ -2943,14 +2943,14 @@ struct WorkflowTests {
         let store = RelayStore(dataURL: storage) { _, _, _, _, _ in AgentReply(text: "已核对。") }
         store.addProject(name: "样本项目", directory: directory.path)
         var developer = try require(store.project?.roles.first { $0.kind == .developer })
-        developer.model = "gpt-6"
+        developer.model = "gpt-5"
         developer.instructions = "自定义提示词"
         developer.note = "负责登录"
         try check(store.saveRole(developer))
         try check(store.duplicateRole(developer.id))
         let copy = try require(store.project?.roles.first { $0.name == "开发 副本" })
         try check(copy.kind == .developer)
-        try check(copy.model == "gpt-6")
+        try check(copy.model == "gpt-5")
         try check(copy.instructions == "自定义提示词")
         try check(copy.note == "负责登录")
         try check(copy.messages.isEmpty)
