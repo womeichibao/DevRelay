@@ -202,12 +202,17 @@ struct RelayMessage: Codable, Identifiable, Sendable {
     /// 每条消息带时间，翻长对话时知道这句话是哪天几点说的；旧数据没有该字段
     /// 时按解码时的时间算，归到“今天”那组，不编造具体时间。
     var created = Date()
+    /// 回答这条 AI 回复时用的模型（ChatGPT / Claude 桌面端每条回复旁都写
+    /// 模型名）：分支中途换过模型时，翻旧回复才知道那句是谁答的；旧数据
+    /// 没有该字段时为 nil，不显示；用户消息和原生历史合并进来的消息没有。
+    var model: String?
 
     /// 同 RelayProject：手写解码，starred 等后加字段缺键时按默认值补。
     /// 加了 init(from:) 后合成的 memberwise 初始化就没了，这里把它补回来。
     init(id: UUID = UUID(), isUser: Bool, text: String, handoffCardIDs: [UUID]? = nil,
          attachments: [RelayAttachment]? = nil, activity: [String]? = nil,
-         nativeID: String? = nil, starred: Bool = false, created: Date = Date()) {
+         nativeID: String? = nil, starred: Bool = false, created: Date = Date(),
+         model: String? = nil) {
         self.id = id
         self.isUser = isUser
         self.text = text
@@ -217,6 +222,7 @@ struct RelayMessage: Codable, Identifiable, Sendable {
         self.nativeID = nativeID
         self.starred = starred
         self.created = created
+        self.model = model
     }
 
     init(from decoder: Decoder) throws {
@@ -230,6 +236,7 @@ struct RelayMessage: Codable, Identifiable, Sendable {
         nativeID = try c.decodeIfPresent(String.self, forKey: .nativeID)
         starred = try c.decodeIfPresent(Bool.self, forKey: .starred) ?? false
         created = try c.decodeIfPresent(Date.self, forKey: .created) ?? Date()
+        model = try c.decodeIfPresent(String.self, forKey: .model)
     }
 }
 
@@ -237,6 +244,9 @@ struct SessionChoice: Identifiable, Sendable {
     var id: String
     var title: String
     var directory: String
+    /// 会话最后活动时间（VS Code 最近打开 / Finder 按修改时间排的思路）：
+    /// 标题相似的会话好几个时，先看最近动过哪个；拿不到时间时为 nil，不显示。
+    var lastActive: Date? = nil
 }
 
 enum CardKind: String, Codable, CaseIterable, Sendable {

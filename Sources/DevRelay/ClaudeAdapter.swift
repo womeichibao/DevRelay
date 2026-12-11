@@ -58,7 +58,8 @@ enum ClaudeAdapter {
         var sessions: [SessionChoice] = []
 
         for file in files {
-            guard !seen.contains(file.id), let choice = try? sessionMetadata(for: file.url, id: file.id),
+            guard !seen.contains(file.id), let choice = try? sessionMetadata(
+                for: file.url, id: file.id, lastModified: file.lastModified),
                   directory == nil || directory == canonicalDirectory(choice.directory)
             else { continue }
             seen.insert(file.id)
@@ -393,7 +394,8 @@ enum ClaudeAdapter {
         (try? transcript(sessionID: id, directory: directory)) != nil ? id : nil
     }
 
-    private static func sessionMetadata(for file: URL, id: String) throws -> SessionChoice? {
+    private static func sessionMetadata(for file: URL, id: String,
+                                        lastModified: Date? = nil) throws -> SessionChoice? {
         let head = try readEntries(file, bytes: 128 * 1024, fromEnd: false)
         let tail = try readEntries(file, bytes: 64 * 1024, fromEnd: true)
         guard let directory = (head + tail).first(where: { $0.cwd != nil && $0.isSidechain != true })?.cwd
@@ -404,7 +406,8 @@ enum ClaudeAdapter {
             ?? tail.first(where: { $0.type == "user" && $0.text != nil })?.text
             ?? id
         let oneLine = title.split(whereSeparator: \.isNewline).joined(separator: " ")
-        return SessionChoice(id: id, title: oneLine.capped(100), directory: directory)
+        return SessionChoice(id: id, title: oneLine.capped(100), directory: directory,
+                             lastActive: lastModified)
     }
 
     private static func readEntries(_ file: URL, bytes: Int, fromEnd: Bool) throws -> [TranscriptEntry] {

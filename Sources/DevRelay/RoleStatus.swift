@@ -19,4 +19,12 @@ enum RoleStatus: Equatable {
         if cards.contains(where: { $0.source == role.id && $0.status == .sent }) { return .awaitingReturn }
         return .idle
     }
+
+    /// 最后一条消息是多久前发的：空闲、又没有超期待确认卡时，分支行这个位置
+    /// 本来是空的，写一句“最后消息 · 3 小时前”，哪个分支最近动过一眼看到；
+    /// 没有消息时返回 nil，不显示。
+    static func lastMessageAgo(for role: RelayRole, now: Date = Date()) -> String? {
+        guard let last = role.messages.last else { return nil }
+        return "最后消息 · \(RelayTime.agoString(from: last.created, now: now))"
+    }
 }

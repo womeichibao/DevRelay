@@ -94,7 +94,14 @@ enum CodexAdapter {
             let name = (session["name"] as? String)?.trimmed
             let preview = (session["preview"] as? String)?.trimmed
             let suppliedTitle = [name, preview].compactMap { $0 }.first { !$0.isEmpty }
-            return SessionChoice(id: id, title: (suppliedTitle ?? "Codex 对话").capped(90), directory: cwd)
+            // 最后活动时间：行的 updatedAt / createdAt 有就读出来，没有也不
+            // 报错，只是不显示；字段名是按 App Server 的线程对象推测的，
+            // 未经真机核对，读不到时 lastActive 为 nil。
+            let updated = [session["updatedAt"], session["createdAt"]]
+                .compactMap { ($0 as? String)?.trimmed }.first { !$0.isEmpty }
+            let lastActive = updated.flatMap { ISO8601DateFormatter().date(from: $0) }
+            return SessionChoice(id: id, title: (suppliedTitle ?? "Codex 对话").capped(90),
+                                 directory: cwd, lastActive: lastActive)
         }
     }
 
