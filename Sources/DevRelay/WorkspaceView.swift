@@ -425,6 +425,10 @@ private struct ConversationView: View {
     @FocusState private var searchFocused: Bool
     // 只看收藏（Slack / ChatGPT 的星标筛选）：对话长了，好回复不用一页一页翻。
     @State private var showingStarredOnly = false
+    // 常用口令模板（Raycast / Slack 的 Snippets）：点一下把存好的口令填进输入框。
+    @State private var showTemplates = false
+    // 分支附件一览（Slack / Linear 的文件浏览）：本分支发过的所有附件集中看。
+    @State private var showAttachments = false
 
     private var searchMatches: [RelayMessage] {
         ConversationSearch.matches(in: displayedMessages, query: searchText, text: messageText)
@@ -506,6 +510,10 @@ private struct ConversationView: View {
         } message: {
             Text("你仍可查看对话与任务记录，也可以恢复分支。")
         }
+        .sheet(isPresented: $showTemplates) { TemplatesSheet(store: store) }
+        .sheet(isPresented: $showAttachments) {
+            AttachmentsSheet(store: store, role: role, messages: messages)
+        }
     }
 
     private var header: some View {
@@ -575,11 +583,20 @@ private struct ConversationView: View {
             .relayAction()
             .keyboardShortcut("f", modifiers: .command)
             .help("在对话内搜索 (⌘F)")
-            Button(action: exportConversation) {
+            Menu {
+                Button("导出为 Markdown") { exportConversation(format: .markdown) }
+                Button("导出为纯文本") { exportConversation(format: .plainText) }
+                Button("导出为 JSON") { exportConversation(format: .json) }
+            } label: {
                 Label("导出对话", systemImage: "square.and.arrow.up").labelStyle(.iconOnly)
             }
             .relayAction()
-            .help("把当前对话导出成 Markdown 文件")
+            .help("把当前对话导出成 Markdown、纯文本或 JSON 文件")
+            Button { showAttachments = true } label: {
+                Label("附件", systemImage: "paperclip").labelStyle(.iconOnly)
+            }
+            .relayAction()
+            .help("查看本分支发过的所有附件")
             Button(action: settings) {
                 Label("分支设置", systemImage: "slider.horizontal.3").labelStyle(.iconOnly)
             }
@@ -790,18 +807,38 @@ private struct ConversationView: View {
         proxy.scrollTo(found[matchIndex].id, anchor: .top)
     }
 
-    /// 把当前对话导出成 Markdown（ChatGPT 桌面端的导出思路）：项目名、分支名、
-    /// 模型一行打头，用户消息和 AI 回复按顺序排，附件只列名字，思路附在回复后。
-    private func exportConversation() {
-        let markdown = ConversationExport.markdown(projectName: project.name, role: role,
-                                                   messages: messages, displayText: messageText)
+    /// 把当前对话导出成文件：Markdown、纯文本、JSON 三种格式，
+    /// 选哪种都是一份完整的对话，附件只列名字，思路附在回复后。
+    private enum ExportFormat { case markdown, plainText, json }
+
+    private func exportConversation(format: ExportFormat = .markdown) {
+        let text: String
+        let fileExtension: String
+        let contentType: UTType
+        switch format {
+        case .markdown:
+            text = ConversationExport.markdown(projectName: project.name, role: role,
+                                               messages: messages, displayText: messageText)
+            fileExtension = "md"
+            contentType = UTType(filenameExtension: "md") ?? .plainText
+        case .plainText:
+            text = ConversationExport.plainText(projectName: project.name, role: role,
+                                                messages: messages, displayText: messageText)
+            fileExtension = "txt"
+            contentType = .plainText
+        case .json:
+            text = ConversationExport.json(projectName: project.name, role: role,
+                                           messages: messages, displayText: messageText)
+            fileExtension = "json"
+            contentType = .json
+        }
         let panel = NSSavePanel()
-        panel.nameFieldStringValue = "\(project.name)-\(role.name).md"
-        panel.allowedContentTypes = [UTType(filenameExtension: "md") ?? .plainText]
+        panel.nameFieldStringValue = "\(project.name)-\(role.name).\(fileExtension)"
+        panel.allowedContentTypes = [contentType]
         panel.canCreateDirectories = true
         guard panel.runModal() == .OK, let url = panel.url else { return }
         do {
-            try markdown.write(to: url, atomically: true, encoding: .utf8)
+            try text.write(to: url, atomically: true, encoding: .utf8)
         } catch {
             store.errorMessage = "导出失败：\(error.localizedDescription)"
         }
@@ -970,6 +1007,18 @@ private struct ConversationView: View {
                 .relayAction()
                 .disabled(mentionRecipients.isEmpty || sendingAttachments)
                 .help("提及当前项目的会话")
+                Menu {
+                    ForEach(store.data.promptTemplates) { template in
+                        Button(template.title) { insertTemplate(template) }
+                    }
+                    if !store.data.promptTemplates.isEmpty { Divider() }
+                    Button("管理口令模板…") { showTemplates = true }
+                } label: {
+                    Label("口令模板", systemImage: "text.badge.plus").labelStyle(.iconOnly)
+                }
+                .relayAction()
+                .disabled(sendingAttachments)
+                .help("插入一条常用口令模板")
                 if role.kind == .requirement {
                     Button("子需求交接", action: prepareHandoff)
                         .buttonStyle(.borderless)
@@ -1235,6 +1284,15 @@ private struct ConversationView: View {
         let location = NSRange(range, in: prompt).location + text.utf16.count
         prompt.replaceSubrange(range, with: text)
         cursor = NSRange(location: location, length: 0)
+        focusRequest += 1
+    }
+
+    /// 点一下模板就把口令填进输入框光标处（Raycast / Slack 的 Snippets 思路）：
+    /// 只是填文本，真正发送前仍由用户确认。
+    private func insertTemplate(_ template: PromptTemplate) {
+        let result = PromptTemplates.insert(template.body, into: prompt, at: cursor)
+        prompt = result.text
+        cursor = result.cursor
         focusRequest += 1
     }
 

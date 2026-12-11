@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -704,9 +705,47 @@ struct CardReviewSheet: View {
                 }
             }
             timeline(card: card)
+            acceptanceChecklist(card: card)
             if let error { Text(error).font(.caption).foregroundStyle(RelayPalette.warning) }
         }
         .padding(24)
+    }
+
+    /// 验收清单（Linear / GitHub 的任务清单思路）：验收条件按行拆成可勾选的项，
+    /// 审卡时一项一项打勾，漏项一眼看到；没有验收条件时不显示。
+    @ViewBuilder
+    private func acceptanceChecklist(card: RelayCard) -> some View {
+        let items = AcceptanceChecklist.items(from: card.acceptance, checked: Set(card.checkedAcceptance))
+        if !items.isEmpty {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 7) {
+                    FormLabel("验收清单")
+                    Spacer()
+                    Text("\(items.filter(\.checked).count)/\(items.count) 已完成")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(RelayPalette.muted)
+                }
+                ForEach(items, id: \.index) { item in
+                    Button { store.toggleAcceptanceItem(cardID: card.id, index: item.index) } label: {
+                        HStack(spacing: 8) {
+                            Image(systemName: item.checked ? "checkmark.circle.fill" : "circle")
+                                .font(.system(size: 14, weight: .medium))
+                                .foregroundStyle(item.checked ? RelayPalette.sent : RelayPalette.muted)
+                                .accessibilityHidden(true)
+                            Text(item.text)
+                                .font(.system(size: 13))
+                                .foregroundStyle(item.checked ? RelayPalette.muted : RelayPalette.ink)
+                                .strikethrough(item.checked)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                        .padding(.vertical, 3)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("\(item.checked ? "已完成" : "未完成")：\(item.text)")
+                }
+            }
+        }
     }
 
     /// 卡片时间线（Linear / GitHub 的时间线思路）：创建节点 + 最近一次状态变化节点，
@@ -845,6 +884,186 @@ struct RelayTextArea: View {
                     .allowsHitTesting(false)
             }
             .accessibilityLabel(title)
+    }
+}
+
+/// 口令模板管理（Raycast / Slack 的 Snippets 思路）：标题和口令都能改，
+/// 空标题或空口令的行不存；点“完成”一次提交整份，删掉的模板一起清掉。
+struct TemplatesSheet: View {
+    let store: RelayStore
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var templates: [PromptTemplate]
+
+    init(store: RelayStore) {
+        self.store = store
+        _templates = State(initialValue: store.data.promptTemplates)
+    }
+
+    var body: some View {
+        DialogFrame(title: "口令模板", symbol: "text.badge.plus", width: 560) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    if templates.isEmpty {
+                        Text("还没有模板。点“添加模板”，把每天反复敲的口令存下来，输入框点一下就填进去。")
+                            .font(.system(size: 13))
+                            .foregroundStyle(RelayPalette.muted)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    ForEach($templates, id: \.id) { $template in
+                        VStack(alignment: .leading, spacing: 6) {
+                            HStack {
+                                TextField("模板标题", text: $template.title)
+                                    .relayInput()
+                                    .accessibilityLabel("模板标题")
+                                Button { templates.removeAll { $0.id == $template.wrappedValue.id } } label: {
+                                    Label("删除模板", systemImage: "trash").labelStyle(.iconOnly)
+                                }
+                                .buttonStyle(.plain)
+                                .foregroundStyle(RelayPalette.warning)
+                                .help("删除这条模板")
+                                .accessibilityLabel("删除这条模板")
+                            }
+                            RelayTextArea(text: $template.body, title: "模板口令", minimumHeight: 55)
+                        }
+                        .padding(12)
+                        .background(RelayPalette.paper.opacity(0.75), in: RoundedRectangle(cornerRadius: 12))
+                        .overlay {
+                            RoundedRectangle(cornerRadius: 12)
+                                .strokeBorder(RelayPalette.line)
+                                .allowsHitTesting(false)
+                        }
+                    }
+                    Button { templates.append(PromptTemplate(title: "", body: "")) } label: {
+                        Label("添加模板", systemImage: "plus")
+                    }
+                    .relayAction()
+                }
+                .padding(24)
+            }
+            .frame(maxHeight: 420)
+        } actions: {
+            Button("取消") { dismiss() }.relayAction().keyboardShortcut(.cancelAction)
+            Button("完成") {
+                store.replaceTemplates(templates)
+                dismiss()
+            }
+            .relayAction(prominent: true)
+            .keyboardShortcut(.defaultAction)
+        }
+    }
+}
+
+/// 分支附件一览（Slack / Linear 的文件浏览思路）：本分支发过的所有附件
+/// 按消息顺序排，点一下打开文件，图片点一下在应用里看大图；
+/// 文件被外部删掉时写明打不开，不报错。
+struct AttachmentsSheet: View {
+    let store: RelayStore
+    let role: RelayRole
+    let messages: [RelayMessage]
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var previewID: UUID?
+
+    private var entries: [BranchAttachmentEntry] { BranchAttachments.collect(from: messages) }
+
+    var body: some View {
+        DialogFrame(title: "附件 · \(role.name)", symbol: "paperclip", width: 520) {
+            if entries.isEmpty {
+                Text("本分支还没有发过附件。")
+                    .font(.system(size: 13))
+                    .foregroundStyle(RelayPalette.muted)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(24)
+            } else {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 6) {
+                        ForEach(Array(entries.enumerated()), id: \.offset) { _, entry in
+                            attachmentRow(entry)
+                        }
+                    }
+                    .padding(24)
+                }
+                .frame(maxHeight: 400)
+            }
+        } actions: {
+            Button("关闭") { dismiss() }
+                .relayAction(prominent: true)
+                .keyboardShortcut(.cancelAction)
+        }
+    }
+
+    private func attachmentRow(_ entry: BranchAttachmentEntry) -> some View {
+        let url = store.attachmentURL(entry.attachment)
+        return Group {
+            if entry.attachment.isImage {
+                Button { previewID = entry.attachment.id } label: {
+                    rowContent(entry)
+                }
+                .buttonStyle(.plain)
+                .help("预览 \(entry.attachment.name)")
+                .popover(isPresented: Binding(
+                    get: { previewID == entry.attachment.id },
+                    set: { if !$0, previewID == entry.attachment.id { previewID = nil } }
+                )) {
+                    if let url, let image = NSImage(contentsOf: url) {
+                        Image(nsImage: image)
+                            .resizable()
+                            .scaledToFit()
+                            .frame(width: 420, height: 290)
+                            .padding(10)
+                            .accessibilityLabel(entry.attachment.name)
+                    } else {
+                        Text("无法预览此图片。").padding(14)
+                    }
+                }
+            } else {
+                Button {
+                    guard let url, NSWorkspace.shared.open(url) else {
+                        store.errorMessage = "无法打开附件「\(entry.attachment.name)」。"
+                        return
+                    }
+                } label: {
+                    rowContent(entry)
+                }
+                .buttonStyle(.plain)
+                .help("打开 \(entry.attachment.name)")
+            }
+        }
+    }
+
+    private func rowContent(_ entry: BranchAttachmentEntry) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: entry.attachment.isImage ? "photo" : "doc")
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(RelayPalette.muted)
+                .frame(width: 30, height: 24)
+                .background(RelayPalette.slip, in: RoundedRectangle(cornerRadius: 4))
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(entry.attachment.name)
+                    .font(.system(size: 13, weight: .medium))
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                Text(entry.snippet)
+                    .font(.system(size: 11))
+                    .foregroundStyle(RelayPalette.muted)
+                    .lineLimit(1)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            Text(entry.isUserMessage ? "我发的" : "AI 回复")
+                .font(.system(size: 10, weight: .medium))
+                .foregroundStyle(RelayPalette.muted)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(RelayPalette.paper.opacity(0.75), in: RoundedRectangle(cornerRadius: 10))
+        .overlay {
+            RoundedRectangle(cornerRadius: 10)
+                .strokeBorder(RelayPalette.line)
+                .allowsHitTesting(false)
+        }
     }
 }
 

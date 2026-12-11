@@ -248,13 +248,18 @@ struct RelayCard: Codable, Identifiable, Sendable {
     var updated: Date?
     var detail: String?
     var attachments: [RelayAttachment]?
+    /// 验收清单里已勾选的项（下标）：验收条件按行拆，审卡时一项一项打勾；
+    /// 旧数据没有该字段时为空。下标按拆分后的顺序记，改了验收条件文字后
+    /// 勾选可能错位，改验收条件时应以新清单为准。
+    var checkedAcceptance: [Int] = []
 
     /// 同 RelayProject：手写解码，updated 等后加字段缺键时按默认值补。
     /// 加了 init(from:) 后合成的 memberwise 初始化就没了，这里把它补回来。
     init(id: UUID = UUID(), source: UUID, target: UUID, title: String, brief: String,
          acceptance: String = "", kind: CardKind = .task, original: UUID? = nil,
          status: CardStatus = .pending, created: Date = Date(), updated: Date? = nil,
-         detail: String? = nil, attachments: [RelayAttachment]? = nil) {
+         detail: String? = nil, attachments: [RelayAttachment]? = nil,
+         checkedAcceptance: [Int] = []) {
         self.id = id
         self.source = source
         self.target = target
@@ -268,6 +273,7 @@ struct RelayCard: Codable, Identifiable, Sendable {
         self.updated = updated
         self.detail = detail
         self.attachments = attachments
+        self.checkedAcceptance = checkedAcceptance
     }
 
     init(from decoder: Decoder) throws {
@@ -285,6 +291,7 @@ struct RelayCard: Codable, Identifiable, Sendable {
         updated = try c.decodeIfPresent(Date.self, forKey: .updated)
         detail = try c.decodeIfPresent(String.self, forKey: .detail)
         attachments = try c.decodeIfPresent([RelayAttachment].self, forKey: .attachments)
+        checkedAcceptance = try c.decodeIfPresent([Int].self, forKey: .checkedAcceptance) ?? []
     }
 }
 
@@ -292,13 +299,18 @@ struct RelayData: Codable {
     var projects: [RelayProject] = []
     var lastProject: UUID?
     var modelCatalog: ModelCatalog?
+    /// 常用口令模板（Raycast / Slack 的 Snippets 思路）：写一次存下来，
+    /// 以后点一下就填进输入框。旧数据没有该字段时为空。
+    var promptTemplates: [PromptTemplate] = []
 
     /// 同 RelayProject：手写解码，缺键时按默认值补。
     /// 加了 init(from:) 后合成的 memberwise 初始化就没了，这里把它补回来。
-    init(projects: [RelayProject] = [], lastProject: UUID? = nil, modelCatalog: ModelCatalog? = nil) {
+    init(projects: [RelayProject] = [], lastProject: UUID? = nil, modelCatalog: ModelCatalog? = nil,
+         promptTemplates: [PromptTemplate] = []) {
         self.projects = projects
         self.lastProject = lastProject
         self.modelCatalog = modelCatalog
+        self.promptTemplates = promptTemplates
     }
 
     init(from decoder: Decoder) throws {
@@ -306,6 +318,7 @@ struct RelayData: Codable {
         projects = try c.decodeIfPresent([RelayProject].self, forKey: .projects) ?? []
         lastProject = try c.decodeIfPresent(UUID.self, forKey: .lastProject)
         modelCatalog = try c.decodeIfPresent(ModelCatalog.self, forKey: .modelCatalog)
+        promptTemplates = try c.decodeIfPresent([PromptTemplate].self, forKey: .promptTemplates) ?? []
     }
 }
 

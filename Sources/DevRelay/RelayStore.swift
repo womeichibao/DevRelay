@@ -165,6 +165,8 @@ final class RelayStore {
     func selectRole(_ id: UUID) {
         guard let project, let role = project.role(id) else { return }
         selectedRoleID = id
+        // 点开分支就记一次最近使用：⌘K 面板顶部直接点，不用再敲字找。
+        RecentRoles.save(RecentRoles.record(RecentRoles.load(), id: id))
         // 点开分支就是已读：已读数记到当前消息数，未读角标清零。
         guard role.readCount != role.messages.count else { return }
         var next = role
@@ -320,6 +322,41 @@ final class RelayStore {
         _ = update(project.id) { $0.roles.replaceByID(role) }
     }
 
+    /// 保存一条常用口令模板：标题和正文都要有，空的存不进去；同名标题允许，
+    /// 模板是按内容找的，不是按标题唯一。
+    func saveTemplate(_ template: PromptTemplate) {
+        guard PromptTemplates.isValid(title: template.title, body: template.body) else {
+            errorMessage = "请填写模板标题和口令内容。"
+            return
+        }
+        var next = template
+        next.title = next.title.trimmed
+        next.body = next.body.trimmed
+        var data = data
+        data.promptTemplates.replaceByID(next)
+        _ = apply(data)
+    }
+
+    /// 管理模板页一次提交整份模板：只留标题和正文都有的，删掉的模板一起清掉。
+    func replaceTemplates(_ templates: [PromptTemplate]) {
+        var data = data
+        data.promptTemplates = templates.filter { PromptTemplates.isValid(title: $0.title, body: $0.body) }
+            .map { template in
+                var next = template
+                next.title = next.title.trimmed
+                next.body = next.body.trimmed
+                return next
+            }
+        _ = apply(data)
+    }
+
+    /// 删一条常用口令模板：不存在的 ID 直接忽略，不报错。
+    func deleteTemplate(_ id: UUID) {
+        var data = data
+        data.promptTemplates.removeAll { $0.id == id }
+        _ = apply(data)
+    }
+
     func saveCard(_ card: RelayCard) {
         guard let project else { return }
         var next = card
@@ -360,6 +397,18 @@ final class RelayStore {
               card.status == .pending || card.status == .failed || card.status == .uncertain else { return }
         card.status = .cancelled
         card.updated = Date()
+        _ = update(project.id) { $0.cards.replaceByID(card) }
+    }
+
+    /// 勾选 / 取消勾选卡片验收清单里的一项：验收条件按行拆成清单，
+    /// 勾选状态随卡片进磁盘；不存在的卡片或下标直接忽略。
+    func toggleAcceptanceItem(cardID: UUID, index: Int) {
+        guard let project, var card = project.cards.first(where: { $0.id == cardID }),
+              index >= 0,
+              index < AcceptanceChecklist.items(from: card.acceptance, checked: []).count else { return }
+        var checked = Set(card.checkedAcceptance)
+        checked = AcceptanceChecklist.toggled(checked, index: index)
+        card.checkedAcceptance = checked.sorted()
         _ = update(project.id) { $0.cards.replaceByID(card) }
     }
 
