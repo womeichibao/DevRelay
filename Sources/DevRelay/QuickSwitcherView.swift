@@ -16,7 +16,7 @@ struct QuickSwitcherSheet: View {
                     id: role.id, name: role.name, project: project.name, projectID: project.id,
                     model: role.model.isEmpty ? role.provider.title : role.model,
                     pending: project.pendingCardCount(for: role.id), archived: role.archived,
-                    running: store.isRunning(role.id)
+                    running: store.isRunning(role.id), note: role.note
                 )
             }
         }
@@ -126,6 +126,14 @@ struct QuickSwitcherSheet: View {
                 Text("\(item.project) · \(item.model)")
                     .font(.system(size: 11))
                     .foregroundStyle(RelayPalette.muted)
+                // 分支备注：名字相似的分支靠备注分清，不用跳过去才发现走错了；
+                // 没写备注时不占地方。
+                if !item.note.trimmed.isEmpty {
+                    Text(item.note)
+                        .font(.system(size: 11))
+                        .foregroundStyle(RelayPalette.muted)
+                        .lineLimit(1)
+                }
             }
             Spacer()
             if item.running {
