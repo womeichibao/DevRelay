@@ -52,6 +52,7 @@ struct WorkflowTests {
         try tests.mentionTargetSummaryListsRecipients()
         try tests.quickSwitchFiltersAndSorts()
         try tests.quickSwitchKeepsRunningFlag()
+        try tests.quickSwitchItemCarriesRoleNote()
         try tests.roleOrderingPutsPinnedFirst()
         try tests.roleOrderingMoveKeepsGroups()
         try tests.moveRolePersistsOrder()
@@ -138,8 +139,10 @@ struct WorkflowTests {
         try tests.globalSearchFindsCards()
         try tests.globalSearchFindsCardsByNote()
         try tests.globalSearchFindsRolesByNote()
+        try tests.globalSearchRoleHitShowsPendingCount()
         try tests.globalSearchNavigationFlattensSectionsInPanelOrder()
         try tests.sessionChoiceFilterMatchesTitleDirectoryAndID()
+        try tests.sessionChoiceSortedByRecency()
         try tests.composerDraftMarksUnsentText()
         try tests.recentSearchesKeepMostRecentFive()
         try tests.jumpToCardSelectsTargetAndClosesSearch()
@@ -171,6 +174,7 @@ struct WorkflowTests {
         try tests.conversationSearchMatchesAttachmentFilename()
         try tests.draftAttachmentSummaryAndNearLimit()
         try tests.branchAttachmentsSortedAndSummarized()
+        try tests.branchAttachmentsEntryHasMessageDate()
         try tests.conversationExportHTMLStructuresPage()
         try tests.conversationExportProjectMarkdown()
         try tests.cardNoteDecodesFromOldDataAndSaves()
@@ -196,7 +200,7 @@ struct WorkflowTests {
         try tests.roleLastMessageAgoText()
         try tests.globalSearchSortsNewestFirst()
         try tests.claudeSessionsCarryLastActive()
-        print("工作流、模型、项目设置、附件与 Markdown 191 项检查通过。")
+        print("工作流、模型、项目设置、附件与 Markdown 195 项检查通过。")
     }
 
     func routesApprovedTaskAndResult() async throws {
@@ -1644,6 +1648,21 @@ struct WorkflowTests {
         try check(all.first?.running == true)
         try check(all[1].running == false)
         try check(all.last?.running == true)
+    }
+
+    func quickSwitchItemCarriesRoleNote() throws {
+        // ⌘K 行显示分支备注：备注跟着条目走过过滤和排序，名字相似的分支
+        // 靠备注分清；没写备注时为空串，不显示。
+        let projectID = UUID()
+        let items = [
+            QuickSwitchItem(id: UUID(), name: "开发", project: "示例", projectID: projectID, model: "gpt-5", pending: 0, archived: false, note: "只写登录接口"),
+            QuickSwitchItem(id: UUID(), name: "测试", project: "示例", projectID: projectID, model: "claude", pending: 0, archived: false),
+        ]
+        let all = QuickSwitch.filter(items, query: "")
+        try check(all.first?.note == "只写登录接口")
+        try check(all.last?.note == "")
+        // 备注跟着条目走过过滤：按名字筛出来后备注还在。
+        try check(QuickSwitch.filter(items, query: "开发").first?.note == "只写登录接口")
     }
 
     func roleOrderingPutsPinnedFirst() throws {
@@ -3217,6 +3236,24 @@ struct WorkflowTests {
         try check(GlobalSearch.searchRoles(in: project, query: "登录接口").isEmpty)
     }
 
+    func globalSearchRoleHitShowsPendingCount() throws {
+        // 全局搜索分支结果行显示待确认数：搜到分支、准备跳过去之前就知道
+        // 有没有卡等着审；只数发给该分支、等审核的待确认卡，已发送的不算。
+        var project = RelayProject(name: "示例", directory: "/tmp")
+        let business = try require(project.business)
+        let developer = try require(project.roles.first { $0.kind == .developer })
+        let tester = try require(project.roles.first { $0.kind == .tester })
+        project.cards = [
+            RelayCard(source: business.id, target: developer.id, title: "一", brief: "一"),
+            RelayCard(source: business.id, target: developer.id, title: "二", brief: "二"),
+            RelayCard(source: business.id, target: developer.id, title: "三", brief: "三", status: .sent),
+            RelayCard(source: business.id, target: tester.id, title: "四", brief: "四"),
+        ]
+        try check(GlobalSearch.searchRoles(in: project, query: "开发").first?.pending == 2)
+        try check(GlobalSearch.searchRoles(in: project, query: "测试").first?.pending == 1)
+        try check(GlobalSearch.searchRoles(in: project, query: "主业务").first?.pending == 0)
+    }
+
     func globalSearchNavigationFlattensSectionsInPanelOrder() throws {
         // 全局搜索键盘导航：四类结果按面板顺序拼成一列，分支、卡片、
         // 消息、附件；上下键越过头尾循环，和对话内搜索同一条线。
@@ -3262,6 +3299,24 @@ struct WorkflowTests {
         try check(SessionChoiceFilter.filter(sessions, query: "SHOP").count == 1)
         try check(SessionChoiceFilter.filter(sessions, query: "claude-xyz").count == 1)
         try check(SessionChoiceFilter.filter(sessions, query: "不存在").isEmpty)
+    }
+
+    func sessionChoiceSortedByRecency() throws {
+        // 会话选择器按最后活动时间排序：最近动过的在上面，标题相似的
+        // 会话好几个时不用先翻旧的；拿不到时间的沉底，原有顺序不变。
+        let older = Date(timeIntervalSince1970: 1_700_000_000)
+        let newer = Date(timeIntervalSince1970: 1_700_100_000)
+        let sessions = [
+            SessionChoice(id: "no-time", title: "没时间", directory: "/tmp/a"),
+            SessionChoice(id: "old", title: "旧的", directory: "/tmp/b", lastActive: older),
+            SessionChoice(id: "new", title: "新的", directory: "/tmp/c", lastActive: newer),
+            SessionChoice(id: "no-time-2", title: "也没时间", directory: "/tmp/d"),
+        ]
+        try check(SessionChoiceFilter.sortedByRecency(sessions).map(\.id)
+                  == ["new", "old", "no-time", "no-time-2"])
+        // 和搜索一起用时先筛再排：筛出来的顺序也是最近的在前。
+        try check(SessionChoiceFilter.sortedByRecency(
+            SessionChoiceFilter.filter(sessions, query: "时间")).map(\.id) == ["no-time", "no-time-2"])
     }
 
     func composerDraftMarksUnsentText() throws {
@@ -3838,6 +3893,18 @@ struct WorkflowTests {
                   == ["b.pdf", "d.pdf"])
         try check(BranchAttachments.summary(entries: entries) == "共 3 个附件 · 合计 5.0 MB")
         try check(BranchAttachments.summary(entries: [unsized]) == "共 1 个附件")
+    }
+
+    func branchAttachmentsEntryHasMessageDate() throws {
+        // 附件一览行显示消息日期：同名文件发过好几次时，日期比摘要更能
+        // 分清是哪一次发的；collect 从消息的 created 拿，不编造。
+        var project = RelayProject(name: "示例", directory: "/tmp")
+        let business = try require(project.business)
+        let sentAt = Date(timeIntervalSince1970: 1_700_000_000)
+        addMessageWithAttachment("接口文档", name: "登录接口.pdf", to: business.id, in: &project, created: sentAt)
+        let entries = BranchAttachments.collect(from: project.role(business.id)?.messages ?? [])
+        try check(entries.count == 1)
+        try check(entries.first?.messageCreated == sentAt)
     }
 
     func globalSearchFindsAttachmentsByFilename() throws {

@@ -80,8 +80,25 @@ enum GlobalSearch {
         let note: String
         let projectID: UUID
         let projectName: String
+        /// 发给该分支、等审核的待确认卡数：搜到分支、准备跳过去之前就知道
+        /// 有没有卡等着审，和 ⌘K 快速切换行同一条线。
+        let pending: Int
 
         var id: UUID { roleID }
+
+        /// 显式写出初始化：pending 是带默认值的 let，合成的 memberwise
+        /// 初始化不带它（第二十八轮 QuickSwitchItem 的教训），旧的构造点
+        /// 不传 pending 时按 0 算。
+        init(roleID: UUID, roleName: String, model: String, note: String,
+             projectID: UUID, projectName: String, pending: Int = 0) {
+            self.roleID = roleID
+            self.roleName = roleName
+            self.model = model
+            self.note = note
+            self.projectID = projectID
+            self.projectName = projectName
+            self.pending = pending
+        }
     }
 
     /// 按项目里的分支顺序返回分支命中：名字、模型（含提供方名）或备注
@@ -96,7 +113,8 @@ enum GlobalSearch {
                 || model.lowercased().contains(needle)
                 || role.note.lowercased().contains(needle) else { return nil }
             return RoleHit(roleID: role.id, roleName: role.name, model: model,
-                           note: role.note, projectID: project.id, projectName: project.name)
+                           note: role.note, projectID: project.id, projectName: project.name,
+                           pending: project.pendingCardCount(for: role.id))
         }
     }
 

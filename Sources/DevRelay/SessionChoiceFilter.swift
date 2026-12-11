@@ -13,4 +13,17 @@ enum SessionChoiceFilter {
                 || $0.id.lowercased().contains(needle)
         }
     }
+
+    /// 按最后活动时间排（VS Code 最近打开的思路）：最近动过的会话在上面，
+    /// 标题相似的会话好几个时不用先翻旧的；拿不到时间的沉底，原有顺序不变。
+    static func sortedByRecency(_ sessions: [SessionChoice]) -> [SessionChoice] {
+        sessions.enumerated().sorted { lhs, rhs in
+            switch (lhs.element.lastActive, rhs.element.lastActive) {
+            case let (a?, b?): return a == b ? lhs.offset < rhs.offset : a > b
+            case (_?, nil): return true
+            case (nil, _?): return false
+            case (nil, nil): return lhs.offset < rhs.offset
+            }
+        }.map(\.element)
+    }
 }

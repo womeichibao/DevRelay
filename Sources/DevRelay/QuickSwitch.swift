@@ -13,13 +13,15 @@ struct QuickSwitchItem: Identifiable, Sendable {
     let archived: Bool
     /// 正在执行一轮：跳过去之前就知道这个分支正在跑，不用切过去才发现。
     let running: Bool
+    /// 分支备注：一句话说明这个分支负责什么，名字相似的分支靠备注分清。
+    let note: String
 
     /// 显式写出 memberwise 初始化：只加 `running: Bool = false` 一个带
     /// 默认值的字段，CI 上合成的 memberwise 初始化却不认 `running:` 这个
     /// 参数（报 extra argument 'running' in call），改成显式初始化后
-    /// 旧的构造点不用改（running 默认 false）。
+    /// 旧的构造点不用改（running 默认 false）。note 同款，默认空串。
     init(id: UUID, name: String, project: String, projectID: UUID, model: String,
-         pending: Int, archived: Bool, running: Bool = false) {
+         pending: Int, archived: Bool, running: Bool = false, note: String = "") {
         self.id = id
         self.name = name
         self.project = project
@@ -28,6 +30,7 @@ struct QuickSwitchItem: Identifiable, Sendable {
         self.pending = pending
         self.archived = archived
         self.running = running
+        self.note = note
     }
 }
 
