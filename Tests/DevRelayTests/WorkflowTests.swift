@@ -49,6 +49,7 @@ struct WorkflowTests {
         try tests.conversationExportMarkdown()
         try tests.conversationExportIncludesAnswerModel()
         try tests.conversationExportMarksCancelledReply()
+        try tests.conversationExportIncludesQuotedText()
         try tests.conversationExportIncludesRoleNote()
         try tests.projectExportIncludesProjectNote()
         try tests.codeBlockFileSuggestedFilename()
@@ -234,7 +235,7 @@ struct WorkflowTests {
         try tests.appearancePreferenceMapsAndPersists()
         try tests.sidebarWidthClampsAndPersists()
         try tests.claudeSessionsCarryLastActive()
-        print("工作流、模型、项目设置、附件与 Markdown 228 项检查通过。")
+        print("工作流、模型、项目设置、附件与 Markdown 229 项检查通过。")
     }
 
     func routesApprovedTaskAndResult() async throws {
@@ -1654,6 +1655,47 @@ struct WorkflowTests {
                    model: "gpt-5", cancelled: true)
         let whole = ConversationExport.projectMarkdown(project: projectWithMessages)
         try check(whole.contains(" · 已中止\n"))
+    }
+
+    func conversationExportIncludesQuotedText() throws {
+        // 导出对话带引用原文：应用里消息上方有“引用原文”芯片，导出成
+        // 文件后芯片没了，读的人不知道这句是在回哪句；Markdown、纯文本、
+        // HTML、JSON、整个项目导出都要带上原文首行，原文不在导出里时不写。
+        let project = RelayProject(name: "示例", directory: "/tmp")
+        let role = try require(project.business)
+        let quoted = RelayMessage(isUser: false, text: "先定接口\n第二行再说")
+        let reply = RelayMessage(isUser: true, text: "收到", quoteID: quoted.id)
+        let messages = [quoted, reply]
+        let markdown = ConversationExport.markdown(projectName: project.name, role: role,
+                                                   messages: messages, displayText: \.text)
+        try check(markdown.contains("引用：先定接口\n"))
+        try check(!markdown.contains("第二行再说"))
+        let text = ConversationExport.plainText(projectName: project.name, role: role,
+                                                messages: messages, displayText: \.text)
+        try check(text.contains("引用：先定接口\n"))
+        let html = ConversationExport.html(projectName: project.name, role: role,
+                                           messages: messages, displayText: \.text)
+        try check(html.contains("引用：先定接口"))
+        let json = ConversationExport.json(projectName: project.name, role: role,
+                                           messages: messages, displayText: \.text)
+        struct Decoded: Decodable {
+            struct Message: Decodable { var quote: String? }
+            var messages: [Message]
+        }
+        let decoded = try JSONDecoder().decode(Decoded.self, from: json.data(using: .utf8)!)
+        try check(decoded.messages.map(\.quote) == [nil, "先定接口"])
+        // 原文不在导出里（只导了引用那条）时不写引用行，不编造。
+        let orphan = ConversationExport.markdown(projectName: project.name, role: role,
+                                                 messages: [reply], displayText: \.text)
+        try check(!orphan.contains("引用："))
+        // 整个项目导出同款。
+        var projectWithMessages = project
+        if var business = projectWithMessages.business {
+            business.messages = messages
+            projectWithMessages.roles.replaceByID(business)
+        }
+        let whole = ConversationExport.projectMarkdown(project: projectWithMessages)
+        try check(whole.contains("引用：先定接口\n"))
     }
 
     func conversationExportIncludesRoleNote() throws {
