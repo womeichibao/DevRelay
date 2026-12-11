@@ -18,6 +18,7 @@ enum ConversationExport {
             lines.append("## \(message.isUser ? "用户" : role.name)")
             lines.append("")
             if !text.trimmed.isEmpty { lines.append(text) }
+            if message.starred { lines.append("- 已收藏") }
             for attachment in message.attachments ?? [] {
                 lines.append("- 附件：\(attachment.name)")
             }

@@ -58,6 +58,28 @@ struct RelayProject: Codable, Identifiable, Sendable {
         .map { RelayRole(kind: $0) }
     var cards: [RelayCard] = []
 
+    /// 合成 Codable 解码时非可选字段缺键会直接抛错（即使声明里有默认值），
+    /// 所以这里手写解码：缺的字段按默认值补，旧数据升级时不会整份读坏。
+    /// 注意：加了 init(from:) 后合成的 memberwise 初始化就没了，这里把它补回来。
+    init(id: UUID = UUID(), name: String, directory: String,
+         roles: [RelayRole] = RoleKind.allCases.filter { $0 != .requirement && $0 != .fixer }.map { RelayRole(kind: $0) },
+         cards: [RelayCard] = []) {
+        self.id = id
+        self.name = name
+        self.directory = directory
+        self.roles = roles
+        self.cards = cards
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
+        name = try c.decode(String.self, forKey: .name)
+        directory = try c.decode(String.self, forKey: .directory)
+        roles = try c.decodeIfPresent([RelayRole].self, forKey: .roles) ?? []
+        cards = try c.decodeIfPresent([RelayCard].self, forKey: .cards) ?? []
+    }
+
     var business: RelayRole? { roles.first { $0.kind == .business } }
     func role(_ id: UUID) -> RelayRole? { roles.first { $0.id == id } }
 
@@ -112,6 +134,27 @@ struct RelayRole: Codable, Identifiable, Sendable {
         readCount = 0
     }
 
+    /// 同 RelayProject：手写解码，pinned / note 等后加字段缺键时按默认值补。
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
+        kind = try c.decode(RoleKind.self, forKey: .kind)
+        name = try c.decode(String.self, forKey: .name)
+        instructions = try c.decode(String.self, forKey: .instructions)
+        allowTestWorkspaceWrites = try c.decodeIfPresent(Bool.self, forKey: .allowTestWorkspaceWrites)
+        provider = try c.decodeIfPresent(Provider.self, forKey: .provider) ?? .codex
+        sessionID = try c.decodeIfPresent(String.self, forKey: .sessionID)
+        model = try c.decodeIfPresent(String.self, forKey: .model) ?? ""
+        endpoint = try c.decodeIfPresent(String.self, forKey: .endpoint) ?? ""
+        modelConnectionID = try c.decodeIfPresent(UUID.self, forKey: .modelConnectionID)
+        archived = try c.decodeIfPresent(Bool.self, forKey: .archived) ?? false
+        pinned = try c.decodeIfPresent(Bool.self, forKey: .pinned) ?? false
+        note = try c.decodeIfPresent(String.self, forKey: .note) ?? ""
+        readCount = try c.decodeIfPresent(Int.self, forKey: .readCount)
+        messages = try c.decodeIfPresent([RelayMessage].self, forKey: .messages) ?? []
+        conversationArchives = try c.decodeIfPresent([String: [RelayMessage]].self, forKey: .conversationArchives)
+    }
+
     var modelSelection: ModelSelection {
         get { ModelSelection(connectionID: modelConnectionID, model: model) }
         set {
@@ -132,6 +175,35 @@ struct RelayMessage: Codable, Identifiable, Sendable {
     /// 原生会话历史里对应这条消息的 ID（Codex 的 item id、Claude 的 transcript uuid）。
     /// 合并时优先按 nativeID 匹配，匹配不上再回退到文本匹配；旧数据没有该字段时为 nil。
     var nativeID: String?
+    /// 收藏（Slack / ChatGPT 的星标）：好回复留着以后找；旧数据没有该字段时为 false。
+    var starred = false
+
+    /// 同 RelayProject：手写解码，starred 等后加字段缺键时按默认值补。
+    /// 加了 init(from:) 后合成的 memberwise 初始化就没了，这里把它补回来。
+    init(id: UUID = UUID(), isUser: Bool, text: String, handoffCardIDs: [UUID]? = nil,
+         attachments: [RelayAttachment]? = nil, activity: [String]? = nil,
+         nativeID: String? = nil, starred: Bool = false) {
+        self.id = id
+        self.isUser = isUser
+        self.text = text
+        self.handoffCardIDs = handoffCardIDs
+        self.attachments = attachments
+        self.activity = activity
+        self.nativeID = nativeID
+        self.starred = starred
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
+        isUser = try c.decode(Bool.self, forKey: .isUser)
+        text = try c.decode(String.self, forKey: .text)
+        handoffCardIDs = try c.decodeIfPresent([UUID].self, forKey: .handoffCardIDs)
+        attachments = try c.decodeIfPresent([RelayAttachment].self, forKey: .attachments)
+        activity = try c.decodeIfPresent([String].self, forKey: .activity)
+        nativeID = try c.decodeIfPresent(String.self, forKey: .nativeID)
+        starred = try c.decodeIfPresent(Bool.self, forKey: .starred) ?? false
+    }
 }
 
 struct SessionChoice: Identifiable, Sendable {
@@ -176,17 +248,83 @@ struct RelayCard: Codable, Identifiable, Sendable {
     var updated: Date?
     var detail: String?
     var attachments: [RelayAttachment]?
+
+    /// 同 RelayProject：手写解码，updated 等后加字段缺键时按默认值补。
+    /// 加了 init(from:) 后合成的 memberwise 初始化就没了，这里把它补回来。
+    init(id: UUID = UUID(), source: UUID, target: UUID, title: String, brief: String,
+         acceptance: String = "", kind: CardKind = .task, original: UUID? = nil,
+         status: CardStatus = .pending, created: Date = Date(), updated: Date? = nil,
+         detail: String? = nil, attachments: [RelayAttachment]? = nil) {
+        self.id = id
+        self.source = source
+        self.target = target
+        self.title = title
+        self.brief = brief
+        self.acceptance = acceptance
+        self.kind = kind
+        self.original = original
+        self.status = status
+        self.created = created
+        self.updated = updated
+        self.detail = detail
+        self.attachments = attachments
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
+        source = try c.decode(UUID.self, forKey: .source)
+        target = try c.decode(UUID.self, forKey: .target)
+        title = try c.decode(String.self, forKey: .title)
+        brief = try c.decode(String.self, forKey: .brief)
+        acceptance = try c.decodeIfPresent(String.self, forKey: .acceptance) ?? ""
+        kind = try c.decodeIfPresent(CardKind.self, forKey: .kind) ?? .task
+        original = try c.decodeIfPresent(UUID.self, forKey: .original)
+        status = try c.decodeIfPresent(CardStatus.self, forKey: .status) ?? .pending
+        created = try c.decodeIfPresent(Date.self, forKey: .created) ?? Date()
+        updated = try c.decodeIfPresent(Date.self, forKey: .updated)
+        detail = try c.decodeIfPresent(String.self, forKey: .detail)
+        attachments = try c.decodeIfPresent([RelayAttachment].self, forKey: .attachments)
+    }
 }
 
 struct RelayData: Codable {
     var projects: [RelayProject] = []
     var lastProject: UUID?
     var modelCatalog: ModelCatalog?
+
+    /// 同 RelayProject：手写解码，缺键时按默认值补。
+    /// 加了 init(from:) 后合成的 memberwise 初始化就没了，这里把它补回来。
+    init(projects: [RelayProject] = [], lastProject: UUID? = nil, modelCatalog: ModelCatalog? = nil) {
+        self.projects = projects
+        self.lastProject = lastProject
+        self.modelCatalog = modelCatalog
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        projects = try c.decodeIfPresent([RelayProject].self, forKey: .projects) ?? []
+        lastProject = try c.decodeIfPresent(UUID.self, forKey: .lastProject)
+        modelCatalog = try c.decodeIfPresent(ModelCatalog.self, forKey: .modelCatalog)
+    }
 }
 
 struct ModelCatalog: Codable, Equatable, Sendable {
     var connections: [ModelConnection] = []
     var nativeModels: [String: [String]] = [:]
+
+    /// 同 RelayProject：手写解码，缺键时按默认值补。
+    /// 加了 init(from:) 后合成的 memberwise 初始化就没了，这里把它补回来。
+    init(connections: [ModelConnection] = [], nativeModels: [String: [String]] = [:]) {
+        self.connections = connections
+        self.nativeModels = nativeModels
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        connections = try c.decodeIfPresent([ModelConnection].self, forKey: .connections) ?? []
+        nativeModels = try c.decodeIfPresent([String: [String]].self, forKey: .nativeModels) ?? [:]
+    }
 
     func models(for provider: Provider) -> [String] { nativeModels[provider.rawValue] ?? [] }
 
@@ -225,6 +363,28 @@ struct ModelConnection: Codable, Identifiable, Equatable, Sendable {
     var discoveredModels: [String] = []
     var manualModels: [String] = []
     var enabledModels: [String] = []
+
+    /// 同 RelayProject：手写解码，缺键时按默认值补。
+    /// 加了 init(from:) 后合成的 memberwise 初始化就没了，这里把它补回来。
+    init(id: UUID = UUID(), name: String = "", endpoint: String = "",
+         discoveredModels: [String] = [], manualModels: [String] = [], enabledModels: [String] = []) {
+        self.id = id
+        self.name = name
+        self.endpoint = endpoint
+        self.discoveredModels = discoveredModels
+        self.manualModels = manualModels
+        self.enabledModels = enabledModels
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
+        name = try c.decodeIfPresent(String.self, forKey: .name) ?? ""
+        endpoint = try c.decodeIfPresent(String.self, forKey: .endpoint) ?? ""
+        discoveredModels = try c.decodeIfPresent([String].self, forKey: .discoveredModels) ?? []
+        manualModels = try c.decodeIfPresent([String].self, forKey: .manualModels) ?? []
+        enabledModels = try c.decodeIfPresent([String].self, forKey: .enabledModels) ?? []
+    }
 
     var models: [String] { modelIDs(discoveredModels + manualModels + enabledModels) }
 }
@@ -326,6 +486,14 @@ enum RelayTime {
         if seconds < 3600 { return "\(seconds / 60)分钟前" }
         if seconds < 86400 { return "\(seconds / 3600)小时前" }
         return "\(seconds / 86400)天前"
+    }
+
+    /// 执行中已用时间：轮次跑了多久一眼看到，跑得久了就知道该等还是该停。
+    static func elapsedString(from date: Date, now: Date = Date()) -> String {
+        let seconds = max(0, Int(now.timeIntervalSince(date)))
+        if seconds < 60 { return "\(seconds) 秒" }
+        if seconds < 3600 { return "\(seconds / 60) 分 \(String(format: "%02d", seconds % 60)) 秒" }
+        return "\(seconds / 3600) 小时 \(seconds % 3600 / 60) 分"
     }
 }
 

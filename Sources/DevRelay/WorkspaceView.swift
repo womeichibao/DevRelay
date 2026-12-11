@@ -69,6 +69,8 @@ struct WorkspaceView: View {
             }
         }
         .foregroundStyle(RelayPalette.ink)
+        .onAppear { composerDrafts = ComposerDrafts.load() }
+        .onChange(of: composerDrafts) { _, drafts in ComposerDrafts.save(drafts) }
         .sheet(item: $sheet) { action in
             switch action {
             case .project:
@@ -96,6 +98,12 @@ struct WorkspaceView: View {
             set: { store.showQuickSwitcher = $0 }
         )) {
             QuickSwitcherSheet(store: store)
+        }
+        .sheet(isPresented: Binding(
+            get: { store.showShortcuts },
+            set: { store.showShortcuts = $0 }
+        )) {
+            ShortcutsSheet()
         }
         .alert("操作未完成", isPresented: Binding(
             get: { store.errorMessage != nil },
@@ -415,9 +423,16 @@ private struct ConversationView: View {
     @State private var searchText = ""
     @State private var matchIndex = 0
     @FocusState private var searchFocused: Bool
+    // 只看收藏（Slack / ChatGPT 的星标筛选）：对话长了，好回复不用一页一页翻。
+    @State private var showingStarredOnly = false
 
     private var searchMatches: [RelayMessage] {
-        ConversationSearch.matches(in: messages, query: searchText, text: messageText)
+        ConversationSearch.matches(in: displayedMessages, query: searchText, text: messageText)
+    }
+
+    /// 当前显示的消息：只看收藏时只留星标消息，搜索也在显示的消息里找。
+    private var displayedMessages: [RelayMessage] {
+        showingStarredOnly ? messages.filter(\.starred) : messages
     }
 
     private var searchMatchIDs: Set<UUID> {
@@ -548,6 +563,12 @@ private struct ConversationView: View {
                 .disabled(refreshing || store.isRunning(role.id))
                 .help("刷新会话")
             }
+            Button { showingStarredOnly.toggle() } label: {
+                Label("只看收藏", systemImage: showingStarredOnly ? "star.fill" : "star").labelStyle(.iconOnly)
+            }
+            .relayAction()
+            .help("只看收藏的消息")
+            .accessibilityLabel("只看收藏的消息")
             Button { searching.toggle() } label: {
                 Label("搜索对话", systemImage: "magnifyingglass").labelStyle(.iconOnly)
             }
@@ -579,7 +600,14 @@ private struct ConversationView: View {
                             if messages.isEmpty && !store.isRunning(role.id) && !refreshing {
                                 conversationIntro
                             }
-                            ForEach(messages) { message in
+                            if displayedMessages.isEmpty && showingStarredOnly && !messages.isEmpty {
+                                Text("暂无收藏消息")
+                                    .font(.system(size: 12, weight: .medium))
+                                    .foregroundStyle(RelayPalette.muted)
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 36)
+                            }
+                            ForEach(displayedMessages) { message in
                                 Group {
                                     if let ids = message.handoffCardIDs {
                                         handoffMessage(message, cardIDs: ids)
@@ -589,7 +617,9 @@ private struct ConversationView: View {
                                         AssistantMessage(role: role, message: message, reply: messageText(message),
                                                          retry: message.id == messages.last?.id && !store.isRunning(role.id)
                                                             ? { store.retryLastTurn(for: role.id) } : nil,
-                                                         quote: { insertQuote($0) })
+                                                         quote: { insertQuote($0) },
+                                                         starred: message.starred,
+                                                         toggleStar: { store.toggleStarred(messageID: message.id, for: role.id) })
                                     }
                                 }
                                 .id(message.id)
@@ -603,9 +633,18 @@ private struct ConversationView: View {
                                         ProgressView().controlSize(.small).frame(width: 31)
                                     }
                                     VStack(alignment: .leading, spacing: 3) {
-                                        Text(store.isRunning(role.id) ? "执行中" : "读取会话历史")
-                                            .font(.system(size: 12))
-                                            .foregroundStyle(RelayPalette.muted)
+                                        // 执行中显示已用时间：跑了多久一眼看到，跑得久了就知道该等还是该停。
+                                        if store.isRunning(role.id), let started = store.turnStartedAt[role.id] {
+                                            TimelineView(.periodic(from: started, by: 1)) { context in
+                                                Text("执行中 · \(RelayTime.elapsedString(from: started, now: context.date))")
+                                                    .font(.system(size: 12))
+                                                    .foregroundStyle(RelayPalette.muted)
+                                            }
+                                        } else {
+                                            Text(store.isRunning(role.id) ? "执行中" : "读取会话历史")
+                                                .font(.system(size: 12))
+                                                .foregroundStyle(RelayPalette.muted)
+                                        }
                                         if store.isRunning(role.id) {
                                             ForEach(store.turnActivity[role.id] ?? ["AI 正在思考…"], id: \.self) { step in
                                                 Text(step)
@@ -777,6 +816,18 @@ private struct ConversationView: View {
             }
             SentAttachmentStrip(attachments: message.attachments ?? [], store: store)
             HStack(spacing: 10) {
+                Button { store.toggleStarred(messageID: message.id, for: role.id) } label: {
+                    Label(message.starred ? "取消收藏" : "收藏消息",
+                          systemImage: message.starred ? "star.fill" : "star")
+                        .labelStyle(.iconOnly)
+                        .font(.system(size: 11, weight: .medium))
+                        .frame(width: 22, height: 22, alignment: .center)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.borderless)
+                .foregroundStyle(message.starred ? RelayPalette.accent : RelayPalette.paper.opacity(0.75))
+                .help(message.starred ? "取消收藏这条消息" : "收藏这条消息")
+                .accessibilityLabel(message.starred ? "取消收藏这条消息" : "收藏这条消息")
                 Button("引用") { insertQuote(messageText(message)) }
                     .buttonStyle(.borderless)
                     .font(.system(size: 11, weight: .medium))
@@ -818,12 +869,26 @@ private struct ConversationView: View {
                     .foregroundStyle(RelayPalette.accent)
                 }
             }
-            Button("引用") { insertQuote(messageText(message)) }
+            HStack(spacing: 10) {
+                Button { store.toggleStarred(messageID: message.id, for: role.id) } label: {
+                    Label(message.starred ? "取消收藏" : "收藏消息",
+                          systemImage: message.starred ? "star.fill" : "star")
+                        .labelStyle(.iconOnly)
+                        .font(.system(size: 11, weight: .medium))
+                        .frame(width: 22, height: 22, alignment: .center)
+                        .contentShape(Rectangle())
+                }
                 .buttonStyle(.borderless)
-                .font(.system(size: 11, weight: .medium))
-                .foregroundStyle(RelayPalette.accent)
-                .help("把这条交接消息引用到输入框")
-                .accessibilityLabel("引用这条消息")
+                .foregroundStyle(message.starred ? RelayPalette.accent : RelayPalette.muted)
+                .help(message.starred ? "取消收藏这条消息" : "收藏这条消息")
+                .accessibilityLabel(message.starred ? "取消收藏这条消息" : "收藏这条消息")
+                Button("引用") { insertQuote(messageText(message)) }
+                    .buttonStyle(.borderless)
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(RelayPalette.accent)
+                    .help("把这条交接消息引用到输入框")
+                    .accessibilityLabel("引用这条消息")
+            }
         }
         .padding(.horizontal, 15)
         .padding(.vertical, 10)
@@ -1325,6 +1390,9 @@ struct AssistantMessage: View {
     var retry: (() -> Void)? = nil
     // 引用这条回复进输入框（ChatGPT / Slack 的引用回复）：由 ConversationView 插到光标处。
     var quote: ((String) -> Void)? = nil
+    // 收藏这条回复（Slack / ChatGPT 的星标）：已收藏的回复星标一直显示，没收藏的只在悬停或聚焦时显示。
+    var starred: Bool = false
+    var toggleStar: (() -> Void)? = nil
     @State private var hovering = false
     @FocusState private var focused: Bool
     @State private var keyboardCopied = false
@@ -1353,6 +1421,20 @@ struct AssistantMessage: View {
                 }
                 HStack(spacing: 6) {
                     CopyReplyButton(source: reply, visible: hovering || focused)
+                    if hovering || focused || starred, let toggleStar {
+                        Button(action: toggleStar) {
+                            Label(starred ? "取消收藏" : "收藏消息",
+                                  systemImage: starred ? "star.fill" : "star")
+                                .labelStyle(.iconOnly)
+                                .font(.system(size: 11, weight: .medium))
+                                .foregroundStyle(starred ? RelayPalette.accent : RelayPalette.muted)
+                                .frame(width: 24, height: 24, alignment: .center)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.borderless)
+                        .help(starred ? "取消收藏这条回复" : "收藏这条回复")
+                        .accessibilityLabel(starred ? "取消收藏这条回复" : "收藏这条回复")
+                    }
                     if hovering || focused, let quote {
                         Button { quote(reply) } label: {
                             Label("引用回复", systemImage: "text.quote")

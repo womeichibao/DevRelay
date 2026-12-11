@@ -50,7 +50,14 @@ struct WorkflowTests {
         try await tests.unreadCountMarksReadOnSelect()
         try tests.cardTimelineShowsCreatedAndStatus()
         try tests.cardCancelStampsUpdated()
-        print("工作流、模型、项目设置、附件与 Markdown 45 项检查通过。")
+        try tests.composerDraftsSurviveRestart()
+        try await tests.messageStarTogglePersists()
+        try tests.starredMessageDecodesFromOldData()
+        try tests.oldRelayDataDecodesWithoutNewFields()
+        try tests.conversationExportMarksStarred()
+        try tests.turnElapsedStrings()
+        try tests.keyboardShortcutsList()
+        print("工作流、模型、项目设置、附件与 Markdown 52 项检查通过。")
     }
 
     func routesApprovedTaskAndResult() async throws {
@@ -1222,6 +1229,98 @@ struct WorkflowTests {
         try check(cancelled.status == .cancelled)
         try check(cancelled.updated != nil)
         try check(cancelled.updated ?? .distantPast >= cancelled.created)
+    }
+
+    func composerDraftsSurviveRestart() throws {
+        // 草稿重启不丢：空草稿不存进字典，脏键和空值读回来时跳过，存取一轮后原文还在。
+        let id = UUID()
+        let saved = ComposerDrafts.saving([id: "写了一半的口令", UUID(): ""])
+        try check(saved.count == 1)
+        try check(saved[id.uuidString] == "写了一半的口令")
+        let loaded = ComposerDrafts.loading(saved.merging(
+            ["不是UUID": "脏数据", UUID().uuidString: ""]) { _, new in new })
+        try check(loaded == [id: "写了一半的口令"])
+    }
+
+    func messageStarTogglePersists() async throws {
+        // 收藏消息：点一下星标进磁盘，重启应用还在，再点一下取消；不存在的消息 ID 不报错。
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let storage = directory.appending(path: "local.json")
+        let store = RelayStore(dataURL: storage) { _, _, _, _, _ in AgentReply(text: "已核对。") }
+        store.addProject(name: "样本项目", directory: directory.path)
+        let role = try require(store.project?.business)
+        store.send("核对一下")
+        try await waitForTurns(store)
+        let reply = try require(store.project?.role(role.id)?.messages.last)
+        try check(!reply.starred)
+        store.toggleStarred(messageID: reply.id, for: role.id)
+        try check(store.project?.role(role.id)?.messages.last?.starred == true)
+        store.toggleStarred(messageID: UUID(), for: role.id)
+        try check(store.project?.role(role.id)?.messages.last?.starred == true)
+        let reopened = RelayStore(dataURL: storage)
+        try check(reopened.project?.role(role.id)?.messages.last?.starred == true)
+        reopened.toggleStarred(messageID: reply.id, for: role.id)
+        try check(reopened.project?.role(role.id)?.messages.last?.starred == false)
+    }
+
+    func starredMessageDecodesFromOldData() throws {
+        // 旧数据没有 starred 字段：按合成 Codable 的默认值解成 false，不会读坏历史。
+        // 注意：真实旧数据一定有 id（存的时候就带了），缺的只是 starred，所以 JSON 里保留 id。
+        let data = #"{"id":"6F2B1C3A-0000-4000-8000-000000000001","isUser":false,"text":"你好"}"#.data(using: .utf8)!
+        let message = try JSONDecoder().decode(RelayMessage.self, from: data)
+        try check(message.starred == false)
+    }
+
+    func oldRelayDataDecodesWithoutNewFields() throws {
+        // 整份旧数据缺后加字段（pinned/note/readCount/starred/updated）仍能解开，
+        // 各按默认值补：这是升级不丢数据的底线，之前合成 Codable 会整份抛错。
+        let data = """
+        {"projects":[{"id":"6F2B1C3A-0000-4000-8000-000000000001","name":"示例","directory":"/tmp",
+        "roles":[{"id":"6F2B1C3A-0000-4000-8000-000000000002","kind":"business","name":"主业务",
+        "instructions":"做主业务","messages":[{"id":"6F2B1C3A-0000-4000-8000-000000000003",
+        "isUser":false,"text":"你好"}]}],"cards":[]}]}
+        """.data(using: .utf8)!
+        let restored = try JSONDecoder().decode(RelayData.self, from: data)
+        let role = try require(restored.projects.first?.roles.first)
+        try check(role.pinned == false)
+        try check(role.note.isEmpty)
+        try check(role.readCount == nil)
+        try check(role.messages.first?.starred == false)
+    }
+
+    func conversationExportMarksStarred() throws {
+        // 导出 Markdown 时收藏的消息带“已收藏”标记，没收藏的不带。
+        let project = RelayProject(name: "示例", directory: "/tmp")
+        let role = try require(project.business)
+        var starred = RelayMessage(isUser: false, text: "关键结论")
+        starred.starred = true
+        let messages = [starred, RelayMessage(isUser: false, text: "普通回复")]
+        let markdown = ConversationExport.markdown(projectName: project.name, role: role,
+                                                   messages: messages, displayText: \.text)
+        try check(markdown.contains("关键结论\n- 已收藏"))
+        try check(!markdown.contains("普通回复\n- 已收藏"))
+    }
+
+    func turnElapsedStrings() throws {
+        // 执行中计时：60 秒内只显示秒，60 秒以上显示分和秒，1 小时以上显示小时和分。
+        let start = Date(timeIntervalSince1970: 0)
+        try check(RelayTime.elapsedString(from: start, now: start) == "0 秒")
+        try check(RelayTime.elapsedString(from: start, now: start.addingTimeInterval(45)) == "45 秒")
+        try check(RelayTime.elapsedString(from: start, now: start.addingTimeInterval(75)) == "1 分 15 秒")
+        try check(RelayTime.elapsedString(from: start, now: start.addingTimeInterval(3665)) == "1 小时 1 分")
+        // 结束时间早于开始时间不显示负数。
+        try check(RelayTime.elapsedString(from: start, now: start.addingTimeInterval(-10)) == "0 秒")
+    }
+
+    func keyboardShortcutsList() throws {
+        // 快捷键一览：每条都有按键和说明，ID 不重复，⌘F 搜索和 ⌘K 切换都在表里。
+        let items = KeyboardShortcuts.all
+        try check(!items.isEmpty)
+        try check(items.allSatisfy { !$0.keys.isEmpty && !$0.action.isEmpty })
+        try check(Set(items.map(\.id)).count == items.count)
+        try check(items.contains { $0.keys == "⌘F" && $0.action.contains("搜索") })
+        try check(items.contains { $0.keys == "⌘K" && $0.action.contains("切换") })
     }
 
     private func fixture() throws -> URL {

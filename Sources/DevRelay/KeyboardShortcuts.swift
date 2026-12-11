@@ -1,0 +1,24 @@
+import Foundation
+
+/// 快捷键一览（Raycast / Linear 的命令面板都配一张快捷键表）：快捷键越攒越多，
+/// 没地方查就等于没有。纯数据，方便测试；表单在 WorkspaceForms.swift。
+struct KeyboardShortcutItem: Identifiable, Sendable {
+    let id: String
+    let keys: String
+    let action: String
+}
+
+enum KeyboardShortcuts {
+    static let all: [KeyboardShortcutItem] = [
+        KeyboardShortcutItem(id: "search", keys: "⌘F", action: "在对话内搜索"),
+        KeyboardShortcutItem(id: "switcher", keys: "⌘K", action: "快速切换分支"),
+        KeyboardShortcutItem(id: "slash", keys: "/", action: "唤出快捷指令"),
+        KeyboardShortcutItem(id: "mention", keys: "@", action: "提及会话，交接给其他分支"),
+        KeyboardShortcutItem(id: "history", keys: "↑", action: "输入框为空时找回上一条口令"),
+        KeyboardShortcutItem(id: "send", keys: "回车", action: "发送消息"),
+        KeyboardShortcutItem(id: "newline", keys: "Ctrl+回车", action: "换行"),
+        KeyboardShortcutItem(id: "send-command", keys: "⌘+回车", action: "发送消息"),
+        KeyboardShortcutItem(id: "copy", keys: "⌘C", action: "复制获得焦点的 AI 回复"),
+        KeyboardShortcutItem(id: "escape", keys: "Esc", action: "关闭搜索或建议列表"),
+    ]
+}
