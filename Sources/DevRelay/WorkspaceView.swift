@@ -1552,7 +1552,7 @@ private struct ConversationView: View {
         panel.canCreateDirectories = true
         guard panel.runModal() == .OK, let url = panel.url else { return }
         do {
-            try text.write(to: url, options: .atomic)
+            try text.write(to: url, atomically: true, encoding: .utf8)
         } catch {
             store.errorMessage = "导出失败：\(error.localizedDescription)"
         }
