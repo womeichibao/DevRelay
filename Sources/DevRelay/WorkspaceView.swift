@@ -112,6 +112,12 @@ struct WorkspaceView: View {
         )) {
             ShortcutsSheet()
         }
+        .sheet(isPresented: Binding(
+            get: { store.showDiagnostics },
+            set: { store.showDiagnostics = $0 }
+        )) {
+            DiagnosticsSheet()
+        }
         .alert("操作未完成", isPresented: Binding(
             get: { store.errorMessage != nil },
             set: { if !$0 { store.errorMessage = nil } }
@@ -1880,9 +1886,9 @@ private struct HandoffPane: View {
     @State private var filterStatus: CardFilterStatus = .all
     @State private var filterTarget: UUID?
     @State private var filterQuery = ""
-    // 按接收分支分组（Linear 的分组视图）：待处理卡多时按接收分支分段列出，
-    // 找某个分支的卡不用在整列里扫；分组在筛选之后做，只分筛出来的卡。
-    @State private var groupByTarget = false
+    // 交接卡分组（Linear 的分组视图）：待处理卡多时按接收分支或按状态分段列出，
+    // 找某个分支或某类状态的卡不用在整列里扫；分组在筛选之后做，只分筛出来的卡。
+    @State private var grouping: CardGroupingMode = .none
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var awaiting: [RelayCard] {
@@ -1960,11 +1966,30 @@ private struct HandoffPane: View {
                         .padding(.vertical, 36)
                         .transition(reduceMotion ? .identity : .relayRise)
                     }
-                    if groupByTarget {
+                    if grouping == .target {
                         ForEach(CardGrouping.groups(cards: visible)) { group in
                             VStack(alignment: .leading, spacing: 9) {
                                 HStack(spacing: 6) {
                                     Text(project.role(group.target)?.name ?? "接收分支")
+                                        .font(.system(size: 12, weight: .semibold))
+                                        .foregroundStyle(RelayPalette.muted)
+                                    Text("\(group.cards.count) 张")
+                                        .font(.system(size: 11, weight: .medium))
+                                        .foregroundStyle(RelayPalette.muted)
+                                }
+                                .padding(.horizontal, 4)
+                                .padding(.top, 4)
+                                ForEach(group.cards) { card in
+                                    cardRow(card)
+                                        .transition(reduceMotion ? .identity : .relayRise)
+                                }
+                            }
+                        }
+                    } else if grouping == .status {
+                        ForEach(CardGrouping.groupsByStatus(cards: visible)) { group in
+                            VStack(alignment: .leading, spacing: 9) {
+                                HStack(spacing: 6) {
+                                    Text(group.status.title)
                                         .font(.system(size: 12, weight: .semibold))
                                         .foregroundStyle(RelayPalette.muted)
                                     Text("\(group.cards.count) 张")
@@ -2085,18 +2110,28 @@ private struct HandoffPane: View {
                     .foregroundStyle(RelayPalette.muted)
                 }
                 .menuStyle(.borderlessButton)
-                Button { groupByTarget.toggle() } label: {
+                Menu {
+                    ForEach(CardGroupingMode.allCases) { mode in
+                        Button { grouping = mode } label: {
+                            if grouping == mode {
+                                Label(mode.title, systemImage: "checkmark")
+                            } else {
+                                Text(mode.title)
+                            }
+                        }
+                    }
+                } label: {
                     HStack(spacing: 3) {
-                        Image(systemName: groupByTarget ? "rectangle.3.group.fill" : "rectangle.3.group")
+                        Image(systemName: grouping == .none ? "rectangle.3.group" : "rectangle.3.group.fill")
                             .font(.system(size: 9, weight: .medium))
-                        Text("分组")
+                        Text(grouping == .none ? "分组" : grouping.title)
                     }
                     .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(groupByTarget ? RelayPalette.accent : RelayPalette.muted)
+                    .foregroundStyle(grouping == .none ? RelayPalette.muted : RelayPalette.accent)
                 }
-                .buttonStyle(.plain)
-                .help("按接收分支分组显示交接卡")
-                .accessibilityLabel(groupByTarget ? "取消按接收分支分组" : "按接收分支分组")
+                .menuStyle(.borderlessButton)
+                .help("按接收分支或按状态分组显示交接卡")
+                .accessibilityLabel("交接卡分组，当前\(grouping.title)")
             }
             HStack(spacing: 6) {
                 Image(systemName: "magnifyingglass")
