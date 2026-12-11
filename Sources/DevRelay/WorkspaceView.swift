@@ -597,6 +597,16 @@ private struct ConversationView: View {
                     .equatable()
             }
             SentAttachmentStrip(attachments: message.attachments ?? [], store: store)
+            // 上一轮失败时最后一条是用户消息，AI 回复旁的“重新生成”够不到，
+            // 在这里也放一个：用同一条口令再跑一次，不重复写用户消息。
+            if message.id == messages.last?.id && store.canRetry(for: role.id) {
+                Button("重新生成") { store.retryLastTurn(for: role.id) }
+                    .buttonStyle(.borderless)
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(RelayPalette.paper.opacity(0.75))
+                    .help("上一轮没有返回回复，用同一条口令再生成一次")
+                    .accessibilityLabel("重新生成回复")
+            }
         }
         .padding(.horizontal, 15)
         .padding(.vertical, 10)
@@ -976,6 +986,9 @@ private struct ConversationView: View {
         guard !store.isRunning(role.id) else { return }
         refreshing = true
         historyError = nil
+        // 取消时提前 return 也要把 refreshing 复位：以前复位只在函数末尾，
+        // .task(id:) 取消旧任务会走提前 return 的分支，转圈就一直卡在“读取会话历史”。
+        defer { refreshing = false }
         do {
             let history = try await store.history(for: role)
             guard !Task.isCancelled else { return }
@@ -985,7 +998,6 @@ private struct ConversationView: View {
             guard !Task.isCancelled else { return }
             historyError = error.localizedDescription
         }
-        if !Task.isCancelled { refreshing = false }
     }
 }
 
@@ -1118,13 +1130,11 @@ private struct HandoffPane: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var awaiting: [RelayCard] {
-        project.cards.filter { [.pending, .sending, .uncertain, .failed].contains($0.status) }
-            .sorted { $0.created > $1.created }
+        project.awaitingCards()
     }
 
     private var history: [RelayCard] {
-        project.cards.filter { [.sent, .returned, .cancelled].contains($0.status) }
-            .sorted { $0.created > $1.created }
+        project.historyCards()
     }
 
     var body: some View {
@@ -1195,6 +1205,12 @@ private struct HandoffPane: View {
                 Text(card.title)
                     .font(.system(size: 14, weight: .semibold))
                     .lineLimit(2)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                // 口令首行直接露在列表里：不用点开卡片就能判断这张卡讲什么、急不急。
+                Text(card.brief)
+                    .font(.system(size: 12))
+                    .foregroundStyle(RelayPalette.muted)
+                    .lineLimit(1)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 CardRoute(
                     source: project.role(card.source)?.name ?? "来源分支",

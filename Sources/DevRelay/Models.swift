@@ -65,6 +65,18 @@ struct RelayProject: Codable, Identifiable, Sendable {
     func pendingCardCount(for roleID: UUID) -> Int {
         cards.count { $0.target == roleID && $0.status == .pending }
     }
+
+    /// 待处理交接：按创建时间升序，最老的在最上面。审批是先来先办的队列，
+    /// 最老的卡沉底最容易超期被漏掉；记录则按最新优先。
+    func awaitingCards() -> [RelayCard] {
+        cards.filter { [.pending, .sending, .uncertain, .failed].contains($0.status) }
+            .sorted { $0.created < $1.created }
+    }
+
+    func historyCards() -> [RelayCard] {
+        cards.filter { [.sent, .returned, .cancelled].contains($0.status) }
+            .sorted { $0.created > $1.created }
+    }
 }
 
 struct RelayRole: Codable, Identifiable, Sendable {
