@@ -35,6 +35,14 @@ struct SentAttachmentStrip: View {
                                                 .resizable()
                                                 .scaledToFit()
                                                 .frame(width: 420, height: 290)
+                                            // 标题行：点开大图只看画面不知道是哪个文件，
+                                            // 名字和大小写在下面，同名文件也分得清。
+                                            Text(AttachmentSize.previewCaption(name: attachment.name,
+                                                                             size: attachment.size))
+                                                .font(.system(size: 11, weight: .medium))
+                                                .foregroundStyle(RelayPalette.muted)
+                                                .lineLimit(1)
+                                                .truncationMode(.middle)
                                             // 复制图片（Slack / Telegram 的思路）：AI 返回的截图、
                                             // 流程图想贴到别处时，不用先存到磁盘再找文件，直接进剪贴板。
                                             Button("复制图片") { copyImage(image) }
@@ -114,12 +122,20 @@ struct DraftAttachmentStrip: View {
                                 set: { if !$0, previewID == draft.id { previewID = nil } }
                             )) {
                                 if let image = NSImage(data: draft.data) {
-                                    Image(nsImage: image)
-                                        .resizable()
-                                        .scaledToFit()
-                                        .frame(width: 420, height: 290)
-                                        .padding(10)
-                                        .accessibilityLabel(draft.attachment.name)
+                                    VStack(spacing: 8) {
+                                        Image(nsImage: image)
+                                            .resizable()
+                                            .scaledToFit()
+                                            .frame(width: 420, height: 290)
+                                        Text(AttachmentSize.previewCaption(name: draft.attachment.name,
+                                                                         size: draft.data.count))
+                                            .font(.system(size: 11, weight: .medium))
+                                            .foregroundStyle(RelayPalette.muted)
+                                            .lineLimit(1)
+                                            .truncationMode(.middle)
+                                    }
+                                    .padding(10)
+                                    .accessibilityLabel(draft.attachment.name)
                                 } else {
                                     Text("无法预览此图片。").padding(14)
                                 }
