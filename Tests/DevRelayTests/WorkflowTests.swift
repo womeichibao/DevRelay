@@ -55,6 +55,7 @@ struct WorkflowTests {
         try tests.starredMessageDecodesFromOldData()
         try tests.oldRelayDataDecodesWithoutNewFields()
         try tests.conversationExportMarksStarred()
+        try tests.conversationExportIncludesTimestamps()
         try tests.turnElapsedStrings()
         try tests.keyboardShortcutsList()
         try tests.promptTemplatesSaveDeleteAndInsert()
@@ -74,6 +75,10 @@ struct WorkflowTests {
         try tests.messageFoldPreviewClosesCodeFence()
         try tests.cardOverdueCountsPendingOlderThanADay()
         try tests.cardGroupingGroupsByTargetInOrder()
+        try tests.cardGroupingGroupsByStatusInOrder()
+        try tests.adapterDiagnosticsKeepsRecentEntries()
+        try tests.projectAdjacentIndexWrapsAround()
+        try tests.projectSwitchShortcutsMoveBetweenProjects()
         try tests.conversationStartersForEachRole()
         try await tests.turnFailureStaysVisibleUntilRetry()
         try tests.roleSearchFiltersByNameModelNote()
@@ -87,7 +92,8 @@ struct WorkflowTests {
         try tests.clearMessagesKeepsArchives()
         try tests.cardExportMarkdownListsStatusRouteAndBrief()
         try tests.branchAttachmentsFilterSplitsImagesAndFiles()
-        print("工作流、模型、项目设置、附件与 Markdown 82 项检查通过。")
+        try tests.branchAttachmentsSearchByName()
+        print("工作流、模型、项目设置、附件与 Markdown 88 项检查通过。")
     }
 
     func routesApprovedTaskAndResult() async throws {
@@ -1214,8 +1220,10 @@ struct WorkflowTests {
         let markdown = ConversationExport.markdown(projectName: project.name, role: role,
                                                    messages: messages, displayText: \.text)
         try check(markdown.hasPrefix("# 示例 — 主业务\n\n模型：Codex\n"))
-        try check(markdown.contains("## 用户\n\n核对退款规则"))
-        try check(markdown.contains("## 主业务\n\n已核对。"))
+        try check(markdown.contains("## 用户 · "))
+        try check(markdown.contains("\n\n核对退款规则"))
+        try check(markdown.contains("## 主业务 · "))
+        try check(markdown.contains("\n\n已核对。"))
         try check(markdown.contains("- 附件：截图.png"))
         try check(markdown.contains("思路与工具调用：\n- 思路：读了退款代码"))
         try check(markdown.hasSuffix("\n") && !markdown.hasSuffix("\n\n"))
@@ -1662,6 +1670,47 @@ struct WorkflowTests {
         try check(CardGrouping.groups(cards: []).isEmpty)
     }
 
+    func cardGroupingGroupsByStatusInOrder() throws {
+        // 按状态分组：组按固定状态顺序排（待确认、执行中、失败……），待确认永远
+        // 在最上面；只有出现过的状态才成组，组内保持原有顺序。
+        let source = UUID()
+        let target = UUID()
+        func card(_ title: String, _ status: CardStatus) -> RelayCard {
+            RelayCard(source: source, target: target, title: title, brief: title, status: status)
+        }
+        let cards = [
+            card("失败一", .failed),
+            card("待确认一", .pending),
+            card("执行中一", .sending),
+            card("待确认二", .pending),
+            card("已送达一", .sent),
+        ]
+        let groups = CardGrouping.groupsByStatus(cards: cards)
+        try check(groups.map(\.status) == [.pending, .sending, .failed, .sent])
+        try check(groups[0].cards.map(\.title) == ["待确认一", "待确认二"])
+        try check(groups[2].cards.map(\.title) == ["失败一"])
+        try check(CardGrouping.groupsByStatus(cards: []).isEmpty)
+    }
+
+    func adapterDiagnosticsKeepsRecentEntries() throws {
+        // 诊断日志：同一标签只记一次；超过 100 条只留最近 100 条；清空后重记。
+        AdapterDiagnostics.clear()
+        defer { AdapterDiagnostics.clear() }
+        AdapterDiagnostics.note("未知 A")
+        AdapterDiagnostics.note("未知 A")
+        AdapterDiagnostics.note("未知 B")
+        try check(AdapterDiagnostics.entries().map(\.label) == ["未知 A", "未知 B"])
+        for index in 0..<150 { AdapterDiagnostics.note("第 \(index) 条") }
+        let entries = AdapterDiagnostics.entries()
+        try check(entries.count == AdapterDiagnostics.maximumEntries)
+        try check(entries.first?.label == "第 50 条")
+        try check(entries.last?.label == "第 149 条")
+        AdapterDiagnostics.clear()
+        try check(AdapterDiagnostics.entries().isEmpty)
+        AdapterDiagnostics.note("未知 A")
+        try check(AdapterDiagnostics.entries().map(\.label) == ["未知 A"])
+    }
+
     func conversationStartersForEachRole() throws {
         // 快捷开场：每个角色都有建议，主业务的第一条就是派单；没有空建议。
         for kind in RoleKind.allCases {
@@ -1708,7 +1757,8 @@ struct WorkflowTests {
         let text = ConversationExport.plainText(projectName: project.name, role: role,
                                                 messages: messages, displayText: \.text)
         try check(text.hasPrefix("示例 — 主业务\n\n模型：Codex\n"))
-        try check(text.contains("用户：\n核对退款规则"))
+        try check(text.contains("用户 · "))
+        try check(text.contains("\n核对退款规则"))
         try check(!text.contains("#"))
         try check(text.contains("附件：截图.png"))
 
@@ -1718,6 +1768,7 @@ struct WorkflowTests {
             struct Message: Decodable {
                 var speaker: String
                 var text: String
+                var created: String
                 var starred: Bool
                 var attachments: [String]
                 var activity: [String]
@@ -1730,6 +1781,7 @@ struct WorkflowTests {
         let decoded = try JSONDecoder().decode(Decoded.self, from: json.data(using: .utf8)!)
         try check(decoded.project == "示例")
         try check(decoded.messages.count == 2)
+        try check(!decoded.messages[0].created.isEmpty)
         try check(decoded.messages[1].attachments == ["截图.png"])
         try check(decoded.messages[1].activity == ["思路：读了退款代码"])
     }
@@ -1745,6 +1797,43 @@ struct WorkflowTests {
                                                    messages: messages, displayText: \.text)
         try check(markdown.contains("关键结论\n- 已收藏"))
         try check(!markdown.contains("普通回复\n- 已收藏"))
+    }
+
+    func conversationExportIncludesTimestamps() throws {
+        // 导出带时间：第一条和换了天的消息写完整日期加时分，同一天只写时分；
+        // JSON 里的 created 是 ISO 8601，能解回时间。
+        let calendar = Calendar.current
+        func date(_ day: Int, _ hour: Int, _ minute: Int) -> Date {
+            calendar.date(from: DateComponents(year: 2026, month: 12, day: day, hour: hour, minute: minute))!
+        }
+        let project = RelayProject(name: "示例", directory: "/tmp")
+        let role = try require(project.business)
+        let messages = [
+            RelayMessage(isUser: true, text: "第一天的问题", created: date(10, 9, 30)),
+            RelayMessage(isUser: false, text: "第二天的回复", created: date(11, 9, 30)),
+            RelayMessage(isUser: true, text: "同一天的追问", created: date(11, 10, 0)),
+        ]
+        let markdown = ConversationExport.markdown(projectName: project.name, role: role,
+                                                   messages: messages, displayText: \.text)
+        try check(markdown.contains("## 用户 · 2026年12月10日 09:30"))
+        try check(markdown.contains("## 主业务 · 2026年12月11日 09:30"))
+        try check(markdown.contains("## 用户 · 10:00"))
+        try check(!markdown.contains("2026年12月11日 10:00"))
+        let text = ConversationExport.plainText(projectName: project.name, role: role,
+                                                messages: messages, displayText: \.text)
+        try check(text.contains("用户 · 2026年12月10日 09:30："))
+        try check(text.contains("用户 · 10:00："))
+        let json = ConversationExport.json(projectName: project.name, role: role,
+                                           messages: messages, displayText: \.text)
+        struct Decoded: Decodable {
+            struct Message: Decodable { var created: String }
+            var messages: [Message]
+        }
+        let decoded = try JSONDecoder().decode(Decoded.self, from: json.data(using: .utf8)!)
+        // ISO 8601 自带时区，不能按字符串前缀比（跑测试的机器时区不定）：解回时间再比。
+        let iso = ISO8601DateFormatter()
+        try check(iso.date(from: decoded.messages[0].created) == date(10, 9, 30))
+        try check(iso.date(from: decoded.messages[2].created) == date(11, 10, 0))
     }
 
     func turnElapsedStrings() throws {
@@ -1766,6 +1855,36 @@ struct WorkflowTests {
         try check(Set(items.map(\.id)).count == items.count)
         try check(items.contains { $0.keys == "⌘F" && $0.action.contains("搜索") })
         try check(items.contains { $0.keys == "⌘K" && $0.action.contains("切换") })
+    }
+
+    func projectAdjacentIndexWrapsAround() throws {
+        // 项目切换快捷键的下标：首尾相接循环；没项目或只有一个项目时不切；
+        // 没选中时往后到第一个、往前到最后一个。
+        try check(RelayStore.adjacentProjectIndex(count: 0, current: nil, step: 1) == nil)
+        try check(RelayStore.adjacentProjectIndex(count: 1, current: 0, step: 1) == nil)
+        try check(RelayStore.adjacentProjectIndex(count: 3, current: 0, step: -1) == 2)
+        try check(RelayStore.adjacentProjectIndex(count: 3, current: 2, step: 1) == 0)
+        try check(RelayStore.adjacentProjectIndex(count: 3, current: 1, step: 1) == 2)
+        try check(RelayStore.adjacentProjectIndex(count: 3, current: nil, step: 1) == 0)
+        try check(RelayStore.adjacentProjectIndex(count: 3, current: nil, step: -1) == 2)
+        try check(KeyboardShortcuts.all.contains { $0.keys == "⌘⌥←" && $0.action.contains("上一个项目") })
+        try check(KeyboardShortcuts.all.contains { $0.keys == "⌘⌥→" && $0.action.contains("下一个项目") })
+    }
+
+    func projectSwitchShortcutsMoveBetweenProjects() throws {
+        // 项目切换真的切过去：两个项目时 ⌘⌥→ 从 B 切到 A，再 ⌘⌥← 切回 B。
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = RelayStore(dataURL: directory.appending(path: "local.json")) { _, _, _, _, _ in AgentReply(text: "已核对。") }
+        store.addProject(name: "项目 A", directory: directory.path)
+        let projectA = try require(store.project)
+        store.addProject(name: "项目 B", directory: directory.path)
+        let projectB = try require(store.project)
+        try check(store.selectedProjectID == projectB.id)
+        store.selectAdjacentProject(step: 1)
+        try check(store.selectedProjectID == projectA.id)
+        store.selectAdjacentProject(step: -1)
+        try check(store.selectedProjectID == projectB.id)
     }
 
     func deleteRoleCancelsPendingCardsAndKeepsSent() async throws {
@@ -1965,6 +2084,23 @@ struct WorkflowTests {
         try check(BranchAttachments.filter(entries: entries, kind: .images).map(\.attachment.name) == ["a.png"])
         try check(BranchAttachments.filter(entries: entries, kind: .files).map(\.attachment.name) == ["b.pdf"])
         try check(BranchAttachments.filter(entries: [], kind: .images).isEmpty)
+    }
+
+    func branchAttachmentsSearchByName() throws {
+        // 附件按文件名搜索：空查询返回全部，不区分大小写；和类型筛选叠加用。
+        let messages = [
+            RelayMessage(isUser: true, text: "图", attachments: [RelayAttachment(name: "登录流程.png", isImage: true)]),
+            RelayMessage(isUser: false, text: "文", attachments: [RelayAttachment(name: "需求说明.PDF", isImage: false)]),
+            RelayMessage(isUser: true, text: "图", attachments: [RelayAttachment(name: "登录报错.png", isImage: true)]),
+        ]
+        let entries = BranchAttachments.collect(from: messages)
+        try check(BranchAttachments.search(entries: entries, query: "").count == 3)
+        try check(BranchAttachments.search(entries: entries, query: "登录").map(\.attachment.name) == ["登录流程.png", "登录报错.png"])
+        try check(BranchAttachments.search(entries: entries, query: "pdf").map(\.attachment.name) == ["需求说明.PDF"])
+        try check(BranchAttachments.search(entries: entries, query: "没有这个文件").isEmpty)
+        let images = BranchAttachments.filter(entries: entries, kind: .images)
+        try check(BranchAttachments.search(entries: images, query: "登录").count == 2)
+        try check(BranchAttachments.search(entries: images, query: "PDF").isEmpty)
     }
 
     private func fixture() throws -> URL {
