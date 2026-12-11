@@ -495,13 +495,12 @@ struct WorkspaceView: View {
         NSApp.dockTile.badgeLabel = totalPending > 0 ? "\(totalPending)" : ""
     }
 
-    /// 导出整个项目：全部支的对话写进一个 Markdown 文件；文件名里的
-    /// / \ : 换成 -，免得保存面板报非法字符。
+    /// 导出整个项目：全部支的对话写进一个 Markdown 文件；文件名带导出
+    /// 当天的日期，同一天导两次也不会撞名字。
     private func exportProject(_ project: RelayProject) {
         let payload = Data(ConversationExport.projectMarkdown(project: project).utf8)
-        let safeName = String(project.name.trimmed.map { "/\\:".contains($0) ? "-" : $0 })
         let panel = NSSavePanel()
-        panel.nameFieldStringValue = "\(safeName.isEmpty ? "项目" : safeName) 全部对话.md"
+        panel.nameFieldStringValue = ConversationExport.filename(base: "\(project.name) 全部对话", fileExtension: "md")
         panel.allowedContentTypes = [UTType(filenameExtension: "md") ?? .plainText]
         panel.canCreateDirectories = true
         guard panel.runModal() == .OK, let url = panel.url else { return }
@@ -524,6 +523,15 @@ struct WorkspaceView: View {
                         Label(project.name, systemImage: "checkmark")
                     } else {
                         Text(project.name)
+                    }
+                    // 当前 Git 分支写在名字后面（VS Code 的仓库切换器思路）：
+                    // 同名项目、多个 worktree 时，不用先进去看状态栏就知道
+                    // 这个项目现在切在哪个分支上；不是仓库时不显示。
+                    if let branch = GitBranch.current(in: project.directory) {
+                        Text(branch)
+                            .font(.system(size: 10))
+                            .foregroundStyle(RelayPalette.muted)
+                            .lineLimit(1)
                     }
                     Spacer(minLength: 8)
                     if pending > 0 {
@@ -1409,13 +1417,15 @@ private struct ConversationView: View {
                 }
                 .buttonStyle(.plain)
                 .disabled(found.isEmpty)
-                .help("上一个匹配")
+                .keyboardShortcut("g", modifiers: [.command, .shift])
+                .help("上一个匹配 (⇧⌘G)")
                 Button { jumpToMatch(proxy: proxy, direction: 1) } label: {
                     Label("下一个匹配", systemImage: "chevron.down").labelStyle(.iconOnly)
                 }
                 .buttonStyle(.plain)
                 .disabled(found.isEmpty)
-                .help("下一个匹配（回车）")
+                .keyboardShortcut("g", modifiers: .command)
+                .help("下一个匹配 (⌘G)")
             }
             Button { searching = false } label: {
                 Label("关闭搜索", systemImage: "xmark").labelStyle(.iconOnly)
@@ -1526,7 +1536,8 @@ private struct ConversationView: View {
             contentType = .pdf
         }
         let panel = NSSavePanel()
-        panel.nameFieldStringValue = "\(project.name)-\(role.name).\(fileExtension)"
+        panel.nameFieldStringValue = ConversationExport.filename(base: "\(project.name)-\(role.name)",
+                                                                fileExtension: fileExtension)
         panel.allowedContentTypes = [contentType]
         panel.canCreateDirectories = true
         guard panel.runModal() == .OK, let url = panel.url else { return }
@@ -1547,7 +1558,8 @@ private struct ConversationView: View {
                                                cards: [],
                                                roleName: { project.role($0)?.name ?? "" })
         let panel = NSSavePanel()
-        panel.nameFieldStringValue = "\(project.name)-\(role.name)-收藏.md"
+        panel.nameFieldStringValue = ConversationExport.filename(base: "\(project.name)-\(role.name)-收藏",
+                                                                fileExtension: "md")
         panel.allowedContentTypes = [UTType(filenameExtension: "md") ?? .plainText]
         panel.canCreateDirectories = true
         guard panel.runModal() == .OK, let url = panel.url else { return }

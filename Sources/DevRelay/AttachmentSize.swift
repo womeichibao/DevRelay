@@ -14,6 +14,14 @@ enum AttachmentSize {
         "\(count) 个附件 · 共 \(string(bytes: totalBytes)) / \(string(bytes: AttachmentDraft.maximumTotalSize))"
     }
 
+    /// 大图预览的标题行（Preview / Photos 的标题栏思路）：图点开后只看
+    /// 画面不知道是哪个文件，名字下面再写大小，同名文件也分得清；
+    /// 旧数据没有大小时只写名字，不编造。
+    static func previewCaption(name: String, size: Int?) -> String {
+        guard let size else { return name }
+        return "\(name) · \(string(bytes: size))"
+    }
+
     /// 快到上限：合计达到上限的 80% 就提醒，别等到发送时才报 40 MB 的错。
     static func isNearLimit(totalBytes: Int, limit: Int = AttachmentDraft.maximumTotalSize) -> Bool {
         totalBytes >= limit * 4 / 5

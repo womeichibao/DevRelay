@@ -1920,7 +1920,10 @@ struct PendingOverviewSheet: View {
                                                     )
                                                     Text(RelayTime.agoString(from: card.created))
                                                         .font(.system(size: 11))
-                                                        .foregroundStyle(RelayPalette.muted)
+                                                        // 超一天的待确认卡用警告色：和交接面板的卡片行
+                                                        // 同一条线，在总览里一眼看到哪张被漏了最久。
+                                                        .foregroundStyle(CardOverdue.isOverdue(card)
+                                                            ? RelayPalette.warning : RelayPalette.muted)
                                                 }
                                             }
                                             .padding(.horizontal, 12)

@@ -32,6 +32,22 @@ enum ConversationExport {
         return formatter.string(from: date)
     }
 
+    /// 导出文件名（VS Code / Notion 的时间戳命名思路）：同一天导两次，
+    /// 文件名不带日期会撞名字、保存面板每次都要手动改；现在名字后面
+    /// 跟上导出当天的 YYYYMMDD，隔天再导也不会覆盖旧文件。
+    /// / \\ : 进不了文件名，换成 -；名字全是非法字符或空白时给个“导出”。
+    /// 纯函数，方便测试；日期用绝对写法，文件存下来以后看也不糊涂。
+    static func filename(base: String, fileExtension ext: String, date: Date = Date()) -> String {
+        let safe = String(base.trimmed.map { "/\\:".contains($0) ? "-" : $0 }).trimmed
+        let name = safe.isEmpty ? "导出" : safe
+        let calendar = Calendar.current
+        let stamp = String(format: "%04d%02d%02d",
+                           calendar.component(.year, from: date),
+                           calendar.component(.month, from: date),
+                           calendar.component(.day, from: date))
+        return "\(name)-\(stamp).\(ext)"
+    }
+
     /// 显示用的正文（对话视图和项目导出共用这一份，别两处各写一份）：
     /// 用户消息去掉 “[DevRelay 角色]” 前缀、只留 “[本轮请求]” 后面的
     /// 真正请求；AI 回复去掉 <relay_tasks> 交接块，只留正文。
