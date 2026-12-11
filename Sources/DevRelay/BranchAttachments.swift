@@ -10,6 +10,21 @@ struct BranchAttachmentEntry: Equatable, Sendable {
     /// 附件所在消息的首行（最多 40 字），一眼看出这个文件是干嘛的。
     let snippet: String
     let isUserMessage: Bool
+    /// 附件所在消息的发送时间：同名文件发过好几次时，日期比摘要更能分清
+    /// 是哪一次发的；旧数据没有时间时为 nil，不显示、不编造。
+    let messageCreated: Date?
+
+    /// 显式写出初始化：messageCreated 是带默认值的 let，合成的
+    /// memberwise 初始化不带它（第二十八轮 QuickSwitchItem 的教训），
+    /// 旧的构造点不传时按 nil 算。
+    init(attachment: RelayAttachment, messageIndex: Int, snippet: String,
+         isUserMessage: Bool, messageCreated: Date? = nil) {
+        self.attachment = attachment
+        self.messageIndex = messageIndex
+        self.snippet = snippet
+        self.isUserMessage = isUserMessage
+        self.messageCreated = messageCreated
+    }
 }
 
 enum BranchAttachments {
@@ -100,7 +115,8 @@ enum BranchAttachments {
                 : firstLine.capped(40)
             for attachment in message.attachments ?? [] {
                 entries.append(BranchAttachmentEntry(attachment: attachment, messageIndex: index,
-                                                     snippet: snippet, isUserMessage: message.isUser))
+                                                     snippet: snippet, isUserMessage: message.isUser,
+                                                     messageCreated: message.created))
             }
         }
         return entries
