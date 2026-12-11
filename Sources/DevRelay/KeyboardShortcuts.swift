@@ -23,6 +23,7 @@ enum KeyboardShortcuts {
         KeyboardShortcutItem(id: "history", keys: "↑", action: "输入框为空时找回上一条口令"),
         KeyboardShortcutItem(id: "send", keys: "回车", action: "发送消息"),
         KeyboardShortcutItem(id: "newline", keys: "Ctrl+回车", action: "换行"),
+        KeyboardShortcutItem(id: "newline-shift", keys: "Shift+回车", action: "换行"),
         KeyboardShortcutItem(id: "send-command", keys: "⌘+回车", action: "发送消息"),
         KeyboardShortcutItem(id: "cancel-turn", keys: "⌘.", action: "停止当前轮次"),
         KeyboardShortcutItem(id: "new-role", keys: "⌘N", action: "新建对话分支"),

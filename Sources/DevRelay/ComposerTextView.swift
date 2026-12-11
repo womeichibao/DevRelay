@@ -157,6 +157,11 @@ struct ComposerTextView: NSViewRepresentable {
             } else if modifiers == .control, event.charactersIgnoringModifiers == "\r", !hasMarkedText() {
                 // Ctrl+回车换行，不提交。
                 insertText("\n", replacementRange: selectedRange())
+            } else if modifiers == .shift, event.charactersIgnoringModifiers == "\r", !hasMarkedText() {
+                // Shift+回车换行（Slack / ChatGPT / Telegram 的惯例）：回车是
+                // 发送，换行要加修饰键；Ctrl+回车已经是换行，Shift+回车是
+                // 更常用的那一个，以前没接住会直接把话发出去了。
+                insertText("\n", replacementRange: selectedRange())
             } else {
                 super.keyDown(with: event)
             }
@@ -198,7 +203,8 @@ struct ComposerTextView: NSViewRepresentable {
         func textView(_ textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
             guard !textView.hasMarkedText() else { return false }
             if commandSelector == #selector(NSResponder.insertNewline(_:)) {
-                // 回车发送；提及建议打开时回车先选提及。Ctrl+回车是 insertLineBreak，走默认换行。
+                // 回车发送；提及建议打开时回车先选提及。Ctrl+回车和
+                // Shift+回车换行，不走这里（keyDown 里直接插换行）。
                 if parent.onCommand(commandSelector) { return true }
                 parent.onSubmit()
                 return true
