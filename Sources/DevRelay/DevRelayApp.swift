@@ -48,6 +48,14 @@ struct DevRelayApp: App {
                 Button("聚焦输入框") { store.focusComposerRequest += 1 }
                     .keyboardShortcut("l", modifiers: .command)
                     .disabled(store.selectedRoleID == nil)
+                // 跳到对话顶部 / 底部（Slack / Telegram 的翻历史思路）：长对话
+                // 翻到底看最新、翻到顶看开头，不用一直滚滚轮。
+                Button("跳到对话顶部") { store.scrollConversationTopRequest += 1 }
+                    .keyboardShortcut(.upArrow, modifiers: .command)
+                    .disabled(store.selectedRoleID == nil)
+                Button("跳到对话底部") { store.scrollConversationBottomRequest += 1 }
+                    .keyboardShortcut(.downArrow, modifiers: .command)
+                    .disabled(store.selectedRoleID == nil)
                 Divider()
                 // 停止当前轮次（macOS 里 ⌘. 是通用的“取消”）：轮次跑太久时
                 // 键盘上直接停，不用摸到鼠标点“停止”。

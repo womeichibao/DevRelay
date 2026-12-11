@@ -46,6 +46,12 @@ final class RelayStore {
     /// 聚焦输入框的请求次数（只记内存）：由应用“对话”菜单的 ⌘L 控制，
     /// 对话视图看到次数变了就把键盘焦点交回输入框，不用鼠标点回去。
     var focusComposerRequest = 0
+    /// 跳到对话顶部 / 底部的请求次数（只记内存）：由应用“对话”菜单的
+    /// ⌘↑ / ⌘↓ 控制，对话视图看到次数变了就滚到第一条 / 最后一条消息；
+    /// 输入框获焦时 NSTextView 可能先吃掉 ⌘↑/⌘↓（移到文首/文末），
+    /// 那时点菜单项或先把焦点移到对话区再按。
+    var scrollConversationTopRequest = 0
+    var scrollConversationBottomRequest = 0
     /// 全局搜索跳过去的那条消息：ConversationView 看到它就滚到那条消息，
     /// 滚完自己清掉；分支切换时先选分支再设它，免得旧对话里找不到。
     var jumpToMessageID: UUID? = nil
@@ -604,6 +610,7 @@ final class RelayStore {
         next.title = next.title.trimmed
         next.brief = next.brief.trimmed
         next.acceptance = next.acceptance.trimmed
+        next.note = next.note.trimmed
         guard !next.title.isEmpty, !next.brief.isEmpty else {
             errorMessage = "请填写任务标题和口令。"
             return
@@ -1005,6 +1012,9 @@ final class RelayStore {
                         var stats = bound.turnStats ?? TurnStats()
                         stats.record(duration)
                         bound.turnStats = stats
+                        bound.recentTurns = TurnLog.appending(
+                            TurnRecord(started: started, duration: duration, outcome: .success),
+                            to: bound.recentTurns)
                         current.roles.replaceByID(bound)
                     }
                 }
@@ -1024,6 +1034,7 @@ final class RelayStore {
                             markReadIfSelected(role.id, in: &current)
                         }
                     }
+                    recordTurn(.cancelled, for: role.id, in: project.id)
                     onDelivery?(false)
                     return
                 }
@@ -1043,10 +1054,24 @@ final class RelayStore {
                     errorMessage = error.localizedDescription
                     lastTurnError[role.id] = error.localizedDescription
                 }
+                recordTurn(.failed, for: role.id, in: project.id)
                 onDelivery?(false)
             }
         }
         runningTasks[role.id] = task
+    }
+
+    /// 轮次记录进分支的最近轮次列表：失败和中止走这里，成功那条在耗时统计
+    /// 的同一个写盘里顺手记，不多写一次磁盘；开始时间拿不到时不记。
+    private func recordTurn(_ outcome: TurnRecord.Outcome, for roleID: UUID, in projectID: UUID) {
+        guard let started = turnStartedAt[roleID] else { return }
+        let record = TurnRecord(started: started, duration: Date().timeIntervalSince(started),
+                                outcome: outcome)
+        _ = update(projectID) { current in
+            guard var bound = current.role(roleID) else { return }
+            bound.recentTurns = TurnLog.appending(record, to: bound.recentTurns)
+            current.roles.replaceByID(bound)
+        }
     }
 
     private nonisolated static func runAgent(role: RelayRole, directory: String, prompt: String,

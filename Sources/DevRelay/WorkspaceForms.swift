@@ -278,6 +278,9 @@ struct RoleSettingsSheet: View {
     // 清空对话前的二次确认（Slack / Telegram 的清空记录思路）：当前对话
     // 消息删了就没了，归档的旧会话记录不受影响。
     @State private var confirmClear = false
+    // 复制配置后的“已复制”提示：两秒后恢复，避免一直停在已复制上。
+    @State private var copiedConfig = false
+    @State private var configCopyCount = 0
 
     init(store: RelayStore, project: RelayProject, role: RelayRole) {
         self.store = store
@@ -303,6 +306,24 @@ struct RoleSettingsSheet: View {
                             .accessibilityLabel("分支备注")
                     }
 
+                    // 复制配置（VS Code 复制设置的思路）：同一个分支的配置要
+                    // 在别的项目里再建一条时，不用一个个字段对着抄，点一下
+                    // 整段进剪贴板，贴过去对照着建；同项目内复制分支走侧边栏右键。
+                    Button(copiedConfig ? "已复制配置" : "复制配置") {
+                        copiedConfig = copyMessageText(RoleConfigText.summary(for: role))
+                        if copiedConfig { configCopyCount += 1 }
+                    }
+                    .buttonStyle(.borderless)
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(copiedConfig ? RelayPalette.sent : RelayPalette.accent)
+                    .help("复制这个分支的角色、提供方、模型、备注和提示词")
+                    .accessibilityLabel(copiedConfig ? "已复制配置" : "复制配置")
+                    .task(id: configCopyCount) {
+                        guard copiedConfig, (try? await Task.sleep(for: .seconds(2))) != nil,
+                              !Task.isCancelled else { return }
+                        copiedConfig = false
+                    }
+
                     VStack(alignment: .leading, spacing: 7) {
                         FormLabel("项目工作目录")
                         Text(project.directory)
@@ -319,6 +340,30 @@ struct RoleSettingsSheet: View {
                             Text(summary)
                                 .font(.system(size: 12))
                                 .foregroundStyle(RelayPalette.muted)
+                        }
+                    }
+
+                    // 最近轮次（GitHub Actions 的运行记录思路）：耗时统计只说几轮、
+                    // 平均多久，看不出上一轮什么时候跑的、跑成还是跑挂了；最近 10 轮
+                    // 列在这里，时间、用时和结果一眼看到；没跑过轮次时不显示。
+                    // 和耗时统计一样，打开设置时读的是进设置那一刻的数。
+                    if !role.recentTurns.isEmpty {
+                        VStack(alignment: .leading, spacing: 7) {
+                            FormLabel("最近轮次")
+                            ForEach(Array(role.recentTurns.reversed().enumerated()), id: \.offset) { _, record in
+                                HStack(spacing: 8) {
+                                    Text(RelayTime.clockString(from: record.started))
+                                        .font(.system(size: 12, design: .monospaced))
+                                    Text("用时 \(RelayTime.durationString(seconds: Int(record.duration)))")
+                                        .font(.system(size: 12))
+                                        .foregroundStyle(RelayPalette.muted)
+                                    Spacer()
+                                    Text(record.outcome.title)
+                                        .font(.system(size: 12, weight: .medium))
+                                        .foregroundStyle(record.outcome == .success
+                                            ? RelayPalette.sent : RelayPalette.warning)
+                                }
+                            }
                         }
                     }
 
@@ -635,6 +680,10 @@ private struct CardFields: View {
                 FormLabel("验收条件（可选）")
                 RelayTextArea(text: $card.acceptance, title: "验收条件", minimumHeight: 55)
             }
+            VStack(alignment: .leading, spacing: 6) {
+                FormLabel("我的备注（可选）")
+                RelayTextArea(text: $card.note, title: "为什么先不确认、要等谁、有什么顾虑", minimumHeight: 55)
+            }
         }
     }
 }
@@ -848,6 +897,16 @@ struct CardReviewSheet: View {
                                 .font(.system(size: 13))
                                 .lineSpacing(4)
                                 .foregroundStyle(needsReview ? RelayPalette.warning : RelayPalette.muted)
+                        }
+                        if !card.note.trimmed.isEmpty {
+                            Rectangle()
+                                .fill(RelayPalette.line)
+                                .frame(height: 1)
+                                .padding(.top, 6)
+                            FormLabel("我的备注")
+                            Text(card.note)
+                                .font(.system(size: 13))
+                                .lineSpacing(4)
                         }
                     }
                     .textSelection(.enabled)

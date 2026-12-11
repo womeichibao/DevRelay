@@ -29,6 +29,7 @@ enum CardExport {
                      "- 创建：\(RelayTime.agoString(from: card.created))"]
         if !card.brief.trimmed.isEmpty { lines.append("- 口令：\(card.brief)") }
         if !card.acceptance.trimmed.isEmpty { lines.append("- 验收：\(card.acceptance)") }
+        if !card.note.trimmed.isEmpty { lines.append("- 备注：\(card.note)") }
         return lines.joined(separator: "\n") + "\n"
     }
 }

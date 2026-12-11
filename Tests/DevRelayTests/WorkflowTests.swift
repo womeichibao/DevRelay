@@ -143,7 +143,13 @@ struct WorkflowTests {
         try tests.attachmentSizeFormatsBytes()
         try tests.attachmentSizeDecodesFromOldData()
         try tests.attachmentDraftRecordsSize()
-        print("工作流、模型、项目设置、附件与 Markdown 138 项检查通过。")
+        try tests.conversationExportHTMLStructuresPage()
+        try tests.cardNoteDecodesFromOldDataAndSaves()
+        try tests.scrollShortcutsAreListed()
+        try tests.roleConfigTextSummarizesSettings()
+        try tests.turnLogKeepsOnlyRecentTen()
+        try await tests.recentTurnsRecordSuccessAndFailure()
+        print("工作流、模型、项目设置、附件与 Markdown 144 项检查通过。")
     }
 
     func routesApprovedTaskAndResult() async throws {
@@ -3150,6 +3156,142 @@ struct WorkflowTests {
         guard var role = project.role(roleID) else { return }
         role.messages.append(RelayMessage(isUser: isUser, text: text))
         project.roles.replaceByID(role)
+    }
+
+    func conversationExportHTMLStructuresPage() throws {
+        // 对话导出 HTML：整页结构齐全，插进来的文本都转义过，收藏、附件、
+        // 思路与交接卡都在里面；尖括号原文不直接拼进页面。
+        let role = RelayRole(kind: .business)
+        let messages = [
+            RelayMessage(isUser: true, text: "核对 <退款> 规则"),
+            RelayMessage(isUser: false, text: "已核对。", activity: ["查了订单"]),
+        ]
+        var starred = RelayMessage(isUser: false, text: "重点结论")
+        starred.starred = true
+        let card = RelayCard(source: role.id, target: role.id, title: "核对", brief: "核对一下")
+        let html = ConversationExport.html(projectName: "示例", role: role,
+                                           messages: messages + [starred],
+                                           displayText: { $0.text },
+                                           cards: [card], roleName: { _ in "主业务" })
+        try check(html.hasPrefix("<!DOCTYPE html>"))
+        try check(html.contains("<title>示例 — 主业务</title>"))
+        try check(html.contains("&lt;退款&gt;"))
+        try check(!html.contains("<退款>"))
+        try check(html.contains("已收藏"))
+        try check(html.contains("思路与工具调用"))
+        try check(html.contains("交接卡"))
+        try check(html.contains("核对"))
+        try check(ConversationExport.escaping("a & \"b\" <c>") == "a &amp; &quot;b&quot; &lt;c&gt;")
+    }
+
+    func cardNoteDecodesFromOldDataAndSaves() throws {
+        // 卡片备注：旧数据没有 note 字段解出来是空串；saveCard 存备注并去掉
+        // 首尾空白；复制整张卡时备注一起带走。
+        let json = """
+        {"id":"6F2B1C3A-0000-4000-8000-000000000004","source":"6F2B1C3A-0000-4000-8000-000000000001","target":"6F2B1C3A-0000-4000-8000-000000000002","title":"核对","brief":"核对一下"}
+        """
+        let decoded = try JSONDecoder().decode(RelayCard.self, from: Data(json.utf8))
+        try check(decoded.note.isEmpty)
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let storage = directory.appending(path: "local.json")
+        let store = RelayStore(dataURL: storage) { _, _, _, _, _ in AgentReply(text: "已核对。") }
+        store.addProject(name: "示例", directory: directory.path)
+        let business = try require(store.project?.business)
+        let developer = try require(store.project?.roles.first { $0.kind == .developer })
+        var card = RelayCard(source: developer.id, target: business.id, title: "核对", brief: "核对一下")
+        card.note = "  等周五再确认  "
+        store.saveCard(card)
+        let saved = try require(store.project?.cards.first)
+        try check(saved.note == "等周五再确认")
+        try check(CardExport.cardMarkdown(card: saved, sourceName: "开发", targetName: "主业务")
+            .contains("- 备注：等周五再确认"))
+        var edited = saved
+        edited.note = "改主意了，直接确认"
+        store.saveCard(edited)
+        try check(store.project?.cards.first?.note == "改主意了，直接确认")
+    }
+
+    func scrollShortcutsAreListed() throws {
+        // 跳到对话顶部 / 底部的快捷键登记在快捷键一览里，查得到才等于有。
+        let shortcuts = KeyboardShortcuts.all
+        try check(shortcuts.contains { $0.id == "scroll-top" && $0.keys == "⌘↑" })
+        try check(shortcuts.contains { $0.id == "scroll-bottom" && $0.keys == "⌘↓" })
+    }
+
+    func roleConfigTextSummarizesSettings() throws {
+        // 分支配置文本：角色、提供方、模型、备注、提示词都在里面；模型为空
+        // 写“（默认）”，备注和提示词为空时不写那几行。
+        var role = RelayRole(kind: .developer)
+        role.model = "gpt-5"
+        role.note = "负责登录"
+        role.instructions = "自定义提示词"
+        let text = RoleConfigText.summary(for: role)
+        try check(text.contains("分支：开发"))
+        try check(text.contains("角色：开发"))
+        try check(text.contains("提供方：Codex"))
+        try check(text.contains("模型：gpt-5"))
+        try check(text.contains("备注：负责登录"))
+        try check(text.contains("提示词："))
+        try check(text.contains("自定义提示词"))
+        var bare = RelayRole(kind: .tester)
+        bare.instructions = ""
+        let plain = RoleConfigText.summary(for: bare)
+        try check(plain.contains("模型：（默认）"))
+        try check(!plain.contains("备注："))
+        try check(!plain.contains("提示词："))
+    }
+
+    func turnLogKeepsOnlyRecentTen() throws {
+        // 轮次记录：新记录追加在末尾，只留最近 10 条；旧数据缺字段按默认值补。
+        var records: [TurnRecord] = []
+        for index in 1...12 {
+            records = TurnLog.appending(
+                TurnRecord(started: Date(timeIntervalSince1970: TimeInterval(index)),
+                           duration: TimeInterval(index), outcome: .success),
+                to: records)
+        }
+        try check(records.count == 10)
+        try check(records.first?.duration == 3)
+        try check(records.last?.duration == 12)
+        let json = """
+        {"started":1765440000,"duration":5,"outcome":"failed"}
+        """
+        let decoded = try JSONDecoder().decode(TurnRecord.self, from: Data(json.utf8))
+        try check(decoded.outcome == .failed)
+        try check(decoded.duration == 5)
+        let empty = try JSONDecoder().decode(TurnRecord.self, from: Data("{}".utf8))
+        try check(empty.outcome == .success)
+        try check(empty.duration == 0)
+    }
+
+    func recentTurnsRecordSuccessAndFailure() async throws {
+        // 最近轮次：成功和失败的轮次都记进分支记录，成功在后、失败在前；
+        // 用时是正数，开始时间是本轮开始的时间。
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let attempts = Attempts()
+        let store = RelayStore(dataURL: directory.appending(path: "local.json")) { _, _, _, _, _ in
+            if await attempts.next() == 1 { throw RelayError("模拟失败。") }
+            return AgentReply(text: "第二次好了。")
+        }
+        store.addProject(name: "示例", directory: directory.path)
+        let role = try require(store.role)
+        let started = Date()
+        try check(store.send("核对退款规则"))
+        try await waitForTurns(store)
+        try check(store.lastTurnError[role.id] == "模拟失败。")
+        let failed = try require(store.role?.recentTurns)
+        try check(failed.count == 1)
+        try check(failed.first?.outcome == .failed)
+        try check((failed.first?.duration ?? -1) >= 0)
+        try check((failed.first?.started ?? .distantPast) >= started)
+        try check(store.retryLastTurn(for: role.id))
+        try await waitForTurns(store)
+        let records = try require(store.role?.recentTurns)
+        try check(records.count == 2)
+        try check(records.map(\.outcome) == [.failed, .success])
+        try check((records.last?.duration ?? -1) >= 0)
     }
 
     private func fixture() throws -> URL {

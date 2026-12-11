@@ -137,6 +137,10 @@ struct RelayRole: Codable, Identifiable, Sendable {
     /// 上一轮只记内存、重启就清，看不出跑得慢是偶然还是常态；攒进磁盘后
     /// 重启还在，几轮、平均多久、最长多久一直能看到。旧数据没有该字段时为 nil。
     var turnStats: TurnStats?
+    /// 本分支最近 10 轮的记录（GitHub Actions 的运行记录思路）：耗时统计
+    /// 只说几轮、平均多久，看不出上一轮什么时候跑的、跑成还是跑挂了；
+    /// 最近 10 轮的时间、用时和结果列在分支设置里。旧数据没有该字段时为空。
+    var recentTurns: [TurnRecord] = []
     var unreadCount: Int { max(0, messages.count - (readCount ?? messages.count)) }
     var messages: [RelayMessage] = []
     var conversationArchives: [String: [RelayMessage]]?
@@ -167,6 +171,7 @@ struct RelayRole: Codable, Identifiable, Sendable {
         note = try c.decodeIfPresent(String.self, forKey: .note) ?? ""
         readCount = try c.decodeIfPresent(Int.self, forKey: .readCount)
         turnStats = try c.decodeIfPresent(TurnStats.self, forKey: .turnStats)
+        recentTurns = try c.decodeIfPresent([TurnRecord].self, forKey: .recentTurns) ?? []
         messages = try c.decodeIfPresent([RelayMessage].self, forKey: .messages) ?? []
         conversationArchives = try c.decodeIfPresent([String: [RelayMessage]].self, forKey: .conversationArchives)
     }
@@ -274,6 +279,11 @@ struct RelayCard: Codable, Identifiable, Sendable {
     /// 旧数据没有该字段时为空。下标按拆分后的顺序记，改了验收条件文字后
     /// 勾选可能错位，改验收条件时应以新清单为准。
     var checkedAcceptance: [Int] = []
+    /// 审卡人自己写的备注（Linear / Notion 的私人备注思路）：这张卡为什么
+    /// 先不确认、要等谁、有什么顾虑，写下来下次打开还记得；和系统写的
+    /// detail（失败原因、发送回执）不是一回事，详情页里分开展示。
+    /// 旧数据没有该字段时为空。
+    var note = ""
 
     /// 同 RelayProject：手写解码，updated 等后加字段缺键时按默认值补。
     /// 加了 init(from:) 后合成的 memberwise 初始化就没了，这里把它补回来。
@@ -281,7 +291,7 @@ struct RelayCard: Codable, Identifiable, Sendable {
          acceptance: String = "", kind: CardKind = .task, original: UUID? = nil,
          status: CardStatus = .pending, created: Date = Date(), updated: Date? = nil,
          detail: String? = nil, attachments: [RelayAttachment]? = nil,
-         checkedAcceptance: [Int] = []) {
+         checkedAcceptance: [Int] = [], note: String = "") {
         self.id = id
         self.source = source
         self.target = target
@@ -296,6 +306,7 @@ struct RelayCard: Codable, Identifiable, Sendable {
         self.detail = detail
         self.attachments = attachments
         self.checkedAcceptance = checkedAcceptance
+        self.note = note
     }
 
     init(from decoder: Decoder) throws {
@@ -314,6 +325,7 @@ struct RelayCard: Codable, Identifiable, Sendable {
         detail = try c.decodeIfPresent(String.self, forKey: .detail)
         attachments = try c.decodeIfPresent([RelayAttachment].self, forKey: .attachments)
         checkedAcceptance = try c.decodeIfPresent([Int].self, forKey: .checkedAcceptance) ?? []
+        note = try c.decodeIfPresent(String.self, forKey: .note) ?? ""
     }
 }
 

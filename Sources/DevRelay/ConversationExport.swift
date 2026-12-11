@@ -107,6 +107,95 @@ enum ConversationExport {
         return lines
     }
 
+    /// HTML 导出（Notion / ChatGPT 分享页的思路）：Markdown 适合再编辑，
+    /// 发给别人看时 HTML 双击就能在浏览器里打开，不用装应用也不用转格式。
+    /// 纯函数：同一份对话，内联样式按 Grokbot 的浅色画布配色写；正文是
+    /// Markdown 原文，按 pre-wrap 原样排，不另外转 HTML 渲染，免得把
+    /// 代码块和表格转坏；所有插进来的文本都先转义，不拼进原始尖括号。
+    static func html(projectName: String, role: RelayRole, messages: [RelayMessage],
+                     displayText: (RelayMessage) -> String,
+                     cards: [RelayCard] = [], roleName: @escaping (UUID) -> String = { _ in "" }) -> String {
+        var parts: [String] = [
+            "<!DOCTYPE html>",
+            "<html lang=\"zh-CN\">",
+            "<head><meta charset=\"utf-8\">",
+            "<title>\(escaping("\(projectName) — \(role.name)"))</title>",
+            "<style>",
+            "body{font-family:-apple-system,'PingFang SC','Microsoft YaHei',sans-serif;background:#FCFCFC;color:#050505;max-width:760px;margin:0 auto;padding:32px 20px;line-height:1.7}",
+            "h1{font-size:22px;letter-spacing:-.3px;margin:0 0 4px}",
+            ".meta{color:#636363;font-size:13px;margin:0 0 24px}",
+            ".message{border:1px solid #E6E5E3;border-radius:14px;padding:14px 16px;margin:0 0 14px;background:#fff}",
+            ".message.user{background:#FFF6F1;border-color:#F5D9CC}",
+            ".head{font-size:12px;color:#636363;margin-bottom:6px}",
+            ".star{color:#E85A24}",
+            ".body{white-space:pre-wrap;word-break:break-word;font-size:14px}",
+            ".activity{margin-top:10px;padding-top:8px;border-top:1px dashed #E6E5E3;color:#636363;font-size:12px}",
+            "h2{font-size:16px;margin:28px 0 10px}",
+            "ul{padding-left:20px}",
+            "li{margin-bottom:4px}",
+            "</style></head><body>",
+            "<h1>\(escaping("\(projectName) — \(role.name)"))</h1>",
+            "<p class=\"meta\">模型：\(escaping(role.model.isEmpty ? role.provider.title : role.model))</p>",
+        ]
+        var previous: RelayMessage?
+        for message in messages {
+            let text = displayText(message)
+            guard !text.trimmed.isEmpty || !(message.attachments ?? []).isEmpty else { continue }
+            let who = message.isUser ? "用户" : role.name
+            parts.append("<div class=\"message\(message.isUser ? " user" : "")\">")
+            parts.append("<div class=\"head\">\(escaping(who)) · \(escaping(timestamp(for: message, after: previous)))"
+                + (message.starred ? " <span class=\"star\">★ 已收藏</span>" : "") + "</div>")
+            previous = message
+            if !text.trimmed.isEmpty { parts.append("<div class=\"body\">\(escaping(text))</div>") }
+            for attachment in message.attachments ?? [] {
+                parts.append("<div class=\"head\">附件：\(escaping(attachment.name))</div>")
+            }
+            if let activity = message.activity, !activity.isEmpty {
+                parts.append("<div class=\"activity\">思路与工具调用：<ul>"
+                    + activity.map { "<li>\(escaping($0))</li>" }.joined() + "</ul></div>")
+            }
+            parts.append("</div>")
+        }
+        let related = relatedCards(for: role, in: cards)
+        if !related.isEmpty {
+            let label = { (id: UUID, fallback: String) -> String in
+                let name = roleName(id)
+                return name.isEmpty ? fallback : name
+            }
+            parts.append("<h2>交接卡</h2><ul>")
+            for card in related {
+                parts.append("<li>[\(escaping(card.status.title))] \(escaping(card.title))"
+                    + "（\(escaping(label(card.source, "来源分支")))"
+                    + " → \(escaping(label(card.target, "接收分支")))"
+                    + "）</li>")
+                if !card.brief.trimmed.isEmpty {
+                    parts.append("<li>口令：\(escaping(card.brief))</li>")
+                }
+            }
+            parts.append("</ul>")
+        }
+        let entries = messages.flatMap { message in
+            (message.attachments ?? []).map { attachment in
+                "<li>\(escaping(attachment.name))（\(message.isUser ? "用户" : role.name) · "
+                    + "\(escaping(dateString(from: message.created))) "
+                    + "\(escaping(RelayTime.clockString(from: message.created)))）</li>"
+            }
+        }
+        if !entries.isEmpty {
+            parts.append("<h2>附件清单</h2><ul>" + entries.joined() + "</ul>")
+        }
+        parts.append("</body></html>")
+        return parts.joined(separator: "\n") + "\n"
+    }
+
+    /// HTML 转义：& < > " 四个字符，插进页面之前先转掉，不拼原始尖括号。
+    static func escaping(_ text: String) -> String {
+        text.replacingOccurrences(of: "&", with: "&amp;")
+            .replacingOccurrences(of: "<", with: "&lt;")
+            .replacingOccurrences(of: ">", with: "&gt;")
+            .replacingOccurrences(of: "\"", with: "&quot;")
+    }
+
     /// 纯文本导出：同一份对话，不带 Markdown 标记，粘贴到别处不用再清格式。
     static func plainText(projectName: String, role: RelayRole, messages: [RelayMessage],
                           displayText: (RelayMessage) -> String,
