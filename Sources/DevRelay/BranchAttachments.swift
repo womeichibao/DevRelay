@@ -13,6 +13,29 @@ struct BranchAttachmentEntry: Equatable, Sendable {
 }
 
 enum BranchAttachments {
+    /// 附件一览里的类型筛选（Slack 文件浏览的筛选思路）：图片和文件分开看，
+    /// 找截图不用在文档里翻，找文档不用在截图里翻。
+    enum Kind: String, CaseIterable {
+        case all, images, files
+
+        var title: String {
+            switch self {
+            case .all: "全部"
+            case .images: "图片"
+            case .files: "文件"
+            }
+        }
+    }
+
+    /// 按类型筛附件：图片是 isImage 的，其余是文件；全部不限制。
+    static func filter(entries: [BranchAttachmentEntry], kind: Kind) -> [BranchAttachmentEntry] {
+        switch kind {
+        case .all: entries
+        case .images: entries.filter { $0.attachment.isImage }
+        case .files: entries.filter { !$0.attachment.isImage }
+        }
+    }
+
     /// 按消息顺序收集全部附件：同一条消息多个附件按原顺序排，
     /// 没有正文的消息用“用户消息”/“AI 回复”当摘要。
     static func collect(from messages: [RelayMessage]) -> [BranchAttachmentEntry] {

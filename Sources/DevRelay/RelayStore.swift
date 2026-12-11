@@ -314,6 +314,64 @@ final class RelayStore {
         _ = update(project.id) { $0.roles.replaceByID(role) }
     }
 
+    /// 删除一个对话分支（Slack / Linear 的删除确认思路）：删了就没了，所以
+    /// 只在分支设置和侧边栏右键里提供，且删除前要二次确认。
+    /// 主业务分支是项目的结构支柱，不能删；正在执行不能删；正在发送中的交接
+    /// （对方正在跑）也不能删，免得轮次结束时回写到已删的分支。
+    /// 其余未完成的交接随分支一起撤销（状态改为已取消），已送达/已回传的
+    /// 记录保留，来源/接收分支显示为已删除。删的是当前选中的分支时切回主业务。
+    @discardableResult
+    func deleteRole(_ id: UUID) -> Bool {
+        guard let project, let role = project.role(id), role.kind != .business,
+              !isRunning(id) else { return false }
+        let sending = project.cards.contains { ($0.source == id || $0.target == id) && $0.status == .sending }
+        guard !sending else {
+            errorMessage = "这张交接正在发送中，请等它完成再删除分支。"
+            return false
+        }
+        let now = Date()
+        guard update(project.id, { current in
+            for index in current.cards.indices
+            where (current.cards[index].source == id || current.cards[index].target == id)
+                && [.pending, .uncertain, .failed].contains(current.cards[index].status) {
+                current.cards[index].status = .cancelled
+                current.cards[index].updated = now
+            }
+            current.roles.removeAll { $0.id == id }
+        }) else { return false }
+        if selectedRoleID == id { selectedRoleID = project.business?.id }
+        return true
+    }
+
+    /// 删除一个项目（Linear 的删除项目思路）：项目里任何分支正在执行都不能删；
+    /// 删后切到第一个剩余项目，没有项目了就回到空工作台。附件文件和本地
+    /// 数据目录不动，只删项目记录。
+    @discardableResult
+    func deleteProject(_ id: UUID) -> Bool {
+        guard let project = data.projects.first(where: { $0.id == id }),
+              !project.roles.contains(where: { isRunning($0.id) }) else { return false }
+        var next = data
+        next.projects.removeAll { $0.id == id }
+        if next.lastProject == id { next.lastProject = next.projects.first?.id }
+        guard apply(next) else { return false }
+        if selectedProjectID == id {
+            selectedProjectID = next.projects.first?.id
+            selectedRoleID = next.projects.first?.business?.id
+        }
+        return true
+    }
+
+    /// 清空一个分支的当前对话消息（Slack / Telegram 的清空记录思路）：
+    /// 正在执行不能清；归档的旧会话记录保留，换个会话绑定还能再读回来。
+    /// 清空后未读数归零，侧边栏角标一起清掉。
+    @discardableResult
+    func clearMessages(for roleID: UUID) -> Bool {
+        guard let project, var role = project.role(roleID), !isRunning(roleID) else { return false }
+        role.messages = []
+        role.readCount = 0
+        return update(project.id) { $0.roles.replaceByID(role) }
+    }
+
     /// 置顶 / 取消置顶一个对话分支：置顶的在侧边栏排在前面，常用分支不用往下翻。
     func togglePin(_ roleID: UUID) {
         guard let project, var role = project.role(roleID) else { return }
