@@ -1076,8 +1076,8 @@ struct WorkflowTests {
         let role = try require(project.business)
         let messages = [
             RelayMessage(isUser: true, text: "核对退款规则"),
-            RelayMessage(isUser: false, text: "已核对。", activity: ["思路：读了退款代码"],
-                         attachments: [RelayAttachment(name: "截图.png", isImage: true)]),
+            RelayMessage(isUser: false, text: "已核对。", attachments: [RelayAttachment(name: "截图.png", isImage: true)],
+                         activity: ["思路：读了退款代码"]),
         ]
         let markdown = ConversationExport.markdown(projectName: project.name, role: role,
                                                    messages: messages, displayText: \.text)
