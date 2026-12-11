@@ -12,6 +12,8 @@ enum KeyboardShortcuts {
     static let all: [KeyboardShortcutItem] = [
         KeyboardShortcutItem(id: "search", keys: "⌘F", action: "在对话内搜索"),
         KeyboardShortcutItem(id: "switcher", keys: "⌘K", action: "快速切换分支"),
+        KeyboardShortcutItem(id: "project-prev", keys: "⌘⌥←", action: "上一个项目"),
+        KeyboardShortcutItem(id: "project-next", keys: "⌘⌥→", action: "下一个项目"),
         KeyboardShortcutItem(id: "slash", keys: "/", action: "唤出快捷指令"),
         KeyboardShortcutItem(id: "mention", keys: "@", action: "提及会话，交接给其他分支"),
         KeyboardShortcutItem(id: "history", keys: "↑", action: "输入框为空时找回上一条口令"),

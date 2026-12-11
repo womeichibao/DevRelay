@@ -26,6 +26,8 @@ final class RelayStore {
     var showQuickSwitcher = false
     /// 快捷键一览是否打开：由应用的“帮助”菜单控制。
     var showShortcuts = false
+    /// 诊断日志是否打开：由应用的“帮助”菜单控制。
+    var showDiagnostics = false
     /// 轮次代次：每次 startTurn 和轮次结束时各加一；流式进度只接受当前代次的更新，
     /// 这样上一轮迟到的进度不会在轮次结束后又把 streamingText 写回来。
     private var turnEpoch: [UUID: Int] = [:]
@@ -165,6 +167,29 @@ final class RelayStore {
                 next.projects[projectIndex].roles[roleIndex].messages.count
         }
         apply(next)
+    }
+
+    /// 上一个/下一个项目的下标（Xcode 切换标签页的思路）：项目按列表顺序
+    /// 循环，首尾相接；没有项目或只有一个项目时不切。纯函数，方便测试。
+    static func adjacentProjectIndex(count: Int, current: Int?, step: Int) -> Int? {
+        guard count > 1 else { return nil }
+        let base: Int
+        if let current {
+            base = current
+        } else {
+            // 没选中的项目时：往后切到第一个，往前切到最后一个。
+            base = step > 0 ? -1 : 0
+        }
+        return (base + step + count) % count
+    }
+
+    /// 切到上一个/下一个项目：⌘⌥← / ⌘⌥→，项目多了不用在菜单里翻。
+    func selectAdjacentProject(step: Int) {
+        guard let index = Self.adjacentProjectIndex(
+            count: data.projects.count,
+            current: data.projects.firstIndex { $0.id == selectedProjectID },
+            step: step) else { return }
+        selectProject(data.projects[index].id)
     }
 
     func selectRole(_ id: UUID) {

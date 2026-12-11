@@ -421,7 +421,16 @@ func modelIDs(_ values: [String]) -> [String] {
 
 /// 适配器解析时遇到未知字段/事件的诊断记录：只记到系统日志，不抛错、不编造数据。
 /// 同一标签在一次进程内只记一次，避免刷屏。
+/// 诊断日志也留一份在内存里（最近 100 条，带时间），帮助菜单的“诊断日志”能
+/// 直接看到：轮次丢了工具调用、历史里冒出不认识的内容时，不用再去翻系统日志。
+struct DiagnosticEntry: Equatable, Sendable {
+    var date: Date
+    var label: String
+}
+
 enum AdapterDiagnostics {
+    static let maximumEntries = 100
+
     private final class NotedSet: @unchecked Sendable {
         private let lock = NSLock()
         private var set: Set<String> = []
@@ -430,13 +439,52 @@ enum AdapterDiagnostics {
             defer { lock.unlock() }
             return set.insert(value).inserted
         }
+        func clear() {
+            lock.lock()
+            defer { lock.unlock() }
+            set.removeAll()
+        }
+    }
+
+    private final class EntryLog: @unchecked Sendable {
+        private let lock = NSLock()
+        private var entries: [DiagnosticEntry] = []
+        func append(_ entry: DiagnosticEntry) {
+            lock.lock()
+            defer { lock.unlock() }
+            entries.append(entry)
+            if entries.count > AdapterDiagnostics.maximumEntries {
+                entries.removeFirst(entries.count - AdapterDiagnostics.maximumEntries)
+            }
+        }
+        func snapshot() -> [DiagnosticEntry] {
+            lock.lock()
+            defer { lock.unlock() }
+            return entries
+        }
+        func clear() {
+            lock.lock()
+            defer { lock.unlock() }
+            entries.removeAll()
+        }
     }
 
     private static let noted = NotedSet()
+    private static let log = EntryLog()
 
     static func note(_ label: String) {
         guard noted.insert(label) else { return }
+        log.append(DiagnosticEntry(date: Date(), label: label))
         NSLog("DevRelay: 忽略未知内容：%@", label)
+    }
+
+    /// 内存里的诊断记录，按时间升序；同一标签只留第一次出现的那条。
+    static func entries() -> [DiagnosticEntry] { log.snapshot() }
+
+    static func clear() {
+        // 清掉“记过一次”的集合：清空日志后，同样的未知内容再出现会重新记一条。
+        noted.clear()
+        log.clear()
     }
 }
 

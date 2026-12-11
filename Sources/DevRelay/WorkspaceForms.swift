@@ -1085,9 +1085,13 @@ struct AttachmentsSheet: View {
     // 附件按类型筛选（Slack 文件浏览的筛选思路）：图片和文件分开看，
     // 找截图不用在文档里翻，找文档不用在截图里翻。
     @State private var kind: BranchAttachments.Kind = .all
+    // 附件按文件名搜索：和类型筛选叠加用，附件多了先按类型收窄、再按名字找。
+    @State private var query = ""
 
     private var entries: [BranchAttachmentEntry] { BranchAttachments.collect(from: messages) }
-    private var filtered: [BranchAttachmentEntry] { BranchAttachments.filter(entries: entries, kind: kind) }
+    private var filtered: [BranchAttachmentEntry] {
+        BranchAttachments.search(entries: BranchAttachments.filter(entries: entries, kind: kind), query: query)
+    }
 
     var body: some View {
         DialogFrame(title: "附件 · \(role.name)", symbol: "paperclip", width: 520) {
@@ -1099,6 +1103,26 @@ struct AttachmentsSheet: View {
                     .padding(24)
             } else {
                 VStack(alignment: .leading, spacing: 12) {
+                    HStack(spacing: 6) {
+                        Image(systemName: "magnifyingglass")
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(RelayPalette.muted)
+                            .accessibilityHidden(true)
+                        TextField("按文件名搜…", text: $query)
+                            .textFieldStyle(.plain)
+                            .font(.system(size: 12))
+                        if !query.isEmpty {
+                            Button { query = "" } label: {
+                                Label("清空搜索", systemImage: "xmark.circle.fill").labelStyle(.iconOnly)
+                            }
+                            .buttonStyle(.plain)
+                            .foregroundStyle(RelayPalette.muted)
+                        }
+                    }
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 5)
+                    .background(RelayPalette.pane, in: Capsule())
+                    .overlay { Capsule().strokeBorder(RelayPalette.line).allowsHitTesting(false) }
                     Picker("类型", selection: $kind) {
                         ForEach(BranchAttachments.Kind.allCases, id: \.self) { kind in
                             Text(kind.title).tag(kind)
@@ -1107,7 +1131,7 @@ struct AttachmentsSheet: View {
                     .pickerStyle(.segmented)
                     .accessibilityLabel("按类型筛选附件")
                     if filtered.isEmpty {
-                        Text("没有\(kind.title)附件。")
+                        Text(query.trimmed.isEmpty ? "没有\(kind.title)附件。" : "没有匹配「\(query.trimmed)」的附件。")
                             .font(.system(size: 13))
                             .foregroundStyle(RelayPalette.muted)
                             .frame(maxWidth: .infinity, alignment: .leading)
@@ -1232,6 +1256,67 @@ struct ShortcutsSheet: View {
         } actions: {
             Button("好", role: .cancel) { dismiss() }
                 .relayAction(prominent: true)
+        }
+    }
+}
+
+/// 诊断日志（VS Code 输出面板的思路）：适配器遇到读不懂的字段或事件时，
+/// 只记一条系统日志、不抛错、不编造数据；这里把最近 100 条列出来，轮次丢了
+/// 工具调用、历史里冒出不认识的内容时，不用再去翻系统日志。同一标签只记
+/// 第一次出现的那条，免得刷屏；清空后同样的内容再出现会重新记。
+struct DiagnosticsSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    @State private var entries = AdapterDiagnostics.entries()
+    @State private var copied = false
+
+    var body: some View {
+        DialogFrame(title: "诊断日志", symbol: "stethoscope", width: 560) {
+            if entries.isEmpty {
+                Text("还没有诊断记录。适配器遇到读不懂的字段或事件时，会记在这里。")
+                    .font(.system(size: 13))
+                    .foregroundStyle(RelayPalette.muted)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(24)
+            } else {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 6) {
+                        ForEach(entries, id: \.label) { entry in
+                            HStack(alignment: .top, spacing: 10) {
+                                Text(RelayTime.clockString(from: entry.date))
+                                    .font(.system(size: 11, weight: .medium, design: .monospaced))
+                                    .foregroundStyle(RelayPalette.muted)
+                                Text(entry.label)
+                                    .font(.system(size: 12))
+                                    .foregroundStyle(RelayPalette.ink)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                            }
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 7)
+                            .background(RelayPalette.paper.opacity(0.75), in: RoundedRectangle(cornerRadius: 10))
+                        }
+                    }
+                }
+                .frame(maxHeight: 400)
+                .padding(24)
+            }
+        } actions: {
+            Button("刷新") { entries = AdapterDiagnostics.entries() }
+                .relayAction()
+                .disabled(entries == AdapterDiagnostics.entries())
+            Button(copied ? "已复制" : "复制全部") {
+                copied = copyMessageText(entries.map { "\(RelayTime.clockString(from: $0.date)) \($0.label)" }.joined(separator: "\n"))
+            }
+            .relayAction()
+            .disabled(entries.isEmpty)
+            Button("清空") {
+                AdapterDiagnostics.clear()
+                entries = []
+            }
+            .relayAction()
+            .disabled(entries.isEmpty)
+            Button("关闭", role: .cancel) { dismiss() }
+                .relayAction(prominent: true)
+                .keyboardShortcut(.cancelAction)
         }
     }
 }
