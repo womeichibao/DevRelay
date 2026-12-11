@@ -97,7 +97,11 @@ enum CompatibleAdapter {
                 guard let name = call.function?.name?.trimmed, !name.isEmpty else { return nil }
                 return (call.index ?? 0, name)
             }.first
-            return (delta?.content, call, chunk.choices.first?.finish_reason != nil, nil)
+            // 完整 Completion 对象也能解成 StreamChunk（delta/finish_reason 全空），
+            // 此时不要直接返回空结果，继续往下走 Completion 解析。
+            if delta?.content != nil || call != nil || chunk.choices.first?.finish_reason != nil {
+                return (delta?.content, call, chunk.choices.first?.finish_reason != nil, nil)
+            }
         }
         if let completion = try? JSONDecoder().decode(Completion.self, from: data),
            let text = completion.choices.first?.message.text?.trimmed, !text.isEmpty {
