@@ -3,7 +3,7 @@ import ImageIO
 import PDFKit
 import UniformTypeIdentifiers
 
-struct RelayAttachment: Codable, Identifiable, Sendable {
+struct RelayAttachment: Codable, Identifiable, Equatable, Sendable {
     var id = UUID()
     let name: String
     let isImage: Bool
