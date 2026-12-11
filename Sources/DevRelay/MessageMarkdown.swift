@@ -81,3 +81,38 @@ enum MessageMarkdown {
         }
     }
 }
+
+/// 代码块保存成文件时的建议文件名（VS Code / GitHub 的思路）：AI 贴了一段
+/// 代码，复制了还得自己新建文件、挑后缀、再贴进去；直接存成文件，语言栏
+/// 里写的语言决定后缀，不认识的语言和没写语言的都存成 .txt，不猜错后缀。
+/// 纯函数，方便测试；写文件由界面层用 NSSavePanel 做。
+enum CodeBlockFile {
+    static func suggestedFilename(language: String?) -> String {
+        let key = language?.split(whereSeparator: \.isWhitespace).first.map { $0.lowercased() } ?? ""
+        let ext: String
+        switch key {
+        case "swift": ext = "swift"
+        case "python", "py": ext = "py"
+        case "javascript", "js": ext = "js"
+        case "typescript", "ts": ext = "ts"
+        case "java": ext = "java"
+        case "kotlin", "kt": ext = "kt"
+        case "go": ext = "go"
+        case "rust", "rs": ext = "rs"
+        case "c": ext = "c"
+        case "cpp", "c++", "cxx": ext = "cpp"
+        case "csharp", "c#": ext = "cs"
+        case "ruby", "rb": ext = "rb"
+        case "sh", "bash", "zsh": ext = "sh"
+        case "json": ext = "json"
+        case "yaml", "yml": ext = "yaml"
+        case "html": ext = "html"
+        case "css": ext = "css"
+        case "sql": ext = "sql"
+        case "markdown", "md": ext = "md"
+        case "xml": ext = "xml"
+        default: ext = "txt"
+        }
+        return "代码.\(ext)"
+    }
+}
