@@ -83,14 +83,17 @@ enum GlobalSearch {
         /// 发给该分支、等审核的待确认卡数：搜到分支、准备跳过去之前就知道
         /// 有没有卡等着审，和 ⌘K 快速切换行同一条线。
         let pending: Int
+        /// 正在执行一轮：跳过去之前就知道这个分支正在跑，不用切过去才发现；
+        /// 和 ⌘K 行、@ 提及建议行同一条线。
+        let running: Bool
 
         var id: UUID { roleID }
 
-        /// 显式写出初始化：pending 是带默认值的 let，合成的 memberwise
-        /// 初始化不带它（第二十八轮 QuickSwitchItem 的教训），旧的构造点
-        /// 不传 pending 时按 0 算。
+        /// 显式写出初始化：pending 和 running 是带默认值的 let，合成的
+        /// memberwise 初始化不带它们（第二十八轮 QuickSwitchItem 的教训），
+        /// 旧的构造点不传时按 0 / false 算。
         init(roleID: UUID, roleName: String, model: String, note: String,
-             projectID: UUID, projectName: String, pending: Int = 0) {
+             projectID: UUID, projectName: String, pending: Int = 0, running: Bool = false) {
             self.roleID = roleID
             self.roleName = roleName
             self.model = model
@@ -98,13 +101,15 @@ enum GlobalSearch {
             self.projectID = projectID
             self.projectName = projectName
             self.pending = pending
+            self.running = running
         }
     }
 
     /// 按项目里的分支顺序返回分支命中：名字、模型（含提供方名）或备注
     /// 含查询词就算命中，不区分大小写；空查询返回空数组；已归档的分支
     /// 不搜，归档就是不想再被翻出来。和侧边栏分支搜索同一条匹配口径。
-    static func searchRoles(in project: RelayProject, query: String) -> [RoleHit] {
+    static func searchRoles(in project: RelayProject, query: String,
+                            runningIDs: Set<UUID> = []) -> [RoleHit] {
         let needle = query.trimmed.lowercased()
         guard !needle.isEmpty else { return [] }
         return project.roles.filter { !$0.archived }.compactMap { role in
@@ -114,13 +119,15 @@ enum GlobalSearch {
                 || role.note.lowercased().contains(needle) else { return nil }
             return RoleHit(roleID: role.id, roleName: role.name, model: model,
                            note: role.note, projectID: project.id, projectName: project.name,
-                           pending: project.pendingCardCount(for: role.id))
+                           pending: project.pendingCardCount(for: role.id),
+                           running: runningIDs.contains(role.id))
         }
     }
 
     /// 跨项目搜分支：按项目顺序返回命中，点一下切到那个项目、打开分支。
-    static func searchRoles(in projects: [RelayProject], query: String) -> [RoleHit] {
-        projects.flatMap { searchRoles(in: $0, query: query) }
+    static func searchRoles(in projects: [RelayProject], query: String,
+                            runningIDs: Set<UUID> = []) -> [RoleHit] {
+        projects.flatMap { searchRoles(in: $0, query: query, runningIDs: runningIDs) }
     }
 
     /// 附件命中：点一下跳到它所在分支的那条消息。文件名是唯一能搜到的

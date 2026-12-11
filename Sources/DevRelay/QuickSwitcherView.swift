@@ -78,12 +78,22 @@ struct QuickSwitcherSheet: View {
                     .frame(maxWidth: .infinity, alignment: .center)
                     .padding(.vertical, 26)
             } else {
-                List(filtered, selection: $selection) { item in
-                    Button { jump(to: item.id) } label: {
-                        switcherRow(item)
+                // 按项目分段（Raycast / Linear 的命令面板按来源分组思路）：
+                // 多个项目时分支不再按名字混排，扫一眼段名就知道这行是哪个
+                // 项目的；键盘上下键走的还是 filtered 的顺序，和屏幕上
+                // 看到的分段顺序一致。
+                List(selection: $selection) {
+                    ForEach(QuickSwitch.grouped(filtered), id: \.projectID) { group in
+                        Section(group.project) {
+                            ForEach(group.items) { item in
+                                Button { jump(to: item.id) } label: {
+                                    switcherRow(item)
+                                }
+                                .buttonStyle(.plain)
+                                .tag(item.id)
+                            }
+                        }
                     }
-                    .buttonStyle(.plain)
-                    .tag(item.id)
                 }
                 .listStyle(.plain)
                 .frame(height: 320)

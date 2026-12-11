@@ -1306,6 +1306,13 @@ struct CardReviewSheet: View {
                 }
                 .relayAction()
             }
+            if card.status == .cancelled {
+                // 恢复为待确认：点错撤销时卡就这么没了，口令、验收、备注
+                // 都还在记录里，恢复回来接着审，不用让 AI 重新生成一张。
+                Button("恢复为待确认") { store.restoreCard(cardID) }
+                    .relayAction()
+                    .help("把这张已撤销的卡恢复成待确认，接着审")
+            }
         }
     }
 }
@@ -1784,7 +1791,12 @@ struct GlobalSearchSheet: View {
     }
 
     private var roleHits: [GlobalSearch.RoleHit] {
-        GlobalSearch.searchRoles(in: store.data.projects, query: query)
+        // 正在执行的分支集合：面板按 store.isRunning 填，搜出来的分支行
+        // 就能先看到谁在跑，和 ⌘K 行、@ 提及建议行同一条线。
+        let runningIDs = Set(store.data.projects.flatMap { project in
+            project.roles.filter { store.isRunning($0.id) }.map(\.id)
+        })
+        return GlobalSearch.searchRoles(in: store.data.projects, query: query, runningIDs: runningIDs)
     }
 
     /// 键盘导航用的扁平结果列：分支、卡片、消息、附件按面板顺序排。
@@ -1992,6 +2004,18 @@ struct GlobalSearchSheet: View {
                                                 Text("\(hit.pending) 张待确认")
                                                     .font(.system(size: 11, weight: .semibold))
                                                     .foregroundStyle(RelayPalette.accent)
+                                            }
+                                            // 执行中：提过去的口令要排队等它跑完这一轮，
+                                            // 不先说明白，跳过去才发现要等。
+                                            if hit.running {
+                                                HStack(spacing: 4) {
+                                                    Circle()
+                                                        .fill(RelayPalette.accent)
+                                                        .frame(width: 6, height: 6)
+                                                    Text("执行中")
+                                                        .font(.system(size: 11, weight: .semibold))
+                                                        .foregroundStyle(RelayPalette.accent)
+                                                }
                                             }
                                         }
                                         if !hit.note.trimmed.isEmpty {

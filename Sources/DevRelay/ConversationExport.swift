@@ -70,6 +70,13 @@ enum ConversationExport {
         return model
     }
 
+    /// 中止后留下的半截回复在导出里的标记：对话导出来归档、发给别人复盘
+    /// 时，半截回复不标一下，读的人会以为 AI 自己说完了；只标 AI 回复，
+    /// 用户消息本来就是完整的，不标。
+    static func cancelledLabel(for message: RelayMessage) -> String {
+        message.isUser || !message.cancelled ? "" : " · 已中止"
+    }
+
     /// 导出文件头的分支备注行：分支备注是“一句话说明这个分支负责什么”，
     /// 导出发给别人复盘时，备注跟着文件走，不用另写说明；没写备注时不写这行。
     static func noteLine(for role: RelayRole) -> String? {
@@ -107,7 +114,7 @@ enum ConversationExport {
                 let text = displayText(for: message, from: role, in: project)
                 guard !text.trimmed.isEmpty || !(message.attachments ?? []).isEmpty else { continue }
                 let model = modelLabel(for: message).map { " · 模型：\($0)" } ?? ""
-                lines.append("### \(message.isUser ? "用户" : role.name) · \(timestamp(for: message, after: previous))\(model)")
+                lines.append("### \(message.isUser ? "用户" : role.name) · \(timestamp(for: message, after: previous))\(model)\(cancelledLabel(for: message))")
                 previous = message
                 lines.append("")
                 if !text.trimmed.isEmpty { lines.append(text) }
@@ -157,7 +164,7 @@ enum ConversationExport {
             let text = displayText(message)
             guard !text.trimmed.isEmpty || !(message.attachments ?? []).isEmpty else { continue }
             let model = modelLabel(for: message).map { " · 模型：\($0)" } ?? ""
-            lines.append("## \(message.isUser ? "用户" : role.name) · \(timestamp(for: message, after: previous))\(model)")
+            lines.append("## \(message.isUser ? "用户" : role.name) · \(timestamp(for: message, after: previous))\(model)\(cancelledLabel(for: message))")
             previous = message
             lines.append("")
             if !text.trimmed.isEmpty { lines.append(text) }
@@ -259,8 +266,9 @@ enum ConversationExport {
             guard !text.trimmed.isEmpty || !(message.attachments ?? []).isEmpty else { continue }
             let who = message.isUser ? "用户" : role.name
             let model = modelLabel(for: message).map { " · 模型：\(escaping($0))" } ?? ""
+            let cancelled = cancelledLabel(for: message)
             parts.append("<div class=\"message\(message.isUser ? " user" : "")\">")
-            parts.append("<div class=\"head\">\(escaping(who)) · \(escaping(timestamp(for: message, after: previous)))\(model)"
+            parts.append("<div class=\"head\">\(escaping(who)) · \(escaping(timestamp(for: message, after: previous)))\(model)\(cancelled)"
                 + (message.starred ? " <span class=\"star\">★ 已收藏</span>" : "") + "</div>")
             previous = message
             if !text.trimmed.isEmpty { parts.append("<div class=\"body\">\(escaping(text))</div>") }
@@ -336,7 +344,7 @@ enum ConversationExport {
             let text = displayText(message)
             guard !text.trimmed.isEmpty || !(message.attachments ?? []).isEmpty else { continue }
             let model = modelLabel(for: message).map { " · 模型：\($0)" } ?? ""
-            lines.append("\(message.isUser ? "用户" : role.name) · \(timestamp(for: message, after: previous))\(model)：")
+            lines.append("\(message.isUser ? "用户" : role.name) · \(timestamp(for: message, after: previous))\(model)\(cancelledLabel(for: message))：")
             previous = message
             if !text.trimmed.isEmpty { lines.append(text) }
             if message.starred { lines.append("已收藏") }
@@ -370,6 +378,7 @@ enum ConversationExport {
             var attachments: [String]
             var activity: [String]
             var model: String?
+            var cancelled: Bool
         }
         struct ExportedCard: Codable {
             var title: String
@@ -411,7 +420,8 @@ enum ConversationExport {
                     speaker: message.isUser ? "用户" : role.name,
                     text: text, created: isoString(from: message.created), starred: message.starred,
                     attachments: (message.attachments ?? []).map(\.name),
-                    activity: message.activity ?? [], model: modelLabel(for: message))
+                    activity: message.activity ?? [], model: modelLabel(for: message),
+                    cancelled: message.cancelled)
             },
             cards: relatedCards(for: role, in: cards).map { card in
                 ExportedCard(title: card.title, status: card.status.title,
