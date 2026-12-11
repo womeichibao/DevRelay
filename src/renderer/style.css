@@ -161,11 +161,16 @@ h1, h2, h3, p { margin: 0; }
 .sheet::backdrop { background: rgb(28 37 65 / 24%); }
 .sheet form { display: grid; gap: 16px; }
 .sheet h2 { font-size: 21px; }
-.sheet label { display: grid; gap: 6px; font-size: 13px; font-weight: 620; color: var(--secondary); }
-.sheet :is(input, textarea, select) {
+.sheet label, .codex-binding label {
+  display: grid; gap: 6px; font-size: 13px; font-weight: 620; color: var(--secondary);
+}
+.sheet :is(input, textarea, select), .codex-binding input {
   width: 100%; padding: 9px 10px; border-radius: 7px; border: 1px solid var(--line);
   background: var(--chat); color: var(--ink); font-weight: 400;
 }
+.codex-binding { display: grid; gap: 12px; margin-top: 20px; }
+.codex-binding h3 { font-size: 14px; }
+.codex-binding-actions { display: flex; align-items: center; gap: 10px; color: var(--secondary); font-size: 13px; }
 .sheet textarea { resize: vertical; min-height: 66px; }
 .sheet-meta { background: var(--project); border: 0; padding: 11px 12px; border-radius: 8px; }
 .sheet-actions { display: flex; justify-content: flex-end; gap: 8px; }

@@ -1,4 +1,4 @@
-import type { NewRole, Project, ProjectSnapshot } from './project'
+import type { NewRole, Project, ProjectSnapshot, SaveCodexChatBinding } from './project'
 import type { DispatchConfirmation, SimulationInput, TaskDraft, TaskRef } from './task'
 
 export interface DevRelayApi {
@@ -6,6 +6,7 @@ export interface DevRelayApi {
   addProject(): Promise<Project | null>
   getProject(projectId: string): Promise<ProjectSnapshot>
   addRole(input: NewRole): Promise<void>
+  bindCodexChat(input: SaveCodexChatBinding): Promise<void>
   setSimulation(input: SimulationInput): Promise<void>
   saveDraft(input: TaskDraft): Promise<string>
   holdTask(input: TaskRef): Promise<void>

@@ -23,6 +23,11 @@ export interface CodexChatBinding {
   threadId: string
 }
 
+export interface SaveCodexChatBinding extends CodexChatBinding {
+  projectId: string
+  chatId: string
+}
+
 export interface WorkspaceVersion {
   branch: string | null
   head: string | null

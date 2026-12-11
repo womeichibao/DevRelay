@@ -65,6 +65,15 @@ export function registerIpc(
       description: requiredText(request.description, '职责描述', 500),
     })
   })
+  handle('chat:bind-codex', (input) => {
+    const request = fields(input)
+    const projectId = requiredText(request.projectId, '项目', 100)
+    const chatId = requiredText(request.chatId, '角色聊天', 100)
+    projects.bindCodexChat(projectId, chatId, {
+      storageDirectory: requiredText(request.storageDirectory, 'Codex 存储目录', 4096),
+      threadId: requiredText(request.threadId, '原生会话 ID', 100),
+    })
+  })
 
   handle('simulation:set', (input) => {
     const request = fields(input)

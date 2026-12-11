@@ -1,6 +1,7 @@
 import { createResource, createSignal, For, onCleanup, Show } from 'solid-js'
 import { activityReason, type TaskCard } from '../shared/task'
 import { Avatar } from './Avatar'
+import { CodexBindingForm } from './CodexBindingForm'
 import { DraftDialog, errorText, SimulationDialog } from './task-dialogs'
 import { TaskDetails, TaskMessage } from './tasks'
 
@@ -270,6 +271,8 @@ export function App() {
                   <dt>聊天引擎</dt><dd>模拟引擎</dd>
                   <Show when={active().readOnly}><dt>工作区权限</dt><dd><span class="access-label">只读</span></dd></Show>
                 </dl>
+                <CodexBindingForm projectId={projectId()} role={active()}
+                  refresh={async () => { await refetch() }} />
               </>}
             </Show>
           </div>}>
