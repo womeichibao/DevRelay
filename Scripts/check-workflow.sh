@@ -13,5 +13,5 @@ swiftc -swift-version 6 -parse-as-library \
   Sources/DevRelay/ConversationMerge.swift Sources/DevRelay/ConversationScroll.swift \
   Sources/DevRelay/CodexAdapter.swift Sources/DevRelay/CodexTransport.swift \
   Sources/DevRelay/ClaudeAdapter.swift Sources/DevRelay/CompatibleAdapter.swift \
-  Tests/DevRelayTests/WorkflowTests.swift -o "$temporary_directory/check-workflow"
+  Tests/DevRelayTests/AdapterSamples.swift Tests/DevRelayTests/WorkflowTests.swift -o "$temporary_directory/check-workflow"
 "$temporary_directory/check-workflow"

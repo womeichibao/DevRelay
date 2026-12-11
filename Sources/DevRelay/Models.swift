@@ -60,6 +60,11 @@ struct RelayProject: Codable, Identifiable, Sendable {
 
     var business: RelayRole? { roles.first { $0.kind == .business } }
     func role(_ id: UUID) -> RelayRole? { roles.first { $0.id == id } }
+
+    /// 发给该分支、等用户审核的待确认卡数量，用于侧边栏角标：一眼看出哪个分支有卡等着审。
+    func pendingCardCount(for roleID: UUID) -> Int {
+        cards.count { $0.target == roleID && $0.status == .pending }
+    }
 }
 
 struct RelayRole: Codable, Identifiable, Sendable {
@@ -100,6 +105,9 @@ struct RelayMessage: Codable, Identifiable, Sendable {
     var attachments: [RelayAttachment]?
     // AI 回复的思路与工具调用摘要；旧数据没有该字段时解码为 nil。
     var activity: [String]?
+    /// 原生会话历史里对应这条消息的 ID（Codex 的 item id、Claude 的 transcript uuid）。
+    /// 合并时优先按 nativeID 匹配，匹配不上再回退到文本匹配；旧数据没有该字段时为 nil。
+    var nativeID: String?
 }
 
 struct SessionChoice: Identifiable, Sendable {
@@ -200,6 +208,27 @@ func modelIDs(_ values: [String]) -> [String] {
         .sorted { $0.localizedStandardCompare($1) == .orderedAscending }
 }
 
+/// 适配器解析时遇到未知字段/事件的诊断记录：只记到系统日志，不抛错、不编造数据。
+/// 同一标签在一次进程内只记一次，避免刷屏。
+enum AdapterDiagnostics {
+    private final class NotedSet: @unchecked Sendable {
+        private let lock = NSLock()
+        private var set: Set<String> = []
+        func insert(_ value: String) -> Bool {
+            lock.lock()
+            defer { lock.unlock() }
+            return set.insert(value).inserted
+        }
+    }
+
+    private static let noted = NotedSet()
+
+    static func note(_ label: String) {
+        guard noted.insert(label) else { return }
+        NSLog("DevRelay: 忽略未知内容：%@", label)
+    }
+}
+
 struct RelayError: LocalizedError, Sendable {
     let message: String
     var errorDescription: String? { message }
@@ -218,6 +247,11 @@ struct AgentReply: Sendable {
     var sessionID: String?
     // 本轮 AI 的思路与工具调用摘要；没有可展示的活动时为空。
     var activity: [String] = []
+    /// 本轮用户消息在原生会话历史里的 ID（Codex item id / Claude transcript uuid），
+    /// 用于把立即显示的本地消息和原生历史按 ID 对上；取不到时为 nil，合并回退到文本匹配。
+    var nativeUserID: String?
+    /// 本轮 AI 回复在原生会话历史里的 ID，同上。
+    var nativeReplyID: String?
 }
 
 /// 一轮执行中流出的部分结果：已出的回复文本和当前的思路与工具调用摘要。
@@ -255,6 +289,17 @@ struct TurnContext: Sendable {
     var cancellation: TurnCancellation
 
     static let inactive = TurnContext(progress: { _ in }, cancellation: TurnCancellation())
+}
+
+/// 相对时间文案：卡片列表里一眼看出哪张卡放了多久。
+enum RelayTime {
+    static func agoString(from date: Date, now: Date = Date()) -> String {
+        let seconds = max(0, Int(now.timeIntervalSince(date)))
+        if seconds < 60 { return "刚刚" }
+        if seconds < 3600 { return "\(seconds / 60)分钟前" }
+        if seconds < 86400 { return "\(seconds / 3600)小时前" }
+        return "\(seconds / 86400)天前"
+    }
 }
 
 extension String {

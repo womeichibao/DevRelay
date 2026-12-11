@@ -28,6 +28,8 @@ struct WorkspaceView: View {
     let store: RelayStore
     @State private var sheet: WorkspaceSheet?
     @State private var showArchive = false
+    // 各分支输入框的草稿：切分支不丢字，回来继续写；清空发送后对应草稿也清空。
+    @State private var composerDrafts: [UUID: String] = [:]
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -41,6 +43,10 @@ struct WorkspaceView: View {
                             store: store,
                             project: project,
                             role: role,
+                            prompt: Binding(
+                                get: { composerDrafts[role.id] ?? "" },
+                                set: { composerDrafts[role.id] = $0 }
+                            ),
                             settings: { sheet = .settings(role) },
                             draft: { newDraft(source: role) },
                             openCard: { sheet = .review($0) }
@@ -206,6 +212,8 @@ struct WorkspaceView: View {
     private func roleButton(_ role: RelayRole) -> some View {
         let selected = store.selectedRoleID == role.id
         let running = store.isRunning(role.id)
+        // 发给该分支、等审核的待确认卡数：一眼看出哪个分支有卡等着审。
+        let pending = store.project?.pendingCardCount(for: role.id) ?? 0
         return Button { store.selectRole(role.id) } label: {
             HStack(spacing: 10) {
                 RelayRoleAvatar(kind: role.kind, size: 35, presence: running ? .working : .still, reactsToHover: true)
@@ -220,6 +228,15 @@ struct WorkspaceView: View {
                         .lineLimit(1)
                 }
                 Spacer(minLength: 0)
+                if pending > 0 {
+                    Text("\(pending)")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(RelayPalette.paper)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(RelayPalette.accent, in: Capsule())
+                        .accessibilityLabel("\(pending) 张待确认交接")
+                }
             }
             .padding(7)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -307,11 +324,12 @@ private struct ConversationView: View {
     let store: RelayStore
     let project: RelayProject
     let role: RelayRole
+    // 输入框文本由父视图按分支保存：切分支不丢草稿，回来继续写。
+    @Binding var prompt: String
     let settings: () -> Void
     let draft: () -> Void
     let openCard: (UUID) -> Void
 
-    @State private var prompt = ""
     @State private var sendingAttachments = false
     @State private var editorDragTarget = false
     @State private var attachmentLoads = 0
@@ -331,7 +349,7 @@ private struct ConversationView: View {
     @State private var viewportHeight: CGFloat = 0
 
     private struct ScrollEndKey: PreferenceKey {
-        static var defaultValue: CGFloat = 0
+        static let defaultValue: CGFloat = 0
         static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = nextValue() }
     }
 
@@ -475,7 +493,9 @@ private struct ConversationView: View {
                                 } else if message.isUser {
                                     userMessage(message)
                                 } else {
-                                    AssistantMessage(role: role, message: message, reply: messageText(message))
+                                    AssistantMessage(role: role, message: message, reply: messageText(message),
+                                                     retry: message.id == messages.last?.id && !store.isRunning(role.id)
+                                                        ? { store.retryLastTurn(for: role.id) } : nil)
                                 }
                             }
                             if store.isRunning(role.id) || refreshing {
@@ -971,10 +991,12 @@ private struct ConversationView: View {
 
 // AI 回复：复制按钮只在鼠标移到本条回复上或本条回复获得键盘焦点时显示，思路与工具调用可折叠查看。
 // 聚焦本条回复后按 ⌘C 复制整条回复（选中了文本时仍按系统行为复制选中部分）。
+// 最后一条 AI 回复旁有“重新生成”：用同一条口令再跑一次，不重复写用户消息。
 struct AssistantMessage: View {
     let role: RelayRole
     let message: RelayMessage
     let reply: String
+    var retry: (() -> Void)? = nil
     @State private var hovering = false
     @FocusState private var focused: Bool
     @State private var keyboardCopied = false
@@ -1003,6 +1025,14 @@ struct AssistantMessage: View {
                 }
                 HStack(spacing: 6) {
                     CopyReplyButton(source: reply, visible: hovering || focused)
+                    if let retry {
+                        Button("重新生成", action: retry)
+                            .buttonStyle(.borderless)
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(RelayPalette.muted)
+                            .help("用同一条口令再生成一次回复")
+                            .accessibilityLabel("重新生成回复")
+                    }
                     if keyboardCopied {
                         Text("已复制")
                             .font(.system(size: 11, weight: .medium))
@@ -1016,7 +1046,8 @@ struct AssistantMessage: View {
         .onHover { hovering = $0 }
         .focusable()
         .focused($focused)
-        .onKeyPress(keys: [KeyPress(key: KeyEquivalent("c"), modifiers: .command)], phases: .down) { _ in
+        .onKeyPress(phases: .down) { press in
+            guard press.key == KeyEquivalent("c"), press.modifiers.contains(.command) else { return .ignored }
             keyboardCopied = copyMessageText(reply)
             return .handled
         }
@@ -1169,6 +1200,12 @@ private struct HandoffPane: View {
                     source: project.role(card.source)?.name ?? "来源分支",
                     target: project.role(card.target)?.name ?? "接收分支"
                 )
+                Text(RelayTime.agoString(from: card.created))
+                    .font(.system(size: 10))
+                    // 待确认卡放超过一天：用警告色提醒，别让它在待处理里悄悄过期。
+                    .foregroundStyle(card.status == .pending && card.created < Date().addingTimeInterval(-86400)
+                        ? RelayPalette.warning : RelayPalette.muted)
+                    .accessibilityLabel("创建于 \(RelayTime.agoString(from: card.created))")
                 if needsApproval {
                     Label("审核口令", systemImage: "arrow.up.right")
                         .font(.system(size: 11, weight: .semibold))

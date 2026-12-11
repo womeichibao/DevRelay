@@ -73,7 +73,8 @@ enum ClaudeAdapter {
         let entries = try readEntries(file, bytes: 2 * 1024 * 1024, fromEnd: true)
         return entries.compactMap { entry in
             guard let text = entry.text else { return nil }
-            return RelayMessage(id: entry.uuid ?? UUID(), isUser: entry.type == "user", text: text)
+            return RelayMessage(id: entry.uuid ?? UUID(), isUser: entry.type == "user", text: text,
+                                nativeID: entry.uuid?.uuidString)
         }.suffix(100).map { $0 }
     }
 
@@ -161,7 +162,9 @@ enum ClaudeAdapter {
         var streamed = Data()
         var lastProgress = AgentProgress(text: "", activity: [])
         while true {
-            if context.cancellation.isCancelled {
+            // 中止令牌和任务取消都检查：令牌触发时结束进程，任务取消沿任务树传进来，
+            // 200ms 一轮的轮询保证两者都能在下一轮被感知到。
+            if context.cancellation.isCancelled || Task.isCancelled {
                 process.terminate()
                 throw CancellationError()
             }
@@ -217,24 +220,47 @@ enum ClaudeAdapter {
             activityData = (try? outputReader.read(upToCount: 8 * 1024 * 1024)) ?? Data()
         }
         let toolNames = Self.streamEvents(from: activityData).toolNames
+        // 本轮在 transcript 里最后一条 user/assistant 记录的 uuid：finish() 用它们给本地
+        // 消息打上 nativeID，之后合并时按 ID 匹配；读不到就留空，合并回退到文本匹配。
+        let nativeIDs = Self.lastTurnNativeIDs(sessionID: sessionID, directory: directory)
         return AgentReply(text: text, sessionID: sessionID,
                           activity: toolNames.isEmpty
                             ? ["Claude Code 正在执行", "已返回结果"]
-                            : toolNames.map { "调用工具：\($0)" })
+                            : toolNames.map { "调用工具：\($0)" },
+                          nativeUserID: nativeIDs.user, nativeReplyID: nativeIDs.reply)
+    }
+
+    /// 本轮在 transcript 尾部最后一条 user 记录和最后一条 assistant 记录的 uuid。
+    /// 读 transcript 失败时返回空，不影响本轮结果。
+    private static func lastTurnNativeIDs(sessionID: String, directory: String) -> (user: String?, reply: String?) {
+        guard let file = try? transcript(sessionID: sessionID, directory: directory),
+              let entries = try? readEntries(file, bytes: 512 * 1024, fromEnd: true)
+        else { return (nil, nil) }
+        let user = entries.last { $0.type == "user" && $0.text != nil }?.uuid?.uuidString
+        let reply = entries.last { $0.type == "assistant" && $0.text != nil }?.uuid?.uuidString
+        return (user, reply)
     }
 
     /// 解析 stream-json 输出：按消息 ID 累积各条 assistant 回复的文本，并按顺序收集 tool_use 的工具名。
     /// 同一条消息多次出现时取最新一次的完整文本（CLI 重发的是累计内容）；最终文本以 result 事件为准。
+    /// 未知事件、未知内容块、缺字段的 tool_use 一律跳过不报错，不编造工具名。
     static func streamEvents(from data: Data) -> (text: String, toolNames: [String]) {
         var texts: [String: String] = [:]
         var order: [String] = []
         var toolNames: [String] = []
+        var unknownBlocks: Set<String> = []
         for line in data.split(separator: 0x0A) {
             guard let event = try? JSONSerialization.jsonObject(with: Data(line)) as? [String: Any],
                   event["type"] as? String == "assistant",
-                  let message = event["message"] as? [String: Any],
-                  let blocks = message["content"] as? [[String: Any]] else { continue }
+                  let message = event["message"] as? [String: Any] else { continue }
             let id = (message["id"] as? String) ?? ""
+            // content 可能是内容块数组，也可能是纯字符串（不同 CLI 版本）。
+            if let string = message["content"] as? String, !string.trimmed.isEmpty {
+                if texts[id] == nil { order.append(id) }
+                texts[id] = string.trimmed
+                continue
+            }
+            guard let blocks = message["content"] as? [[String: Any]] else { continue }
             var text = ""
             for block in blocks {
                 switch block["type"] as? String {
@@ -245,6 +271,8 @@ enum ClaudeAdapter {
                 case "tool_use":
                     if let name = (block["name"] as? String)?.trimmed, !name.isEmpty,
                        toolNames.last != name, toolNames.count < 20 { toolNames.append(name) }
+                case let unknown?:
+                    unknownBlocks.insert(unknown)
                 default:
                     break
                 }
@@ -254,6 +282,7 @@ enum ClaudeAdapter {
                 texts[id] = text
             }
         }
+        for unknown in unknownBlocks { AdapterDiagnostics.note("Claude 内容块类型：\(unknown)") }
         let combined = order.compactMap { texts[$0] }.filter { !$0.isEmpty }.joined(separator: "\n\n")
         return (combined, toolNames)
     }

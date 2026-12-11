@@ -11,5 +11,9 @@ jobs:
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Build app
+        # 完整编一次应用：WorkspaceView、MarkdownMessageView 等 UI 文件不在
+        # check-workflow.sh 的 swiftc 清单里，只跑它发现不了 UI 的编译错。
+        run: swift build --package-path . -c debug
       - name: Run workflow checks
         run: Scripts/check-workflow.sh

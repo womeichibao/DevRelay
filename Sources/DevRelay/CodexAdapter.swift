@@ -1,7 +1,7 @@
 import Darwin
 import Foundation
 
-private typealias CodexObject = [String: Any]
+typealias CodexObject = [String: Any]
 
 private struct CodexRejection: LocalizedError {
     let method: String
@@ -109,19 +109,35 @@ enum CodexAdapter {
         guard let turns = response["data"] as? [CodexObject] else {
             throw RelayError("Codex 会话历史缺少轮次数据。")
         }
-        return turns.reversed().flatMap { turn in
+        return Self.historyMessages(from: turns)
+    }
+
+    /// 把 thread/turns/list 返回的轮次解析成消息：供 history() 使用，也供测试用样本数据验证。
+    /// 未知 item 类型直接跳过，不编造内容；userMessage 的 content 可能是字符串也可能是文本块数组。
+    static func historyMessages(from turns: [CodexObject]) -> [RelayMessage] {
+        turns.reversed().flatMap { turn in
             (turn["items"] as? [CodexObject] ?? []).compactMap { item in
+                // item 自带的 id 是原生历史里的稳定标识，合并时优先按它匹配。
+                let nativeID = item["id"] as? String
                 switch item["type"] as? String {
                 case "userMessage":
-                    let text = (item["content"] as? [CodexObject] ?? [])
-                        .filter { $0["type"] as? String == "text" }
-                        .compactMap { $0["text"] as? String }
-                        .joined(separator: "\n")
-                    return text.trimmed.isEmpty ? nil : RelayMessage(isUser: true, text: text)
+                    let text: String
+                    if let string = item["content"] as? String {
+                        text = string
+                    } else {
+                        text = (item["content"] as? [CodexObject] ?? [])
+                            .filter { $0["type"] as? String == "text" }
+                            .compactMap { $0["text"] as? String }
+                            .joined(separator: "\n")
+                    }
+                    return text.trimmed.isEmpty ? nil : RelayMessage(isUser: true, text: text, nativeID: nativeID)
                 case "agentMessage":
                     guard let text = item["text"] as? String, !text.trimmed.isEmpty else { return nil }
-                    return RelayMessage(isUser: false, text: text)
+                    return RelayMessage(isUser: false, text: text, nativeID: nativeID)
                 default:
+                    if let type = item["type"] as? String {
+                        AdapterDiagnostics.note("Codex 历史 item 类型：\(type)")
+                    }
                     return nil
                 }
             }
@@ -214,7 +230,9 @@ enum CodexAdapter {
         do {
             let deadline = DispatchTime.now() + .seconds(30 * 60)
             while delivery.completed == nil {
-                if context.cancellation.isCancelled { throw CancellationError() }
+                // 中止令牌和任务取消都检查：令牌由 cancelTurn 触发，任务取消由
+                // RelayStore 的结构化任务沿任务树传进来；任一成立都尽快停下。
+                if context.cancellation.isCancelled || Task.isCancelled { throw CancellationError() }
                 delivery.consume(try connection.nextMessage(deadline: deadline))
                 context.progress(AgentProgress(text: delivery.partialText(), activity: delivery.activity))
             }
@@ -246,7 +264,16 @@ enum CodexAdapter {
             if let summary = CodexDelivery.summarize(item: item),
                !activity.contains(summary), activity.count < 20 { activity.append(summary) }
         }
-        return AgentReply(text: text, sessionID: threadID, activity: activity)
+        // 本轮在原生历史里的 item id：用户消息取本轮第一条 userMessage，回复取最后一条
+        // 最终答案（没有时取最后一条 agentMessage）。finish() 用它们给本地消息打上 nativeID，
+        // 之后合并原生历史时按 ID 匹配，即使两次提问文本完全相同也不会错位。
+        let nativeUserID = finalItems.first { $0["type"] as? String == "userMessage" }?["id"] as? String
+        let agentMessages = finalItems.filter { $0["type"] as? String == "agentMessage" }
+        let finalAgent = agentMessages.first { ["final_answer", "finalAnswer"].contains($0["phase"] as? String ?? "") }
+            ?? agentMessages.last
+        let nativeReplyID = finalAgent?["id"] as? String
+        return AgentReply(text: text, sessionID: threadID, activity: activity,
+                          nativeUserID: nativeUserID, nativeReplyID: nativeReplyID)
     }
 
     private static func connect(directory: String?) throws -> CodexConnection {
@@ -366,7 +393,10 @@ private struct CodexDelivery {
         case "error":
             return nil
         default:
-            return "执行：" + type.capped(80)
+            // 未知的 item 类型不编造摘要，记一条诊断日志后忽略；以后 Codex 加了新类型
+            // 再按实际字段补摘要。
+            AdapterDiagnostics.note("Codex 轮次 item 类型：\(type)")
+            return nil
         }
     }
 
