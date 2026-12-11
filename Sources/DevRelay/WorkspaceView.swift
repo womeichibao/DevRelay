@@ -43,6 +43,12 @@ struct WorkspaceView: View {
     // 拖到哪个分支上面时那行顶上画一条暖橙线，松手就排过去。
     @State private var draggingRoleID: UUID?
     @State private var dropTargetRoleID: UUID?
+    // 侧边栏宽度（VS Code / Finder 的分隔线拖拽思路）：拖拽中的偏移
+    // 只记手势里，松手才写进 sidebarWidth 并存盘，拖的过程中按
+    // 起始宽度加偏移实时算显示宽度。
+    @State private var sidebarWidth = SidebarWidth.load()
+    @State private var sidebarHovering = false
+    @GestureState private var sidebarDragOffset: CGFloat = 0
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     // body 链太长编译器类型推断超时（第十七轮新增的 onChange 后报
@@ -51,11 +57,11 @@ struct WorkspaceView: View {
     private var workspaceContent: some View {
         HStack(spacing: 0) {
             if store.showSidebar {
-                sidebar.frame(width: 224)
+                sidebar.frame(width: displayedSidebarWidth)
                     .task(id: store.project?.directory) {
                         gitBranch = store.project.flatMap { GitBranch.current(in: $0.directory) }
                     }
-                Divider()
+                sidebarResizeHandle
             }
             if let project = store.project {
                 ZStack {
@@ -493,6 +499,41 @@ struct WorkspaceView: View {
     /// 应用不在前台时也不会漏掉要审的卡；没有待确认时清掉徽标。
     private func updateDockBadge() {
         NSApp.dockTile.badgeLabel = totalPending > 0 ? "\(totalPending)" : ""
+    }
+
+    /// 拖拽中显示的侧边栏宽度：起始宽度加手势偏移，夹在 180 到 320 之间；
+    /// 没拖的时候就是存下来的宽度。
+    private var displayedSidebarWidth: CGFloat {
+        SidebarWidth.clamped(sidebarWidth + sidebarDragOffset)
+    }
+
+    /// 侧边栏和对话区之间的拖拽手柄（VS Code / Finder 的分隔线拖拽思路）：
+    /// 7 宽的透明热区好抓，中间 1 宽的线就是原来的分隔线，悬停时变暖橙加粗；
+    /// 拖的过程中只改显示宽度，松手才写盘。光标不改，避免 NSCursor 的
+    /// push/pop 配对在悬停进出时失衡。
+    private var sidebarResizeHandle: some View {
+        Rectangle()
+            .fill(Color.clear)
+            .frame(width: 7)
+            .overlay(alignment: .center) {
+                Rectangle()
+                    .fill(sidebarHovering ? RelayPalette.accent : RelayPalette.line)
+                    .frame(width: sidebarHovering ? 2 : 1)
+            }
+            .contentShape(Rectangle())
+            .onHover { hovering in sidebarHovering = hovering }
+            .gesture(
+                DragGesture()
+                    .updating($sidebarDragOffset) { value, state, _ in
+                        state = value.translation.width
+                    }
+                    .onEnded { value in
+                        let next = SidebarWidth.clamped(sidebarWidth + value.translation.width)
+                        sidebarWidth = next
+                        SidebarWidth.save(next)
+                    }
+            )
+            .accessibilityLabel("拖拽调整侧边栏宽度")
     }
 
     /// 导出整个项目：全部支的对话写进一个 Markdown 文件；文件名带导出
@@ -2220,6 +2261,19 @@ private struct ConversationView: View {
                                     RelayRoleAvatar(kind: target.kind, size: 22)
                                     Text(target.name).lineLimit(1)
                                     Spacer()
+                                    // 正在执行（⌘K 快速切换行同款）：提过去的口令要排队等
+                                    // 它跑完这一轮，不先说明白，点了才发现要等。
+                                    if store.isRunning(target.id) {
+                                        HStack(spacing: 4) {
+                                            Circle()
+                                                .fill(RelayPalette.accent)
+                                                .frame(width: 6, height: 6)
+                                                .accessibilityHidden(true)
+                                            Text("执行中")
+                                                .font(.system(size: 11))
+                                                .foregroundStyle(RelayPalette.accent)
+                                        }
+                                    }
                                     // 提供方和模型写在行尾：同名分支、或一个分支换过模型时，
                                     // 只看名字分不清提及的是哪个，行尾一眼看到底。
                                     Text("\(target.provider.title) · \(target.model.isEmpty ? "默认模型" : target.model)")
