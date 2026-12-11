@@ -91,6 +91,12 @@ struct WorkspaceView: View {
                 CardReviewSheet(store: store, cardID: id)
             }
         }
+        .sheet(isPresented: Binding(
+            get: { store.showQuickSwitcher },
+            set: { store.showQuickSwitcher = $0 }
+        )) {
+            QuickSwitcherSheet(store: store)
+        }
         .alert("操作未完成", isPresented: Binding(
             get: { store.errorMessage != nil },
             set: { if !$0 { store.errorMessage = nil } }
@@ -175,6 +181,22 @@ struct WorkspaceView: View {
             }
             Spacer(minLength: 0)
             Divider()
+            Button { store.showQuickSwitcher = true } label: {
+                HStack {
+                    Label("快速切换", systemImage: "magnifyingglass")
+                        .font(.system(size: 13, weight: .medium))
+                    Spacer()
+                    Text("⌘K")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(RelayPalette.muted)
+                }
+                .padding(.vertical, 8)
+                .padding(.horizontal, 9)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(RelayRowStyle())
+            .help("快速切换分支 (⌘K)")
             Button { sheet = .models } label: {
                 Label("模型配置", systemImage: "slider.horizontal.3")
                     .font(.system(size: 13, weight: .medium))
@@ -338,6 +360,13 @@ private struct ConversationView: View {
     @State private var focusRequest = 0
     @State private var mentionIndex = 0
     @State private var hideSuggestions = false
+    // 斜杠快捷指令（Slack 的 / 命令）：敲 `/` 唤出常用口令模板，选一个填进输入框。
+    @State private var slashIndex = 0
+    @State private var hideSlash = false
+    // 已发口令（Slack 的 ↑ 回忆）：输入框为空时按 ↑ 找回上一条发过的口令，
+    // ↓ 回到更新的或清空；ConversationView 按分支建（.id(role.id)），所以天然按分支记。
+    @State private var sentHistory: [String] = []
+    @State private var historyIndex: Int?
     @State private var remote: [RelayMessage] = []
     @State private var loadedConversation: ConversationIdentity?
     @State private var historyError: String?
@@ -347,6 +376,24 @@ private struct ConversationView: View {
     // 用户是否在底部附近：在底部附近时新消息才自动滚到底，上翻后不自动滚，改由“回到最新”按钮。
     @State private var isNearBottom = true
     @State private var viewportHeight: CGFloat = 0
+    // 对话内搜索（ChatGPT / Linear 的 ⌘F）：输入后只看匹配的消息，上下键在匹配之间跳。
+    @State private var searching = false
+    @State private var searchText = ""
+    @State private var matchIndex = 0
+    @FocusState private var searchFocused: Bool
+
+    private var searchMatches: [RelayMessage] {
+        ConversationSearch.matches(in: messages, query: searchText, text: messageText)
+    }
+
+    private var searchMatchIDs: Set<UUID> {
+        Set(searchMatches.map(\.id))
+    }
+
+    private func searchDim(for message: RelayMessage) -> Double {
+        guard searching, !searchText.trimmed.isEmpty else { return 1 }
+        return searchMatchIDs.contains(message.id) ? 1 : 0.35
+    }
 
     private struct ScrollEndKey: PreferenceKey {
         static let defaultValue: CGFloat = 0
@@ -467,6 +514,17 @@ private struct ConversationView: View {
                 .disabled(refreshing || store.isRunning(role.id))
                 .help("刷新会话")
             }
+            Button { searching.toggle() } label: {
+                Label("搜索对话", systemImage: "magnifyingglass").labelStyle(.iconOnly)
+            }
+            .relayAction()
+            .keyboardShortcut("f", modifiers: .command)
+            .help("在对话内搜索 (⌘F)")
+            Button(action: exportConversation) {
+                Label("导出对话", systemImage: "square.and.arrow.up").labelStyle(.iconOnly)
+            }
+            .relayAction()
+            .help("把当前对话导出成 Markdown 文件")
             Button(action: settings) {
                 Label("分支设置", systemImage: "slider.horizontal.3").labelStyle(.iconOnly)
             }
@@ -488,15 +546,19 @@ private struct ConversationView: View {
                                 conversationIntro
                             }
                             ForEach(messages) { message in
-                                if let ids = message.handoffCardIDs {
-                                    handoffMessage(message, cardIDs: ids)
-                                } else if message.isUser {
-                                    userMessage(message)
-                                } else {
-                                    AssistantMessage(role: role, message: message, reply: messageText(message),
-                                                     retry: message.id == messages.last?.id && !store.isRunning(role.id)
-                                                        ? { store.retryLastTurn(for: role.id) } : nil)
+                                Group {
+                                    if let ids = message.handoffCardIDs {
+                                        handoffMessage(message, cardIDs: ids)
+                                    } else if message.isUser {
+                                        userMessage(message)
+                                    } else {
+                                        AssistantMessage(role: role, message: message, reply: messageText(message),
+                                                         retry: message.id == messages.last?.id && !store.isRunning(role.id)
+                                                            ? { store.retryLastTurn(for: role.id) } : nil)
+                                    }
                                 }
+                                .id(message.id)
+                                .opacity(searchDim(for: message))
                             }
                             if store.isRunning(role.id) || refreshing {
                                 HStack(alignment: .top, spacing: 10) {
@@ -585,7 +647,89 @@ private struct ConversationView: View {
                         .accessibilityLabel("回到最新消息")
                     }
                 }
+                .overlay(alignment: .top) {
+                    if searching { searchBar(proxy: proxy) }
+                }
             }
+        }
+    }
+
+    /// 对话内搜索条（Grokbot 的满胶囊形态）：敲字即筛，上下键在匹配之间跳，
+    /// 不匹配的消息变淡，Esc 或叉号关闭并恢复原样。
+    private func searchBar(proxy: ScrollViewProxy) -> some View {
+        let found = searchMatches
+        return HStack(spacing: 8) {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(RelayPalette.muted)
+                .accessibilityHidden(true)
+            TextField("搜索对话…", text: $searchText)
+                .textFieldStyle(.plain)
+                .font(.system(size: 13))
+                .focused($searchFocused)
+                .onSubmit { jumpToMatch(proxy: proxy, direction: 1) }
+                .onExitCommand { searching = false }
+                .onChange(of: searchText) { _, newValue in
+                    matchIndex = 0
+                    let found = ConversationSearch.matches(in: messages, query: newValue, text: messageText)
+                    if let first = found.first { proxy.scrollTo(first.id, anchor: .top) }
+                }
+            if !searchText.trimmed.isEmpty {
+                Text(found.isEmpty ? "无匹配" : "\(matchIndex + 1) / \(found.count)")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(RelayPalette.muted)
+                    .monospacedDigit()
+                Button { jumpToMatch(proxy: proxy, direction: -1) } label: {
+                    Label("上一个匹配", systemImage: "chevron.up").labelStyle(.iconOnly)
+                }
+                .buttonStyle(.plain)
+                .disabled(found.isEmpty)
+                .help("上一个匹配")
+                Button { jumpToMatch(proxy: proxy, direction: 1) } label: {
+                    Label("下一个匹配", systemImage: "chevron.down").labelStyle(.iconOnly)
+                }
+                .buttonStyle(.plain)
+                .disabled(found.isEmpty)
+                .help("下一个匹配（回车）")
+            }
+            Button { searching = false } label: {
+                Label("关闭搜索", systemImage: "xmark").labelStyle(.iconOnly)
+            }
+            .buttonStyle(.plain)
+            .help("关闭搜索 (Esc)")
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 7)
+        .background(RelayPalette.pane, in: Capsule())
+        .overlay { Capsule().strokeBorder(RelayPalette.line).allowsHitTesting(false) }
+        .padding(.horizontal, 18)
+        .padding(.top, 10)
+        .onAppear { searchFocused = true }
+    }
+
+    private func jumpToMatch(proxy: ScrollViewProxy, direction: Int) {
+        let found = searchMatches
+        guard !found.isEmpty else { return }
+        matchIndex = direction > 0
+            ? ConversationSearch.nextIndex(current: matchIndex, count: found.count)
+            : ConversationSearch.previousIndex(current: matchIndex, count: found.count)
+        proxy.scrollTo(found[matchIndex].id, anchor: .top)
+    }
+
+    /// 把当前对话导出成 Markdown（ChatGPT 桌面端的导出思路）：项目名、分支名、
+    /// 模型一行打头，用户消息和 AI 回复按顺序排，附件只列名字，思路附在回复后。
+    private func exportConversation() {
+        let markdown = ConversationExport.markdown(projectName: project.name, role: role,
+                                                   messages: messages, displayText: messageText)
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = "\(project.name)-\(role.name).md"
+        panel.allowedContentTypes = [UTType(filenameExtension: "md") ?? .plainText]
+        panel.canCreateDirectories = true
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            try markdown.write(to: url, atomically: true, encoding: .utf8)
+        } catch {
+            store.errorMessage = "导出失败：\(error.localizedDescription)"
         }
     }
 
@@ -667,6 +811,10 @@ private struct ConversationView: View {
         // 任何角色的 @提及都由当前 AI 先理解再生成待确认卡。
         let aiMediatedHandoff = preparesCards
         return VStack(alignment: .leading, spacing: 5) {
+            if let slash = activeSlash, !sendingAttachments {
+                slashSuggestions(slash.commands, range: slash.range)
+                    .padding([.horizontal, .top], 10)
+            }
             if let query = activeMention, !sendingAttachments {
                 mentionSuggestions(query)
                     .padding([.horizontal, .top], 10)
@@ -687,7 +835,7 @@ private struct ConversationView: View {
                 }
                 ComposerTextView(
                     text: $prompt, selection: $cursor, placeholder: "发给\(role.name)",
-                    focusRequest: focusRequest, onCommand: mentionCommand, onSubmit: sendPrompt,
+                    focusRequest: focusRequest, onCommand: handleCommand, onSubmit: sendPrompt,
                     acceptsEdits: !sendingAttachments, onFiles: addFiles, onImage: addImage,
                     onDragTarget: { editorDragTarget = $0 }
                 )
@@ -800,6 +948,100 @@ private struct ConversationView: View {
         return query
     }
 
+    /// 光标前的 `/xxx` 对应的指令列表；斜杠不在行首或空白后、或斜杠后带空白时不唤出。
+    private var activeSlash: (range: NSRange, commands: [SlashCommand])? {
+        guard !hideSlash,
+              let found = SlashCommands.query(in: prompt, at: cursor) else { return nil }
+        let commands = SlashCommands.matching(found.query)
+        return commands.isEmpty ? nil : (found.range, commands)
+    }
+
+    private func slashSuggestions(_ commands: [SlashCommand], range: NSRange) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text("快捷指令：选一个把模板填进输入框")
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(RelayPalette.muted)
+                .padding(.horizontal, 7)
+                .padding(.top, 3)
+            ForEach(Array(commands.enumerated()), id: \.element.id) { index, command in
+                Button { chooseSlash(command, range: range) } label: {
+                    HStack(spacing: 7) {
+                        Text(command.name)
+                            .font(.system(size: 12, weight: .semibold))
+                        Text(command.hint)
+                            .font(.system(size: 11))
+                            .foregroundStyle(RelayPalette.muted)
+                        Spacer()
+                    }
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 3)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(RelayRowStyle(selected: index == slashIndex))
+                .accessibilityLabel(command.name + "，" + command.hint)
+            }
+        }
+        .padding(5)
+        .background(RelayPalette.pane, in: RoundedRectangle(cornerRadius: 11))
+    }
+
+    private func chooseSlash(_ command: SlashCommand, range: NSRange) {
+        guard let selection = Range(range, in: prompt) else { return }
+        replaceInput(selection, with: command.template)
+        hideSlash = true
+    }
+
+    /// 输入框的命令键：先分给斜杠指令和 @提及，最后分给上箭头找回口令。
+    private func handleCommand(_ command: Selector) -> Bool {
+        if handleSlashCommand(command) { return true }
+        if mentionCommand(command) { return true }
+        return historyCommand(command)
+    }
+
+    /// 输入框为空时 ↑ 找回上一条发过的口令，↓ 回到更新的或清空。
+    /// 只在输入框为空时拦截，多行文本里的 ↑↓ 仍是正常移动光标。
+    private func historyCommand(_ command: Selector) -> Bool {
+        switch command {
+        case #selector(NSResponder.moveUp(_:)):
+            guard prompt.trimmed.isEmpty, !sentHistory.isEmpty else { return false }
+            let index = historyIndex.map { max($0 - 1, 0) } ?? (sentHistory.count - 1)
+            historyIndex = index
+            prompt = sentHistory[index]
+            cursor = NSRange(location: prompt.utf16.count, length: 0)
+            focusRequest += 1
+        case #selector(NSResponder.moveDown(_:)):
+            guard let index = historyIndex else { return false }
+            if index + 1 < sentHistory.count {
+                historyIndex = index + 1
+                prompt = sentHistory[index + 1]
+            } else {
+                historyIndex = nil
+                prompt = ""
+            }
+            cursor = NSRange(location: prompt.utf16.count, length: 0)
+            focusRequest += 1
+        default: return false
+        }
+        return true
+    }
+
+    private func handleSlashCommand(_ command: Selector) -> Bool {
+        guard let slash = activeSlash else { return false }
+        let total = slash.commands.count
+        switch command {
+        case #selector(NSResponder.moveDown(_:)):
+            slashIndex = (slashIndex + 1) % total
+        case #selector(NSResponder.moveUp(_:)):
+            slashIndex = (slashIndex + total - 1) % total
+        case #selector(NSResponder.insertNewline(_:)), #selector(NSResponder.insertTab(_:)):
+            chooseSlash(slash.commands[min(slashIndex, total - 1)], range: slash.range)
+        case #selector(NSResponder.cancelOperation(_:)):
+            hideSlash = true
+        default: return false
+        }
+        return true
+    }
+
     private func mentionSuggestions(_ query: ConversationMentions.Query) -> some View {
         VStack(alignment: .leading, spacing: 3) {
             Text("提及会话后，由当前 AI 理解请求再生成待确认交接")
@@ -857,6 +1099,8 @@ private struct ConversationView: View {
     private func resetSuggestions() {
         hideSuggestions = false
         mentionIndex = 0
+        hideSlash = false
+        slashIndex = 0
     }
 
     private func beginMention() {
@@ -944,15 +1188,26 @@ private struct ConversationView: View {
 
     private func sendPrompt() {
         guard !sendingAttachments, attachmentLoads == 0 else { return }
+        let text = prompt
         if attachmentDrafts.isEmpty {
-            if store.send(prompt, from: role.id) { clearPrompt() }
+            if store.send(prompt, from: role.id) { recordSentPrompt(text); clearPrompt() }
         } else {
             sendingAttachments = true
             if !store.send(prompt, from: role.id, onDelivery: { success in
                 sendingAttachments = false
-                if success { clearPrompt() }
+                if success { recordSentPrompt(text); clearPrompt() }
             }) { sendingAttachments = false }
         }
+    }
+
+    /// 发出去的口令记进本分支的历史（最多 50 条），只记发成功的；
+    /// 输入框为空时按 ↑ 就从这里找回。
+    private func recordSentPrompt(_ text: String) {
+        let trimmed = text.trimmed
+        guard !trimmed.isEmpty else { return }
+        sentHistory.append(trimmed)
+        if sentHistory.count > 50 { sentHistory.removeFirst(sentHistory.count - 50) }
+        historyIndex = nil
     }
 
     private func clearPrompt() {
@@ -1127,6 +1382,11 @@ private struct HandoffPane: View {
     let newCard: () -> Void
     let canCreate: Bool
     @State private var showingHistory = false
+    // 待处理卡片的筛选（Linear 的 F 过滤）：状态药丸 + 接收分支 + 关键字，
+    // 卡多的时候不用一眼一眼翻。
+    @State private var filterStatus: CardFilterStatus = .all
+    @State private var filterTarget: UUID?
+    @State private var filterQuery = ""
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var awaiting: [RelayCard] {
@@ -1135,6 +1395,10 @@ private struct HandoffPane: View {
 
     private var history: [RelayCard] {
         project.historyCards()
+    }
+
+    private var filtering: Bool {
+        filterStatus != .all || filterTarget != nil || !filterQuery.trimmed.isEmpty
     }
 
     var body: some View {
@@ -1161,7 +1425,13 @@ private struct HandoffPane: View {
             )
             .padding(.horizontal, 16)
 
-            let visible = showingHistory ? history : awaiting
+            filterBar
+                .padding(.horizontal, 16)
+                .padding(.top, 10)
+
+            let base = showingHistory ? history : awaiting
+            let visible = CardFilter.apply(cards: base, status: filterStatus, target: filterTarget,
+                                           query: filterQuery, roleName: { project.role($0)?.name })
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 9) {
                     if visible.isEmpty {
@@ -1169,7 +1439,7 @@ private struct HandoffPane: View {
                             Image(systemName: showingHistory ? "tray" : "checkmark.circle")
                                 .font(.system(size: 22, weight: .light))
                                 .accessibilityHidden(true)
-                            Text(showingHistory ? "暂无交接记录" : "暂无待处理交接")
+                            Text(filtering ? "没有符合筛选的交接" : (showingHistory ? "暂无交接记录" : "暂无待处理交接"))
                                 .font(.system(size: 12, weight: .medium))
                         }
                         .foregroundStyle(RelayPalette.muted)
@@ -1189,6 +1459,63 @@ private struct HandoffPane: View {
         }
         .frame(maxHeight: .infinity, alignment: .topLeading)
         .background(RelayPalette.paper)
+    }
+
+    /// 筛选条：状态药丸（选中是实心墨色药丸，Grokbot 的单色点缀思路）、
+    /// 接收分支菜单、关键字搜索。只筛当前在看的待处理或记录，不跨页。
+    private var filterBar: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                ForEach(CardFilterStatus.allCases, id: \.self) { status in
+                    Button { filterStatus = status } label: {
+                        Text(status.title)
+                            .font(.system(size: 11, weight: .medium))
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 4)
+                            .background(filterStatus == status ? RelayPalette.ink : RelayPalette.pane, in: Capsule())
+                            .foregroundStyle(filterStatus == status ? RelayPalette.paper : RelayPalette.ink)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("只看\(status.title)的交接")
+                }
+                Spacer()
+                Menu {
+                    Button("全部接收方") { filterTarget = nil }
+                    ForEach(project.roles, id: \.id) { role in
+                        Button(role.name) { filterTarget = role.id }
+                    }
+                } label: {
+                    HStack(spacing: 3) {
+                        Text(filterTarget.flatMap { project.role($0)?.name } ?? "全部接收方")
+                        Image(systemName: "chevron.up.chevron.down")
+                            .font(.system(size: 9, weight: .medium))
+                    }
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(RelayPalette.muted)
+                }
+                .menuStyle(.borderlessButton)
+            }
+            HStack(spacing: 6) {
+                Image(systemName: "magnifyingglass")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(RelayPalette.muted)
+                    .accessibilityHidden(true)
+                TextField("按标题、口令或分支搜…", text: $filterQuery)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 12))
+                if !filterQuery.isEmpty {
+                    Button { filterQuery = "" } label: {
+                        Label("清空搜索", systemImage: "xmark.circle.fill").labelStyle(.iconOnly)
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(RelayPalette.muted)
+                }
+            }
+            .padding(.horizontal, 9)
+            .padding(.vertical, 5)
+            .background(RelayPalette.pane, in: Capsule())
+            .overlay { Capsule().strokeBorder(RelayPalette.line).allowsHitTesting(false) }
+        }
     }
 
     private func cardRow(_ card: RelayCard) -> some View {
@@ -1230,14 +1557,14 @@ private struct HandoffPane: View {
                 }
             }
             .multilineTextAlignment(.leading)
-            .padding(13)
+            .padding(16)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(needsApproval ? RelayPalette.accentWash.opacity(0.6) : RelayPalette.pane,
-                        in: RoundedRectangle(cornerRadius: 15))
+                        in: RoundedRectangle(cornerRadius: 18))
         }
         .buttonStyle(RelayRowStyle())
         .overlay {
-            RoundedRectangle(cornerRadius: 15)
+            RoundedRectangle(cornerRadius: 18)
                 .strokeBorder(needsApproval ? RelayPalette.accent.opacity(0.25) : RelayPalette.line)
                 .allowsHitTesting(false)
         }

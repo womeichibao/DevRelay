@@ -17,6 +17,8 @@ final class RelayStore {
     /// 各分支最近一次普通对话的口令（不含任务卡派单和 @提及交接）：用于“重新生成”，
     /// 只记内存，不进磁盘。派单/交接轮次不记，避免重新生成时重复派单或重复建卡。
     private var lastPrompt: [UUID: String] = [:]
+    /// ⌘K 快速切换面板是否打开：由应用菜单的快捷键和侧边栏按钮共同控制。
+    var showQuickSwitcher = false
     /// 轮次代次：每次 startTurn 和轮次结束时各加一；流式进度只接受当前代次的更新，
     /// 这样上一轮迟到的进度不会在轮次结束后又把 streamingText 写回来。
     private var turnEpoch: [UUID: Int] = [:]

@@ -38,7 +38,12 @@ struct WorkflowTests {
         try tests.awaitingCardsAreOldestFirst()
         try await tests.retryAfterFailedTurn()
         try tests.dataBackupKeepsPreviousSave()
-        print("工作流、模型、项目设置、附件与 Markdown 33 项检查通过。")
+        try tests.conversationSearchFindsMatches()
+        try tests.slashCommandsMatchAndExpand()
+        try tests.cardFilterAppliesStatusTargetQuery()
+        try tests.conversationExportMarkdown()
+        try tests.quickSwitchFiltersAndSorts()
+        print("工作流、模型、项目设置、附件与 Markdown 38 项检查通过。")
     }
 
     func routesApprovedTaskAndResult() async throws {
@@ -1005,6 +1010,99 @@ struct WorkflowTests {
         try check(!ConversationScroll.isNearBottom(endMaxY: 1200, viewportHeight: 700))
         try check(ConversationScroll.isNearBottom(endMaxY: 820, viewportHeight: 700, threshold: 120))
         try check(!ConversationScroll.isNearBottom(endMaxY: 821, viewportHeight: 700, threshold: 120))
+    }
+
+    func conversationSearchFindsMatches() throws {
+        // 对话内搜索：按文本找，忽略大小写，空查询不返回；上下标越过边界回到另一头。
+        let messages = [
+            RelayMessage(isUser: true, text: "请实现登录表单"),
+            RelayMessage(isUser: false, text: "登录表单已实现，支持键盘提交。"),
+            RelayMessage(isUser: true, text: "再核对退款规则"),
+            RelayMessage(isUser: false, text: "退款规则已核对。"),
+        ]
+        let found = ConversationSearch.matches(in: messages, query: "登录", text: \.text)
+        try check(found.count == 2)
+        try check(found[0].text == "请实现登录表单")
+        try check(ConversationSearch.matches(in: messages, query: "LOGIN", text: \.text).isEmpty)
+        try check(ConversationSearch.matches(in: messages, query: "  ", text: \.text).isEmpty)
+        try check(ConversationSearch.nextIndex(current: 1, count: 2) == 0)
+        try check(ConversationSearch.previousIndex(current: 0, count: 2) == 1)
+        try check(ConversationSearch.nextIndex(current: 0, count: 0) == 0)
+    }
+
+    func slashCommandsMatchAndExpand() throws {
+        // 斜杠指令：行首或空白后的 / 才唤出，单词里的 / 不算；前缀匹配优先。
+        let atStart = try require(SlashCommands.query(in: "/派", at: NSRange(location: 2, length: 0)))
+        try check(atStart.query == "派")
+        let afterSpace = try require(SlashCommands.query(in: "请 /派", at: NSRange(location: 4, length: 0)))
+        try check(afterSpace.query == "派")
+        try check(SlashCommands.query(in: "abc/派", at: NSRange(location: 5, length: 0)) == nil)
+        try check(SlashCommands.query(in: "/派 单", at: NSRange(location: 4, length: 0)) == nil)
+        try check(SlashCommands.matching("").count == 5)
+        try check(SlashCommands.matching("派").map(\.id) == ["assign"])
+        try check(SlashCommands.matching("复").map(\.id) == ["review"])
+        let assign = try require(SlashCommands.all.first { $0.id == "assign" })
+        try check(assign.template.contains("任务卡"))
+    }
+
+    func cardFilterAppliesStatusTargetQuery() throws {
+        // 卡片筛选：状态、接收分支、关键字三者叠加；关键字查标题、口令、来源或接收分支名。
+        var project = RelayProject(name: "示例", directory: "/tmp")
+        let business = try require(project.business)
+        let developer = try require(project.roles.first { $0.kind == .developer })
+        let tester = try require(project.roles.first { $0.kind == .tester })
+        project.cards = [
+            RelayCard(source: business.id, target: developer.id, title: "落地登录", brief: "实现登录表单"),
+            RelayCard(source: business.id, target: developer.id, title: "修 Bug", brief: "回归", status: .sent),
+            RelayCard(source: business.id, target: tester.id, title: "核对", brief: "登录流程"),
+            RelayCard(source: business.id, target: developer.id, title: "失败的卡", brief: "超时", status: .failed),
+        ]
+        let name = { (id: UUID) in project.role(id)?.name }
+        let pending = CardFilter.apply(cards: project.cards, status: .pending, target: nil, query: "", roleName: name)
+        try check(pending.map(\.title) == ["落地登录", "核对"])
+        let toDeveloper = CardFilter.apply(cards: project.cards, status: .all, target: developer.id, query: "", roleName: name)
+        try check(toDeveloper.map(\.title) == ["落地登录", "修 Bug", "失败的卡"])
+        let failed = CardFilter.apply(cards: project.cards, status: .failed, target: nil, query: "", roleName: name)
+        try check(failed.map(\.title) == ["失败的卡"])
+        let byKeyword = CardFilter.apply(cards: project.cards, status: .all, target: nil, query: "登录", roleName: name)
+        try check(byKeyword.map(\.title) == ["落地登录", "核对"])
+        let byRole = CardFilter.apply(cards: project.cards, status: .all, target: nil, query: "测试", roleName: name)
+        try check(byRole.map(\.title) == ["核对"])
+    }
+
+    func conversationExportMarkdown() throws {
+        // 导出 Markdown：项目名、分支名、模型打头，用户与 AI 按顺序排，附件列名字，思路附在回复后。
+        let project = RelayProject(name: "示例", directory: "/tmp")
+        let role = try require(project.business)
+        let messages = [
+            RelayMessage(isUser: true, text: "核对退款规则"),
+            RelayMessage(isUser: false, text: "已核对。", attachments: [RelayAttachment(name: "截图.png", isImage: true)],
+                         activity: ["思路：读了退款代码"]),
+        ]
+        let markdown = ConversationExport.markdown(projectName: project.name, role: role,
+                                                   messages: messages, displayText: \.text)
+        try check(markdown.hasPrefix("# 示例 — 主业务\n\n模型：Codex\n"))
+        try check(markdown.contains("## 用户\n\n核对退款规则"))
+        try check(markdown.contains("## 主业务\n\n已核对。"))
+        try check(markdown.contains("- 附件：截图.png"))
+        try check(markdown.contains("思路与工具调用：\n- 思路：读了退款代码"))
+        try check(markdown.hasSuffix("\n") && !markdown.hasSuffix("\n\n"))
+    }
+
+    func quickSwitchFiltersAndSorts() throws {
+        // ⌘K 快速切换：按名字、项目名或模型名过滤；空查询返回全部，归档的沉底。
+        let projectID = UUID()
+        let items = [
+            QuickSwitchItem(id: UUID(), name: "开发", project: "示例", projectID: projectID, model: "gpt-5", pending: 2, archived: false),
+            QuickSwitchItem(id: UUID(), name: "测试", project: "示例", projectID: projectID, model: "claude", pending: 0, archived: false),
+            QuickSwitchItem(id: UUID(), name: "主业务", project: "示例", projectID: projectID, model: "gpt-5", pending: 0, archived: true),
+        ]
+        let all = QuickSwitch.filter(items, query: "")
+        try check(all.count == 3)
+        try check(all.last?.name == "主业务")
+        try check(QuickSwitch.filter(items, query: "claude").map(\.name) == ["测试"])
+        try check(QuickSwitch.filter(items, query: "示例").count == 3)
+        try check(QuickSwitch.filter(items, query: "不存在").isEmpty)
     }
 
     private func fixture() throws -> URL {
