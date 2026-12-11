@@ -1204,6 +1204,22 @@ final class RelayStore {
         }
     }
 
+    /// 清空轮次耗时统计与最近轮次记录：统计攒久了全是旧数据，换了模型、
+    /// 换了做法后想从干净的基线重新算，不用等旧记录一条条被顶掉；只记
+    /// 内存的“上一轮用时 / 失败原因”一起清掉，对话里不留旧数。
+    /// 清掉的记录跑过的轮次不会再回来，但之后跑的新轮次照常记。
+    func clearTurnHistory(for roleID: UUID) {
+        guard let project else { return }
+        lastTurnDuration[roleID] = nil
+        lastTurnError[roleID] = nil
+        _ = update(project.id) { current in
+            guard var bound = current.role(roleID) else { return }
+            bound.turnStats = nil
+            bound.recentTurns = []
+            current.roles.replaceByID(bound)
+        }
+    }
+
     private nonisolated static func runAgent(role: RelayRole, directory: String, prompt: String,
                                              files: [RelayInputFile], context: TurnContext) async throws -> AgentReply {
         // 用子任务而不是 Task.detached：取消会沿任务树传进来，适配器里的同步等待
