@@ -182,14 +182,15 @@ final class RelayStore {
         project.roles.replaceByID(role)
     }
 
-    func addProject(name: String, directory: String) {
+    func addProject(name: String, directory: String, note: String = "") {
         guard let path = validDirectory(directory) else { return }
         if let existing = data.projects.first(where: { $0.directory == path }) {
             selectProject(existing.id)
             return
         }
         let name = name.trimmed
-        let project = RelayProject(name: name.isEmpty ? URL(fileURLWithPath: path).lastPathComponent : name, directory: path)
+        let project = RelayProject(name: name.isEmpty ? URL(fileURLWithPath: path).lastPathComponent : name,
+                                   directory: path, note: note.trimmed)
         var next = data
         next.projects.append(project)
         next.lastProject = project.id
@@ -198,7 +199,7 @@ final class RelayStore {
         selectedRoleID = project.business?.id
     }
 
-    func saveProject(_ id: UUID, name: String, directory: String) -> Bool {
+    func saveProject(_ id: UUID, name: String, directory: String, note: String = "") -> Bool {
         guard let project = data.projects.first(where: { $0.id == id }),
               let path = validDirectory(directory) else { return false }
         if path != project.directory, project.roles.contains(where: { isRunning($0.id) }) {
@@ -212,6 +213,7 @@ final class RelayStore {
         return update(id) {
             $0.name = name.trimmed.isEmpty ? URL(fileURLWithPath: path).lastPathComponent : name.trimmed
             $0.directory = path
+            $0.note = note.trimmed
         }
     }
 

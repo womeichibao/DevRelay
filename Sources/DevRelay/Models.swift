@@ -57,16 +57,20 @@ struct RelayProject: Codable, Identifiable, Sendable {
     var roles: [RelayRole] = RoleKind.allCases.filter { $0 != .requirement && $0 != .fixer }
         .map { RelayRole(kind: $0) }
     var cards: [RelayCard] = []
+    /// 一句话说明这个项目是干嘛的（Linear / Notion 的项目说明思路）：侧边栏直接显示，
+    /// 项目多了不用点进去才知道它是哪个。旧数据没有该字段时为空。
+    var note = ""
 
     /// 合成 Codable 解码时非可选字段缺键会直接抛错（即使声明里有默认值），
     /// 所以这里手写解码：缺的字段按默认值补，旧数据升级时不会整份读坏。
     /// 注意：加了 init(from:) 后合成的 memberwise 初始化就没了，这里把它补回来。
-    init(id: UUID = UUID(), name: String, directory: String,
+    init(id: UUID = UUID(), name: String, directory: String, note: String = "",
          roles: [RelayRole] = RoleKind.allCases.filter { $0 != .requirement && $0 != .fixer }.map { RelayRole(kind: $0) },
          cards: [RelayCard] = []) {
         self.id = id
         self.name = name
         self.directory = directory
+        self.note = note
         self.roles = roles
         self.cards = cards
     }
@@ -76,6 +80,7 @@ struct RelayProject: Codable, Identifiable, Sendable {
         id = try c.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
         name = try c.decode(String.self, forKey: .name)
         directory = try c.decode(String.self, forKey: .directory)
+        note = try c.decodeIfPresent(String.self, forKey: .note) ?? ""
         roles = try c.decodeIfPresent([RelayRole].self, forKey: .roles) ?? []
         cards = try c.decodeIfPresent([RelayCard].self, forKey: .cards) ?? []
     }
@@ -177,12 +182,16 @@ struct RelayMessage: Codable, Identifiable, Sendable {
     var nativeID: String?
     /// 收藏（Slack / ChatGPT 的星标）：好回复留着以后找；旧数据没有该字段时为 false。
     var starred = false
+    /// 消息发出 / 收到时的时间（Slack / Telegram 的时间线思路）：对话按天分组、
+    /// 每条消息带时间，翻长对话时知道这句话是哪天几点说的；旧数据没有该字段
+    /// 时按解码时的时间算，归到“今天”那组，不编造具体时间。
+    var created = Date()
 
     /// 同 RelayProject：手写解码，starred 等后加字段缺键时按默认值补。
     /// 加了 init(from:) 后合成的 memberwise 初始化就没了，这里把它补回来。
     init(id: UUID = UUID(), isUser: Bool, text: String, handoffCardIDs: [UUID]? = nil,
          attachments: [RelayAttachment]? = nil, activity: [String]? = nil,
-         nativeID: String? = nil, starred: Bool = false) {
+         nativeID: String? = nil, starred: Bool = false, created: Date = Date()) {
         self.id = id
         self.isUser = isUser
         self.text = text
@@ -191,6 +200,7 @@ struct RelayMessage: Codable, Identifiable, Sendable {
         self.activity = activity
         self.nativeID = nativeID
         self.starred = starred
+        self.created = created
     }
 
     init(from decoder: Decoder) throws {
@@ -203,6 +213,7 @@ struct RelayMessage: Codable, Identifiable, Sendable {
         activity = try c.decodeIfPresent([String].self, forKey: .activity)
         nativeID = try c.decodeIfPresent(String.self, forKey: .nativeID)
         starred = try c.decodeIfPresent(Bool.self, forKey: .starred) ?? false
+        created = try c.decodeIfPresent(Date.self, forKey: .created) ?? Date()
     }
 }
 
@@ -507,6 +518,14 @@ enum RelayTime {
         if seconds < 60 { return "\(seconds) 秒" }
         if seconds < 3600 { return "\(seconds / 60) 分 \(String(format: "%02d", seconds % 60)) 秒" }
         return "\(seconds / 3600) 小时 \(seconds % 3600 / 60) 分"
+    }
+
+    /// 消息上的时刻：只显示时和分，如 14:32，日期由按天分组的分隔线承担。
+    static func clockString(from date: Date) -> String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "zh_CN")
+        formatter.dateFormat = "HH:mm"
+        return formatter.string(from: date)
     }
 }
 
