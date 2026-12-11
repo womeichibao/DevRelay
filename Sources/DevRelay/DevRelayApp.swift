@@ -5,6 +5,9 @@ import UniformTypeIdentifiers
 @main
 struct DevRelayApp: App {
     @State private var store = RelayStore()
+    // 外观偏好（ChatGPT / Linear / VS Code 的外观设置思路）：默认跟随系统，
+    // 浅色/深色存在 UserDefaults，重启后还在。
+    @State private var appearance = AppearancePreference.load()
 
     var body: some Scene {
         Window("DevRelay", id: "workspace") {
@@ -12,6 +15,7 @@ struct DevRelayApp: App {
                 .frame(minWidth: 940, minHeight: 600)
                 .tint(RelayPalette.ink)
                 .background(RelayPalette.paper)
+                .preferredColorScheme(appearance.colorScheme)
         }
         .defaultSize(width: 1220, height: 780)
         .commands {
@@ -38,6 +42,15 @@ struct DevRelayApp: App {
                     .disabled(store.data.projects.count < 2)
             }
             CommandMenu("显示") {
+                // 外观切换（ChatGPT / Linear / VS Code 的外观设置思路）：默认跟随系统，
+                // 白天用浅色、晚上切深色，不用去系统设置里改；调色板本来就是深浅两套色。
+                Picker("外观", selection: $appearance) {
+                    ForEach(AppearancePreference.allCases) { option in
+                        Text(option.title).tag(option)
+                    }
+                }
+                .onChange(of: appearance) { _, value in AppearancePreference.save(value) }
+                Divider()
                 // 隐藏/显示左侧边栏（VS Code / Slack 的侧边栏开关）：14 英寸屏幕上
                 // 对话区窄了就把侧边栏藏起来专心看对话，⌘K、⌘⌥←/→ 还能切项目；
                 // 偏好存在 UserDefaults。
