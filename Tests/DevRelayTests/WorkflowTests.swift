@@ -888,8 +888,9 @@ struct WorkflowTests {
 
     func codexHistoryKeepsOnlyRecentMessages() throws {
         // Codex 历史只保留最近 100 条（和 Claude 一致），长会话不会把几百条全塞进界面。
+        // 轮次按 API 的倒序（sortDirection=desc）传入，解析后按时间正序输出，保留最近 100 条。
         var turns: [CodexObject] = []
-        for index in 1...60 {
+        for index in (1...60).reversed() {
             turns.append([
                 "id": "turn-\(index)",
                 "items": [
