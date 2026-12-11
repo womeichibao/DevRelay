@@ -15,7 +15,7 @@ struct QuickSwitcherSheet: View {
                 QuickSwitchItem(
                     id: role.id, name: role.name, project: project.name, projectID: project.id,
                     model: role.model.isEmpty ? role.provider.title : role.model,
-                    pending: store.data.pendingCardCount(for: role.id), archived: role.archived
+                    pending: project.pendingCardCount(for: role.id), archived: role.archived
                 )
             }
         }
