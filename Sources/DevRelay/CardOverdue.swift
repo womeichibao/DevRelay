@@ -19,4 +19,12 @@ enum CardOverdue {
         let days = max(1, Int(now.timeIntervalSince(oldest.created) / threshold))
         return "\(list.count) 张待确认卡已放超过 1 天，最老的一张已等 \(days) 天"
     }
+
+    /// 某个分支名下最老一张超期待确认卡等了几天：侧边栏分支行上写一句，
+    /// 不用点进交接列表就知道这支分支有卡被漏了；没有超期时为 nil。
+    static func oldestDays(for roleID: UUID, in cards: [RelayCard], now: Date = Date()) -> Int? {
+        let list = overdue(cards: cards.filter { $0.target == roleID }, now: now)
+        guard let oldest = list.min(by: { $0.created < $1.created }) else { return nil }
+        return max(1, Int(now.timeIntervalSince(oldest.created) / threshold))
+    }
 }
