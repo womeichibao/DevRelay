@@ -44,6 +44,13 @@ enum BranchAttachments {
         return entries.filter { $0.attachment.name.localizedCaseInsensitiveContains(query) }
     }
 
+    /// 附件所在消息的 id：条目只记了第几条消息，按下标取 id，越界返回 nil；
+    /// 附件一览的“定位到消息”靠它跳回对话。
+    static func messageID(of entry: BranchAttachmentEntry, in messages: [RelayMessage]) -> UUID? {
+        guard entry.messageIndex >= 0, entry.messageIndex < messages.count else { return nil }
+        return messages[entry.messageIndex].id
+    }
+
     /// 按消息顺序收集全部附件：同一条消息多个附件按原顺序排，
     /// 没有正文的消息用“用户消息”/“AI 回复”当摘要。
     static func collect(from messages: [RelayMessage]) -> [BranchAttachmentEntry] {
