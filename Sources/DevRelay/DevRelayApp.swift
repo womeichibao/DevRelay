@@ -17,9 +17,17 @@ struct DevRelayApp: App {
             CommandMenu("前往") {
                 Button("快速切换分支…") { store.showQuickSwitcher = true }
                     .keyboardShortcut("k", modifiers: .command)
+                Divider()
+                Button("上一个项目") { store.selectAdjacentProject(step: -1) }
+                    .keyboardShortcut(.leftArrow, modifiers: [.command, .option])
+                    .disabled(store.data.projects.count < 2)
+                Button("下一个项目") { store.selectAdjacentProject(step: 1) }
+                    .keyboardShortcut(.rightArrow, modifiers: [.command, .option])
+                    .disabled(store.data.projects.count < 2)
             }
             CommandMenu("帮助") {
                 Button("快捷键一览…") { store.showShortcuts = true }
+                Button("诊断日志…") { store.showDiagnostics = true }
             }
         }
     }
