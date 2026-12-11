@@ -64,6 +64,69 @@ func copyMessageText(_ source: String) -> Bool {
     return clipboard.setString(source, forType: .string)
 }
 
+/// 代码块（ChatGPT / GitHub 的思路）：AI 贴了一段代码，不用全选再复制，
+/// 右上角点一下整段进剪贴板；语言名还在左上角，复制后变“已复制”两秒。
+private struct CodeBlockView: View {
+    let block: MessageMarkdown.Block
+    let language: String?
+    let inverted: Bool
+    @State private var copied = false
+    @State private var copyCount = 0
+
+    private var foreground: Color { inverted ? RelayPalette.paper : RelayPalette.ink }
+    private var surface: Color { inverted ? foreground.opacity(0.12) : RelayPalette.pane }
+    private var border: Color { inverted ? foreground.opacity(0.24) : RelayPalette.line }
+
+    private var source: String {
+        let raw = String(block.text.characters)
+        return raw.last == "\n" ? String(raw.dropLast()) : raw
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 8) {
+                if let name = language?.split(whereSeparator: \.isWhitespace).first {
+                    Text(name)
+                        .font(.system(size: 11, weight: .medium, design: .monospaced))
+                        .foregroundStyle(inverted ? foreground : RelayPalette.muted)
+                }
+                Spacer(minLength: 0)
+                Button { copy() } label: {
+                    Label(copied ? "已复制" : "复制代码",
+                          systemImage: copied ? "checkmark" : "doc.on.doc")
+                        .font(.system(size: 11, weight: .medium))
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(copied ? RelayPalette.sent : (inverted ? foreground : RelayPalette.muted))
+                .help("复制整段代码")
+                .accessibilityLabel(copied ? "已复制代码" : "复制代码")
+                .task(id: copyCount) {
+                    guard copied, (try? await Task.sleep(for: .seconds(2))) != nil, !Task.isCancelled else { return }
+                    copied = false
+                }
+            }
+            .padding(.horizontal, 11)
+            .padding(.vertical, 6)
+            Rectangle().fill(border).frame(height: 1)
+            ScrollView(.horizontal) {
+                Text(verbatim: source)
+                    .font(.system(size: 12, design: .monospaced))
+                    .foregroundStyle(foreground)
+                    .lineSpacing(3)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .padding(11)
+            }
+        }
+        .background(surface, in: RoundedRectangle(cornerRadius: 9))
+        .overlay { RoundedRectangle(cornerRadius: 9).strokeBorder(border).allowsHitTesting(false) }
+    }
+
+    private func copy() {
+        copied = copyMessageText(source)
+        if copied { copyCount += 1 }
+    }
+}
+
 private struct MarkdownBlocks: View {
     let blocks: [MessageMarkdown.Block]
     let inverted: Bool
@@ -101,7 +164,7 @@ private struct MarkdownBlocks: View {
                     .frame(width: 3)
             }
         case .codeBlock(let language):
-            code(block, language: language)
+            CodeBlockView(block: block, language: language, inverted: inverted)
         case .table(let columns):
             table(block, columns: columns)
         case .thematicBreak:
@@ -163,31 +226,6 @@ private struct MarkdownBlocks: View {
                 }
             }
         }
-    }
-
-    private func code(_ block: MessageMarkdown.Block, language: String?) -> some View {
-        let raw = String(block.text.characters)
-        let source = raw.last == "\n" ? String(raw.dropLast()) : raw
-        return VStack(alignment: .leading, spacing: 0) {
-            if let name = language?.split(whereSeparator: \.isWhitespace).first {
-                Text(name)
-                    .font(.system(size: 11, weight: .medium, design: .monospaced))
-                    .foregroundStyle(inverted ? foreground : RelayPalette.muted)
-                    .padding(.horizontal, 11)
-                    .padding(.vertical, 6)
-                Rectangle().fill(border).frame(height: 1)
-            }
-            ScrollView(.horizontal) {
-                Text(verbatim: source)
-                    .font(.system(size: 12, design: .monospaced))
-                    .foregroundStyle(foreground)
-                    .lineSpacing(3)
-                    .fixedSize(horizontal: true, vertical: false)
-                    .padding(11)
-            }
-        }
-        .background(surface, in: RoundedRectangle(cornerRadius: 9))
-        .overlay { RoundedRectangle(cornerRadius: 9).strokeBorder(border).allowsHitTesting(false) }
     }
 
     private func table(_ block: MessageMarkdown.Block, columns: [PresentationIntent.TableColumn]) -> some View {
