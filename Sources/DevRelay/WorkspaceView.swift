@@ -41,7 +41,10 @@ struct WorkspaceView: View {
     @State private var gitBranch: String?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    var body: some View {
+    // body 链太长编译器类型推断超时（第十七轮新增的 onChange 后报
+    // unable to type-check in reasonable time）：把主内容抽成单独的
+    // workspaceContent，body 只留 sheet / onChange / alert 一层。
+    private var workspaceContent: some View {
         HStack(spacing: 0) {
             sidebar.frame(width: 224)
                 .task(id: store.project?.directory) {
@@ -87,6 +90,10 @@ struct WorkspaceView: View {
         // 应用不在前台时也不会漏掉要审的卡；总数变了就跟着更新。
         .onAppear { updateDockBadge() }
         .onChange(of: totalPending) { _, _ in updateDockBadge() }
+    }
+
+    var body: some View {
+        workspaceContent
         .sheet(item: $sheet) { action in
             switch action {
             case .project:
