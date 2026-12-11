@@ -167,7 +167,12 @@ struct WorkflowTests {
         try tests.modelMenuSwitchModelUpdatesRole()
         try tests.clearAttachmentsRemovesAllDrafts()
         try await tests.quickActionCancelFailedCard()
-        print("工作流、模型、项目设置、附件与 Markdown 159 项检查通过。")
+        try tests.messageModelDecodesFromOldData()
+        try await tests.finishedTurnStampsReplyModel()
+        try tests.roleLastMessageAgoText()
+        try tests.globalSearchSortsNewestFirst()
+        try tests.claudeSessionsCarryLastActive()
+        print("工作流、模型、项目设置、附件与 Markdown 167 项检查通过。")
     }
 
     func routesApprovedTaskAndResult() async throws {
@@ -929,6 +934,36 @@ struct WorkflowTests {
         try check(!messages[1].isUser && messages[1].nativeID == "item-a9")
     }
 
+    func messageModelDecodesFromOldData() throws {
+        // 旧数据没有 model 字段：解码为 nil，不显示、不编造；有 model 时照常读出来。
+        let old = "{\"isUser\":false,\"text\":\"已核对。\"}".data(using: .utf8)!
+        try check(JSONDecoder().decode(RelayMessage.self, from: old).model == nil)
+        let stamped = "{\"isUser\":false,\"text\":\"已核对。\",\"model\":\"gpt-5\"}".data(using: .utf8)!
+        try check(JSONDecoder().decode(RelayMessage.self, from: stamped).model == "gpt-5")
+    }
+
+    func finishedTurnStampsReplyModel() async throws {
+        // 轮次结束时 AI 回复记下回答模型；用户消息不记模型。
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = RelayStore(dataURL: directory.appending(path: "local.json")) { _, _, _, _, _ in
+            AgentReply(text: "已核对。")
+        }
+        store.addProject(name: "示例", directory: directory.path)
+        var business = try require(store.project?.business)
+        business.model = "gpt-5"
+        // 新建 store 的模型目录是空的，先把 gpt-5 登记进去，不然 saveRole
+        // 改模型时会被 resolvedRole 拦下。
+        try store.saveNativeModels(["gpt-5"], for: .codex)
+        try check(store.saveRole(business))
+        try check(store.send("核对退款规则"))
+        try await waitForTurns(store)
+        let messages = try require(store.role?.messages)
+        try check(messages.count == 2)
+        try check(messages[0].model == nil)
+        try check(messages[1].model == "gpt-5")
+    }
+
     func cancelThenSendAgain() async throws {
         let directory = try fixture()
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -978,6 +1013,37 @@ struct WorkflowTests {
         try check(CompatibleAdapter.parseSSELine(lines[3]).content == nil)
         try check(CompatibleAdapter.parseSSELine(lines[4]).content == nil)
         try check(CompatibleAdapter.parseSSELine(lines[5]).done)
+    }
+
+    func claudeSessionsCarryLastActive() throws {
+        // 会话选择器显示最后活动时间：Claude transcript 文件的修改时间
+        // 要透传到 SessionChoice，列表按最近活动排在前面。
+        let config = try fixture()
+        let directory = try fixture()
+        defer {
+            try? FileManager.default.removeItem(at: config)
+            try? FileManager.default.removeItem(at: directory)
+            unsetenv("CLAUDE_CONFIG_DIR")
+        }
+        let projects = config.appending(path: "projects/proj", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: projects, withIntermediateDirectories: true)
+        let oldID = UUID().uuidString.lowercased()
+        let newID = UUID().uuidString.lowercased()
+        let oldURL = projects.appending(path: oldID + ".jsonl")
+        let newURL = projects.appending(path: newID + ".jsonl")
+        let line = "{\"type\":\"user\",\"uuid\":\"\(UUID().uuidString)\",\"cwd\":\"\(directory.path)\",\"message\":{\"content\":\"你好\"}}"
+        try line.write(to: oldURL, atomically: true, encoding: .utf8)
+        try line.write(to: newURL, atomically: true, encoding: .utf8)
+        let now = Date()
+        try FileManager.default.setAttributes([.modificationDate: now.addingTimeInterval(-3600)],
+                                              ofItemAtPath: oldURL.path)
+        try FileManager.default.setAttributes([.modificationDate: now], ofItemAtPath: newURL.path)
+        setenv("CLAUDE_CONFIG_DIR", config.path, 1)
+        let sessions = try ClaudeAdapter.sessions(directory: directory.path)
+        try check(sessions.map(\.id) == [newID, oldID])
+        try check(sessions[0].lastActive != nil)
+        try check(sessions[1].lastActive != nil)
+        try check(sessions[0].lastActive ?? .distantPast > sessions[1].lastActive ?? .distantPast)
     }
 
     func pendingCardCountsPerRole() throws {
@@ -1281,6 +1347,15 @@ struct WorkflowTests {
         try check(RelayTime.agoString(from: now.addingTimeInterval(-7200), now: now) == "2小时前")
         try check(RelayTime.agoString(from: now.addingTimeInterval(-86400 * 3), now: now) == "3天前")
         try check(RelayTime.agoString(from: now.addingTimeInterval(60), now: now) == "刚刚")
+    }
+
+    func roleLastMessageAgoText() throws {
+        // 侧边栏最后消息时间：没有消息时不显示；有消息时写最后一条是多久前。
+        var role = RelayRole(kind: .developer)
+        try check(RoleStatus.lastMessageAgo(for: role) == nil)
+        let now = Date()
+        role.messages.append(RelayMessage(isUser: false, text: "已核对。", created: now.addingTimeInterval(-120)))
+        try check(RoleStatus.lastMessageAgo(for: role, now: now) == "最后消息 · 2分钟前")
     }
 
     func scrollStaysPutWhenScrolledUp() throws {
@@ -3346,6 +3421,52 @@ struct WorkflowTests {
         try check(cross.last?.projectName == "另一项目")
     }
 
+    func globalSearchSortsNewestFirst() throws {
+        // 全局搜索排序：默认按分支顺序；最新优先时按时间倒序，同一时间的
+        // 命中保持原来的分支顺序；消息、交接卡、附件三类命中都一样。
+        var project = RelayProject(name: "示例", directory: "/tmp")
+        let business = try require(project.business)
+        let developer = try require(project.roles.first { $0.kind == .developer })
+        let old = Date(timeIntervalSince1970: 1_000)
+        let mid = Date(timeIntervalSince1970: 2_000)
+        let new = Date(timeIntervalSince1970: 3_000)
+        // 主业务旧、开发新：分支顺序和时间顺序正好反过来，才能验出区别。
+        addMessage("登录旧", to: business.id, in: &project, created: old)
+        addMessage("登录新", to: developer.id, in: &project, isUser: false, created: new)
+        addMessage("登录中", to: developer.id, in: &project, isUser: false, created: mid)
+        let hits = GlobalSearch.search(in: project, query: "登录")
+        try check(hits.map(\.message.text) == ["登录旧", "登录新", "登录中"])
+        try check(GlobalSearch.sorted(hits, by: .branchOrder).map(\.message.text)
+                  == ["登录旧", "登录新", "登录中"])
+        try check(GlobalSearch.sorted(hits, by: .newestFirst).map(\.message.text)
+                  == ["登录新", "登录中", "登录旧"])
+        // 同一时间：保持原来的分支顺序。
+        var tie = RelayProject(name: "同时间", directory: "/tmp")
+        let tieBusiness = try require(tie.business)
+        let tieDeveloper = try require(tie.roles.first { $0.kind == .developer })
+        addMessage("登录甲", to: tieBusiness.id, in: &tie, created: new)
+        addMessage("登录乙", to: tieDeveloper.id, in: &tie, isUser: false, created: new)
+        let tieHits = GlobalSearch.search(in: tie, query: "登录")
+        try check(GlobalSearch.sorted(tieHits, by: .newestFirst).map(\.message.text)
+                  == ["登录甲", "登录乙"])
+        // 交接卡和附件也按各自的时间排。
+        project.cards.append(RelayCard(source: business.id, target: developer.id,
+                                       title: "登录旧卡", brief: "登录", created: old))
+        project.cards.append(RelayCard(source: business.id, target: developer.id,
+                                       title: "登录新卡", brief: "登录", created: new))
+        let cardHits = GlobalSearch.searchCards(in: project, query: "登录")
+        try check(cardHits.map(\.card.title) == ["登录旧卡", "登录新卡"])
+        try check(GlobalSearch.sorted(cardHits, by: .newestFirst).map(\.card.title)
+                  == ["登录新卡", "登录旧卡"])
+        addMessageWithAttachment("旧附件", name: "登录旧.pdf", to: business.id, in: &project, created: old)
+        addMessageWithAttachment("新附件", name: "登录新.pdf", to: developer.id, in: &project,
+                                 isUser: false, created: new)
+        let attachmentHits = GlobalSearch.searchAttachments(in: project, query: "登录")
+        try check(attachmentHits.map(\.attachment.name) == ["登录旧.pdf", "登录新.pdf"])
+        try check(GlobalSearch.sorted(attachmentHits, by: .newestFirst).map(\.attachment.name)
+                  == ["登录新.pdf", "登录旧.pdf"])
+    }
+
     func conversationExportProjectMarkdown() throws {
         // 导出整个项目：项目名、工作目录打头，全部支按分支分节；
         // 用户消息去掉 “[DevRelay 角色]” 前缀只留真正请求，AI 回复
@@ -3375,17 +3496,20 @@ struct WorkflowTests {
     }
 
     private func addMessage(_ text: String, to roleID: UUID,
-                            in project: inout RelayProject, isUser: Bool = true) {
+                            in project: inout RelayProject, isUser: Bool = true,
+                            created: Date = Date()) {
         guard var role = project.role(roleID) else { return }
-        role.messages.append(RelayMessage(isUser: isUser, text: text))
+        role.messages.append(RelayMessage(isUser: isUser, text: text, created: created))
         project.roles.replaceByID(role)
     }
 
     private func addMessageWithAttachment(_ text: String, name: String, to roleID: UUID,
-                                          in project: inout RelayProject, isUser: Bool = true) {
+                                          in project: inout RelayProject, isUser: Bool = true,
+                                          created: Date = Date()) {
         guard var role = project.role(roleID) else { return }
         role.messages.append(RelayMessage(isUser: isUser, text: text,
-                                          attachments: [RelayAttachment(name: name, isImage: name.hasSuffix(".png"))]))
+                                          attachments: [RelayAttachment(name: name, isImage: name.hasSuffix(".png"))],
+                                          created: created))
         project.roles.replaceByID(role)
     }
 
