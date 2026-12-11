@@ -80,7 +80,14 @@ struct WorkflowTests {
         try tests.messageCopyStripsInlineFormatting()
         try tests.messageCopyStripsBlocks()
         try tests.recentProjectsRecordAndLoad()
-        print("工作流、模型、项目设置、附件与 Markdown 75 项检查通过。")
+        try await tests.deleteRoleCancelsPendingCardsAndKeepsSent()
+        try await tests.deleteRoleBlocksWhileCardIsSending()
+        try tests.deleteProjectSwitchesToRemainingProject()
+        try await tests.deleteProjectBlocksWhileRunning()
+        try tests.clearMessagesKeepsArchives()
+        try tests.cardExportMarkdownListsStatusRouteAndBrief()
+        try tests.branchAttachmentsFilterSplitsImagesAndFiles()
+        print("工作流、模型、项目设置、附件与 Markdown 82 项检查通过。")
     }
 
     func routesApprovedTaskAndResult() async throws {
@@ -1759,6 +1766,202 @@ struct WorkflowTests {
         try check(Set(items.map(\.id)).count == items.count)
         try check(items.contains { $0.keys == "⌘F" && $0.action.contains("搜索") })
         try check(items.contains { $0.keys == "⌘K" && $0.action.contains("切换") })
+    }
+
+    func deleteRoleCancelsPendingCardsAndKeepsSent() async throws {
+        // 删除分支：主业务删不掉，不存在的删不掉；删开发分支时，它名下待确认
+        // 的卡一起撤销，已送达的卡保留，当前选中切回主业务。
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let storage = directory.appending(path: "local.json")
+        let store = RelayStore(dataURL: storage) { role, _, _, _, _ in
+            AgentReply(text: role.kind == .developer ? "已实现。" : "已核对。")
+        }
+        store.addProject(name: "示例", directory: directory.path)
+        store.addRole(kind: .developer, name: "开发")
+        let business = try require(store.project?.business)
+        let developer = try require(store.project?.roles.first { $0.kind == .developer })
+        store.saveCard(RelayCard(source: business.id, target: developer.id,
+                                 title: "落地登录", brief: "实现登录表单"))
+        let task = try require(store.project?.cards.first)
+        store.confirmCard(task.id)
+        store.confirmCard(task.id)
+        try await waitForTurns(store)
+        try check(store.project?.cards.first?.status == .sent)
+        store.saveCard(RelayCard(source: business.id, target: developer.id,
+                                 title: "第二任务", brief: "再做一个"))
+        try check(store.deleteRole(business.id) == false)
+        try check(store.deleteRole(UUID()) == false)
+        store.selectRole(developer.id)
+        try check(store.deleteRole(developer.id))
+        let project = try require(store.project)
+        try check(project.role(developer.id) == nil)
+        try check(project.cards.first { $0.title == "落地登录" }?.status == .sent)
+        try check(project.cards.first { $0.title == "第二任务" }?.status == .cancelled)
+        try check(project.cards.first { $0.kind == .result }?.status == .cancelled)
+        try check(project.cards.first { $0.title == "第二任务" }?.updated != nil)
+        try check(store.selectedRoleID == business.id)
+        let reopened = RelayStore(dataURL: storage)
+        try check(reopened.project?.role(developer.id) == nil)
+        try check(reopened.project?.cards.first { $0.title == "第二任务" }?.status == .cancelled)
+    }
+
+    func deleteRoleBlocksWhileCardIsSending() async throws {
+        // 正在发送中的交接不能删来源分支：回传卡正在往主业务发时，开发分支
+        // 本身没在执行，但删了它，轮次结束就没地方回写了；等发完再删就没事。
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let storage = directory.appending(path: "local.json")
+        let store = RelayStore(dataURL: storage) { role, _, _, _, _ in
+            if role.kind == .business { try await Task.sleep(for: .milliseconds(300)) }
+            return AgentReply(text: role.kind == .developer ? "已实现。" : "已核对。")
+        }
+        store.addProject(name: "示例", directory: directory.path)
+        store.addRole(kind: .developer, name: "开发")
+        let business = try require(store.project?.business)
+        let developer = try require(store.project?.roles.first { $0.kind == .developer })
+        store.saveCard(RelayCard(source: business.id, target: developer.id,
+                                 title: "落地登录", brief: "实现登录表单"))
+        let task = try require(store.project?.cards.first)
+        store.confirmCard(task.id)
+        store.confirmCard(task.id)
+        try await waitForTurns(store)
+        let result = try require(store.project?.cards.first { $0.kind == .result })
+        store.confirmCard(result.id)
+        for _ in 0..<200 {
+            if store.isRunning(business.id) { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        try check(store.isRunning(business.id))
+        try check(store.project?.cards.first { $0.id == result.id }?.status == .sending)
+        try check(store.deleteRole(developer.id) == false)
+        try check(store.errorMessage?.contains("正在发送中") == true)
+        try await waitForTurns(store)
+        try check(store.project?.cards.first { $0.id == result.id }?.status == .returned)
+        try check(store.deleteRole(developer.id))
+    }
+
+    func deleteProjectSwitchesToRemainingProject() throws {
+        // 删除项目：删 A 后切到 B，删 B 后回到空工作台，不存在的删不掉。
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let dirA = directory.appending(path: "a")
+        let dirB = directory.appending(path: "b")
+        try FileManager.default.createDirectory(at: dirA, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: dirB, withIntermediateDirectories: true)
+        let storage = directory.appending(path: "local.json")
+        let store = RelayStore(dataURL: storage) { _, _, _, _, _ in AgentReply(text: "已核对。") }
+        store.addProject(name: "项目 A", directory: dirA.path)
+        let projectA = try require(store.project)
+        store.addProject(name: "项目 B", directory: dirB.path)
+        let projectB = try require(store.project)
+        try check(store.deleteProject(UUID()) == false)
+        try check(store.deleteProject(projectA.id))
+        try check(store.data.projects.map(\.id) == [projectB.id])
+        try check(store.selectedProjectID == projectB.id)
+        try check(store.data.lastProject == projectB.id)
+        try check(store.deleteProject(projectB.id))
+        try check(store.data.projects.isEmpty)
+        try check(store.selectedProjectID == nil)
+        try check(store.selectedRoleID == nil)
+        let reopened = RelayStore(dataURL: storage)
+        try check(reopened.data.projects.isEmpty)
+    }
+
+    func deleteProjectBlocksWhileRunning() async throws {
+        // 项目里有分支正在执行时不能删项目：先等它跑完或取消，删的按钮才放开。
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let storage = directory.appending(path: "local.json")
+        let store = RelayStore(dataURL: storage) { _, _, _, _, _ in
+            try await Task.sleep(for: .milliseconds(500))
+            return AgentReply(text: "已核对。")
+        }
+        store.addProject(name: "示例", directory: directory.path)
+        let project = try require(store.project)
+        let business = try require(project.business)
+        try check(store.send("你好"))
+        for _ in 0..<200 {
+            if store.isRunning(business.id) { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        try check(store.isRunning(business.id))
+        try check(store.deleteProject(project.id) == false)
+        store.cancelTurn(for: business.id)
+        try await waitForTurns(store)
+        try check(store.deleteProject(project.id))
+    }
+
+    func clearMessagesKeepsArchives() throws {
+        // 清空对话：当前消息清掉，未读数归零；归档的旧会话记录保留，
+        // 换个会话绑定还能再读回来；不存在的分支清不掉。
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let storage = directory.appending(path: "local.json")
+        var project = RelayProject(name: "示例", directory: directory.path)
+        var business = try require(project.business)
+        business.messages = [
+            RelayMessage(isUser: true, text: "先聊这个"),
+            RelayMessage(isUser: false, text: "好的"),
+        ]
+        business.readCount = 3
+        business.conversationArchives = ["compatible:http://localhost:8080/v1|older-model": [
+            RelayMessage(isUser: false, text: "保留旧对话")
+        ]]
+        project.roles = [business]
+        try JSONEncoder().encode(RelayData(projects: [project], lastProject: project.id)).write(to: storage)
+        let store = RelayStore(dataURL: storage)
+        try check(store.clearMessages(for: UUID()) == false)
+        try check(store.clearMessages(for: business.id))
+        let cleared = try require(store.project?.role(business.id))
+        try check(cleared.messages.isEmpty)
+        try check(cleared.readCount == 0)
+        try check(cleared.conversationArchives?["compatible:http://localhost:8080/v1|older-model"]?
+            .first?.text == "保留旧对话")
+        let reopened = RelayStore(dataURL: storage)
+        try check(reopened.project?.role(business.id)?.messages.isEmpty == true)
+    }
+
+    func cardExportMarkdownListsStatusRouteAndBrief() throws {
+        // 导出交接记录：标题、总数、每张卡的状态、路由、口令、验收都在里面；
+        // 口令或验收为空时不写空行；来源或接收分支没了时显示“来源分支”。
+        let source = UUID()
+        let target = UUID()
+        let cards = [
+            RelayCard(source: source, target: target, title: "落地登录", brief: "实现登录表单",
+                      acceptance: "支持键盘提交", status: .pending),
+            RelayCard(source: source, target: target, title: "空口令", brief: "", status: .sent),
+        ]
+        let text = CardExport.markdown(projectName: "示例", cards: cards,
+                                       roleName: { $0 == source ? "主业务" : $0 == target ? "开发" : nil })
+        try check(text.hasPrefix("# 示例 — 交接记录"))
+        try check(text.contains("共 2 张卡片"))
+        try check(text.contains("## 落地登录"))
+        try check(text.contains("- 状态：待确认"))
+        try check(text.contains("- 状态：已送达"))
+        try check(text.contains("- 路由：主业务 → 开发"))
+        try check(text.contains("- 创建："))
+        try check(text.contains("- 口令：实现登录表单"))
+        try check(text.contains("- 验收：支持键盘提交"))
+        try check(!text.contains("- 口令：\n"))
+        let unknown = CardExport.markdown(projectName: "示例", cards: cards, roleName: { _ in nil })
+        try check(unknown.contains("- 路由：来源分支 → 接收分支"))
+        let empty = CardExport.markdown(projectName: "示例", cards: [], roleName: { _ in nil })
+        try check(empty.contains("共 0 张卡片"))
+        try check(!empty.contains("## "))
+    }
+
+    func branchAttachmentsFilterSplitsImagesAndFiles() throws {
+        // 附件按类型筛选：图片是 isImage 的，其余是文件；全部不限制；空列表全是空。
+        let messages = [
+            RelayMessage(isUser: true, text: "图", attachments: [RelayAttachment(name: "a.png", isImage: true)]),
+            RelayMessage(isUser: false, text: "文", attachments: [RelayAttachment(name: "b.pdf", isImage: false)]),
+        ]
+        let entries = BranchAttachments.collect(from: messages)
+        try check(BranchAttachments.filter(entries: entries, kind: .all).count == 2)
+        try check(BranchAttachments.filter(entries: entries, kind: .images).map(\.attachment.name) == ["a.png"])
+        try check(BranchAttachments.filter(entries: entries, kind: .files).map(\.attachment.name) == ["b.pdf"])
+        try check(BranchAttachments.filter(entries: [], kind: .images).isEmpty)
     }
 
     private func fixture() throws -> URL {
