@@ -150,12 +150,22 @@ private struct AttachmentLabel: View {
             .clipShape(RoundedRectangle(cornerRadius: 4))
             .accessibilityHidden(true)
 
-            Text(attachment.name)
-                .font(.system(size: 11, weight: .medium))
-                .foregroundStyle(RelayPalette.ink)
-                .lineLimit(1)
-                .truncationMode(.middle)
-                .frame(maxWidth: 145, alignment: .leading)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(attachment.name)
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(RelayPalette.ink)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .frame(maxWidth: 145, alignment: .leading)
+                // 附件大小：发文件时一眼看出是几百 KB 还是快 20 MB；旧数据没有
+                // 大小时不显示，不编造。
+                if let size = attachment.size {
+                    Text(AttachmentSize.string(bytes: size))
+                        .font(.system(size: 10))
+                        .foregroundStyle(RelayPalette.muted)
+                        .frame(maxWidth: 145, alignment: .leading)
+                }
+            }
         }
         .fixedSize(horizontal: true, vertical: false)
         .task {
