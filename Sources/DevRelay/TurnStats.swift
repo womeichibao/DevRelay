@@ -39,3 +39,49 @@ struct TurnStats: Codable, Equatable, Sendable {
         return "本会话 \(count) 轮 · 平均 \(RelayTime.durationString(seconds: Int(average))) · 最长 \(RelayTime.durationString(seconds: Int(longest)))"
     }
 }
+
+/// 最近一轮的记录（GitHub Actions 的运行记录思路）：耗时统计只说几轮、
+/// 平均多久，看不出上一轮什么时候跑的、跑成还是跑挂了；按分支留最近
+/// 10 轮的记录，分支设置里一眼看到最近都跑了什么。只记时间、用时和
+/// 结果，不记口令正文，免得记录本身又占一堆地方。
+struct TurnRecord: Codable, Equatable, Sendable {
+    enum Outcome: String, Codable, Sendable {
+        case success, failed, cancelled
+
+        var title: String {
+            switch self {
+            case .success: "成功"
+            case .failed: "失败"
+            case .cancelled: "已中止"
+            }
+        }
+    }
+
+    var started = Date()
+    var duration: TimeInterval = 0
+    var outcome: Outcome = .success
+
+    init(started: Date = Date(), duration: TimeInterval = 0, outcome: Outcome = .success) {
+        self.started = started
+        self.duration = duration
+        self.outcome = outcome
+    }
+
+    /// 同 TurnStats：手写解码，缺键时按默认值补，旧数据升级时不会整份读坏。
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        started = try c.decodeIfPresent(Date.self, forKey: .started) ?? Date()
+        duration = try c.decodeIfPresent(TimeInterval.self, forKey: .duration) ?? 0
+        outcome = try c.decodeIfPresent(Outcome.self, forKey: .outcome) ?? .success
+    }
+}
+
+/// 最近轮次列表的维护：新记录追加在末尾，只留最近 10 条，旧的丢掉；
+/// 列表本身存在分支记录里、随数据进磁盘。纯函数，方便测试。
+enum TurnLog {
+    static let limit = 10
+
+    static func appending(_ record: TurnRecord, to records: [TurnRecord]) -> [TurnRecord] {
+        Array((records + [record]).suffix(limit))
+    }
+}
