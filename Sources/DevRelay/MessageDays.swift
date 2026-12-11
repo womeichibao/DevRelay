@@ -26,18 +26,20 @@ enum MessageDays {
     }
 
     /// 按日期跳转的入口（Slack / Telegram 的日期跳转思路）：长对话按天列出来，
-    /// 点哪天就滚到那天第一条消息；返回 (日期, 文案, 第一条消息 id)，
-    /// 空对话返回空数组。纯函数，方便测试。
+    /// 点哪天就滚到那天第一条消息；返回 (日期, 文案, 第一条消息 id, 当天条数)，
+    /// 空对话返回空数组。菜单里写清每天几条，翻到冷清的那天不用猜。
     struct JumpTarget: Equatable {
         let date: Date
         let label: String
         let messageID: UUID
+        let count: Int
     }
 
     static func jumpTargets(for messages: [RelayMessage], now: Date = Date()) -> [JumpTarget] {
         groups(for: messages, now: now).compactMap { day in
             guard let first = day.messages.first else { return nil }
-            return JumpTarget(date: day.date, label: day.label, messageID: first.id)
+            return JumpTarget(date: day.date, label: day.label, messageID: first.id,
+                              count: day.messages.count)
         }
     }
 
