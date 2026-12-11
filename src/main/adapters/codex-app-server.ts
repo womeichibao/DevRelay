@@ -4,50 +4,62 @@ import { isAbsolute } from 'node:path'
 import WebSocket from 'ws'
 
 const handshakeTimeout = 5000
+const initializeId = 1
+const historyPageSize = 20
 
 interface Closure {
   code: number
   receivedEof: boolean
 }
 
-async function initialize(socket: WebSocket, clientVersion: string): Promise<string> {
-  const id = 1
+interface HistoryTurn {
+  id: string
+  items: Array<{ id: string; type: string; [field: string]: unknown }>
+}
+
+export interface CodexHistoryPage {
+  threadId: string
+  turns: HistoryTurn[]
+  nextCursor: string | null
+}
+
+function send(socket: WebSocket, message: object): Promise<void> {
+  return new Promise((resolve, reject) => {
+    socket.send(JSON.stringify(message), (error) => {
+      if (error) reject(error)
+      else resolve()
+    })
+  })
+}
+
+async function request<T>(socket: WebSocket, id: number, method: string, params: object): Promise<T> {
   const messages = on(socket, 'message', {
     signal: AbortSignal.timeout(handshakeTimeout),
     close: ['close'],
   })
 
   try {
-    socket.send(JSON.stringify({
-      id,
-      method: 'initialize',
-      params: { clientInfo: { name: 'devrelay', version: clientVersion } },
-    }))
-
+    await send(socket, { id, method, params })
     for await (const [data] of messages) {
       const reply = JSON.parse(data.toString())
-      if (reply.id !== id || reply.method !== undefined) continue
-      if (reply.error) throw new Error(`Codex initialize 失败：${reply.error.message}`)
-      const userAgent = reply.result?.userAgent
-      if (typeof userAgent !== 'string' || !userAgent) {
-        throw new Error('Codex initialize 回执缺少 userAgent。')
-      }
-
-      await new Promise<void>((resolve, reject) => {
-        socket.send(JSON.stringify({ method: 'initialized' }), (error) => {
-          if (error) reject(error)
-          else resolve()
-        })
-      })
-      return userAgent
+      if (reply?.id !== id || reply.method !== undefined) continue
+      if (reply.error) throw new Error(`Codex ${method} 失败：${reply.error.message}`)
+      if (!('result' in reply)) throw new Error(`Codex ${method} 回执缺少结果。`)
+      return reply.result as T
     }
-    throw new Error('Codex App Server 在 initialize 完成前关闭了连接。')
+    throw new Error(`Codex App Server 在 ${method} 完成前关闭了连接。`)
+  } catch (error) {
+    if (error instanceof Error && error.name === 'AbortError') {
+      throw new Error(`等待 Codex ${method} 回执超时。`, { cause: error })
+    }
+    throw error
   } finally {
     await messages.return?.()
   }
 }
 
 export class CodexAppServer {
+  private nextRequestId = initializeId + 1
   private closing?: Promise<number>
 
   private constructor(
@@ -71,13 +83,35 @@ export class CodexAppServer {
 
     try {
       await once(socket, 'open')
-      const userAgent = await initialize(socket, clientVersion)
+      const result = await request<{ userAgent?: string }>(socket, initializeId, 'initialize', {
+        clientInfo: { name: 'devrelay', version: clientVersion },
+      })
+      const userAgent = result?.userAgent
+      if (typeof userAgent !== 'string' || !userAgent) {
+        throw new Error('Codex initialize 回执缺少 userAgent。')
+      }
+      await send(socket, { method: 'initialized' })
       return new CodexAppServer(socket, closed, userAgent)
     } catch (error) {
       socket.terminate()
       await closed
       throw error
     }
+  }
+
+  async readHistoryPage(threadId: string): Promise<CodexHistoryPage> {
+    const result = await request<{ thread: { id: string } }>(
+      this.socket, this.nextRequestId++, 'thread/read', { threadId, includeTurns: false },
+    )
+    if (result?.thread?.id !== threadId) throw new Error('Codex 返回的会话 ID 与请求不一致。')
+
+    const page = await request<{ data: HistoryTurn[]; nextCursor?: string | null }>(
+      this.socket, this.nextRequestId++, 'thread/turns/list', {
+        threadId, limit: historyPageSize, sortDirection: 'desc', itemsView: 'full',
+      },
+    )
+    if (!Array.isArray(page?.data)) throw new Error('Codex 历史回执缺少轮次列表。')
+    return { threadId: result.thread.id, turns: page.data, nextCursor: page.nextCursor ?? null }
   }
 
   close(): Promise<number> {
