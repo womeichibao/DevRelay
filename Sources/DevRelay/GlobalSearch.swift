@@ -26,6 +26,33 @@ enum GlobalSearch {
         return hits
     }
 
+    /// 交接卡命中：点一下跳到接收分支、打开这张卡的详情页。卡片的
+    /// 标题和口令都搜，状态和路由一起显示，点开前就知道是哪张卡。
+    struct CardHit: Identifiable, Sendable {
+        let card: RelayCard
+        let targetID: UUID
+        let targetName: String
+        let sourceName: String
+
+        var id: UUID { card.id }
+    }
+
+    /// 按项目里的卡片顺序返回命中：标题、口令、验收条件都搜；空查询返回空数组；
+    /// 接收分支已归档的卡不搜，归档就是不想再被翻出来。
+    static func searchCards(in project: RelayProject, query: String) -> [CardHit] {
+        let needle = query.trimmed.lowercased()
+        guard !needle.isEmpty else { return [] }
+        let archived = Set(project.roles.filter(\.archived).map(\.id))
+        return project.cards.compactMap { card in
+            guard !archived.contains(card.target),
+                  (card.title + "\n" + card.brief + "\n" + card.acceptance).lowercased().contains(needle)
+            else { return nil }
+            return CardHit(card: card, targetID: card.target,
+                           targetName: project.role(card.target)?.name ?? "已删除",
+                           sourceName: project.role(card.source)?.name ?? "已删除")
+        }
+    }
+
     /// 可搜的正文：用户消息存的是带 “[DevRelay 角色]” 前缀的完整口令，
 //  搜的时候只搜 “[本轮请求]” 后面的真正请求，别让前缀里的角色名误命中。
     static func searchableText(_ message: RelayMessage) -> String {

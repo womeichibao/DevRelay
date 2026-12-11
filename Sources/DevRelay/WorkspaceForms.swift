@@ -310,9 +310,10 @@ struct RoleSettingsSheet: View {
                             .textSelection(.enabled)
                     }
 
-                    // 轮次耗时统计（Linear / GitHub Actions 的运行耗时思路）：本会话
+                    // 轮次耗时统计（Linear / GitHub Actions 的运行耗时思路）：本分支
                     // 跑了几轮、平均多久、最长多久，分支设置里看一眼；没跑过轮次时不显示。
-                    if let summary = store.turnStats[role.id]?.summary {
+                    // 统计存在分支记录里，打开设置时读的是进设置那一刻的数。
+                    if let summary = role.turnStats?.summary {
                         VStack(alignment: .leading, spacing: 7) {
                             FormLabel("轮次耗时")
                             Text(summary)
@@ -1405,6 +1406,11 @@ struct GlobalSearchSheet: View {
         return GlobalSearch.search(in: project, query: query)
     }
 
+    private var cardHits: [GlobalSearch.CardHit] {
+        guard let project = store.project else { return [] }
+        return GlobalSearch.searchCards(in: project, query: query)
+    }
+
     var body: some View {
         DialogFrame(title: "全局搜索", symbol: "magnifyingglass", width: 560) {
             VStack(alignment: .leading, spacing: 12) {
@@ -1413,7 +1419,7 @@ struct GlobalSearchSheet: View {
                         .font(.system(size: 11, weight: .medium))
                         .foregroundStyle(RelayPalette.muted)
                         .accessibilityHidden(true)
-                    TextField("在全部对话分支里搜索…", text: $query)
+                    TextField("在全部对话分支和交接卡里搜索…", text: $query)
                         .textFieldStyle(.plain)
                         .font(.system(size: 13))
                 }
@@ -1422,19 +1428,53 @@ struct GlobalSearchSheet: View {
                 .background(RelayPalette.pane, in: Capsule())
                 .overlay { Capsule().strokeBorder(RelayPalette.line).allowsHitTesting(false) }
                 if query.trimmed.isEmpty {
-                    Text("敲几个字，在当前项目的全部对话分支里找。已归档的分支不搜。")
+                    Text("敲几个字，在当前项目的全部对话分支和交接卡里找。已归档的分支不搜。")
                         .font(.system(size: 12))
                         .foregroundStyle(RelayPalette.muted)
-                } else if hits.isEmpty {
+                } else if hits.isEmpty && cardHits.isEmpty {
                     Text("没有找到「\(query)」")
                         .font(.system(size: 12))
                         .foregroundStyle(RelayPalette.muted)
                 } else {
-                    Text("共 \(hits.count) 条")
+                    Text("共 \(hits.count) 条消息 · \(cardHits.count) 张卡")
                         .font(.system(size: 11, weight: .medium))
                         .foregroundStyle(RelayPalette.muted)
                     ScrollView {
                         LazyVStack(alignment: .leading, spacing: 4) {
+                            ForEach(cardHits) { hit in
+                                Button {
+                                    store.jumpToCard(hit.card.id, in: hit.targetID)
+                                } label: {
+                                    VStack(alignment: .leading, spacing: 3) {
+                                        HStack(spacing: 6) {
+                                            Text(hit.card.status.title)
+                                                .font(.system(size: 11, weight: .semibold))
+                                                .foregroundStyle(RelayPalette.accent)
+                                            Text(hit.card.title)
+                                                .font(.system(size: 11, weight: .semibold))
+                                                .foregroundStyle(RelayPalette.ink)
+                                                .lineLimit(1)
+                                            Text("\(hit.sourceName) → \(hit.targetName)")
+                                                .font(.system(size: 11))
+                                                .foregroundStyle(RelayPalette.muted)
+                                                .lineLimit(1)
+                                        }
+                                        if !hit.card.brief.trimmed.isEmpty {
+                                            Text(hit.card.brief)
+                                                .font(.system(size: 12))
+                                                .foregroundStyle(RelayPalette.ink)
+                                                .lineLimit(2)
+                                                .frame(maxWidth: .infinity, alignment: .leading)
+                                        }
+                                    }
+                                    .padding(.horizontal, 12)
+                                    .padding(.vertical, 8)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .background(RelayPalette.paper.opacity(0.75), in: RoundedRectangle(cornerRadius: 10))
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel("打开\(hit.card.title)")
+                            }
                             ForEach(hits) { hit in
                                 Button {
                                     store.jumpToMessage(hit.message.id, in: hit.roleID)

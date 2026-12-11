@@ -68,9 +68,24 @@ enum ConversationExport {
         }
         lines.append(contentsOf: cardSection(for: role, cards: cards, roleName: roleName,
                                              heading: "## 交接卡"))
+        lines.append(contentsOf: attachmentSection(messages: messages, role: role,
+                                                   heading: "## 附件清单"))
         // 去掉末尾多余的空行，文件末尾只留一个换行。
         while lines.last?.isEmpty == true { lines.removeLast() }
         return lines.joined(separator: "\n") + "\n"
+    }
+
+    /// 附件清单一节：对话里所有附件汇总成一张表，名字、谁发的、几点发的，
+    /// 汇报或复盘时找文件不用再一条一条消息翻；没有附件时不写这一节。
+    private static func attachmentSection(messages: [RelayMessage], role: RelayRole,
+                                          heading: String) -> [String] {
+        let entries = messages.flatMap { message in
+            (message.attachments ?? []).map { attachment in
+                "- \(attachment.name)（\(message.isUser ? "用户" : role.name) · \(dateString(from: message.created)) \(RelayTime.clockString(from: message.created))）"
+            }
+        }
+        guard !entries.isEmpty else { return [] }
+        return [heading, ""] + entries + [""]
     }
 
     /// 交接卡一节的文本行：Markdown 用 `## 交接卡` 标题，纯文本用 `交接卡：`；
@@ -121,6 +136,8 @@ enum ConversationExport {
         }
         lines.append(contentsOf: cardSection(for: role, cards: cards, roleName: roleName,
                                              heading: "交接卡："))
+        lines.append(contentsOf: attachmentSection(messages: messages, role: role,
+                                                   heading: "附件清单："))
         while lines.last?.isEmpty == true { lines.removeLast() }
         return lines.joined(separator: "\n") + "\n"
     }
@@ -145,12 +162,18 @@ enum ConversationExport {
             var target: String
             var created: String
         }
+        struct ExportedAttachment: Codable {
+            var name: String
+            var speaker: String
+            var created: String
+        }
         struct ExportedConversation: Codable {
             var project: String
             var role: String
             var model: String
             var messages: [ExportedMessage]
             var cards: [ExportedCard]
+            var attachments: [ExportedAttachment]
         }
         let label = { (id: UUID, fallback: String) -> String in
             let name = roleName(id)
@@ -173,6 +196,13 @@ enum ConversationExport {
                              source: label(card.source, "来源分支"),
                              target: label(card.target, "接收分支"),
                              created: isoString(from: card.created))
+            },
+            attachments: messages.flatMap { message in
+                (message.attachments ?? []).map { attachment in
+                    ExportedAttachment(name: attachment.name,
+                                       speaker: message.isUser ? "用户" : role.name,
+                                       created: isoString(from: message.created))
+                }
             })
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]

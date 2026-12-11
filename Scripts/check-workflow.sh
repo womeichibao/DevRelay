@@ -22,7 +22,7 @@ swiftc -swift-version 6 -parse-as-library \
   Sources/DevRelay/CardReview.swift \
   Sources/DevRelay/ConversationStarters.swift Sources/DevRelay/RoleSearch.swift Sources/DevRelay/MessageCopy.swift Sources/DevRelay/RecentProjects.swift \
   Sources/DevRelay/MessageQueue.swift Sources/DevRelay/GlobalSearch.swift Sources/DevRelay/CardLinks.swift \
-  Sources/DevRelay/ModelCycle.swift Sources/DevRelay/TurnStats.swift \
+  Sources/DevRelay/ModelCycle.swift Sources/DevRelay/TurnStats.swift Sources/DevRelay/ModelAvailability.swift \
   Sources/DevRelay/CodexAdapter.swift Sources/DevRelay/CodexTransport.swift \
   Sources/DevRelay/ClaudeAdapter.swift Sources/DevRelay/CompatibleAdapter.swift \
   Tests/DevRelayTests/AdapterSamples.swift Tests/DevRelayTests/WorkflowTests.swift -o "$temporary_directory/check-workflow"

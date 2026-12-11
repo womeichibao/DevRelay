@@ -130,6 +130,13 @@ struct WorkspaceView: View {
         )) {
             GlobalSearchSheet(store: store)
         }
+        // 全局搜索跳到交接卡：搜索面板关掉后，再把卡片详情页弹出来；
+        // 面板还开着时直接弹会被 SwiftUI 拦掉，所以等它关掉再弹。
+        .onChange(of: store.showGlobalSearch) { _, shown in
+            guard !shown, let id = store.pendingCardJump else { return }
+            store.pendingCardJump = nil
+            sheet = .review(id)
+        }
         .alert("操作未完成", isPresented: Binding(
             get: { store.errorMessage != nil },
             set: { if !$0 { store.errorMessage = nil } }
@@ -402,6 +409,18 @@ struct WorkspaceView: View {
                         .font(.system(size: 11))
                         .foregroundStyle(RelayPalette.muted)
                         .lineLimit(1)
+                    // 模型已停用或已移除：点发送才报错太晚，侧边栏先写一句警告。
+                    if let warning = ModelAvailability.warning(for: role, catalog: store.modelCatalog) {
+                        HStack(spacing: 5) {
+                            Image(systemName: "exclamationmark.triangle")
+                                .font(.system(size: 9, weight: .semibold))
+                                .foregroundStyle(RelayPalette.warning)
+                                .accessibilityHidden(true)
+                            Text(warning)
+                                .font(.system(size: 11))
+                                .foregroundStyle(RelayPalette.warning)
+                        }
+                    }
                     // 分支备注：一句话说明这个分支负责什么，侧边栏直接显示。
                     if !role.note.trimmed.isEmpty {
                         Text(role.note)

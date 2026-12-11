@@ -111,6 +111,11 @@ struct WorkflowTests {
         try tests.turnStatsRecordsAverageAndLongest()
         try await tests.turnStatsAreRecordedAfterSuccessfulTurn()
         try tests.cardOverdueOldestDaysForRole()
+        try tests.selectedRoleRestoresAfterRestart()
+        try tests.globalSearchFindsCards()
+        try tests.jumpToCardSelectsTargetAndClosesSearch()
+        try tests.conversationExportIncludesAttachmentList()
+        try tests.modelAvailabilityWarnsWhenDisabledOrRemoved()
         print("工作流、模型、项目设置、附件与 Markdown 106 项检查通过。")
     }
 
@@ -1430,9 +1435,11 @@ struct WorkflowTests {
         let restored = try JSONDecoder().decode(RelayData.self, from: data)
         let role = try require(restored.projects.first?.roles.first)
         try check(restored.projects.first?.note.isEmpty == true)
+        try check(restored.projects.first?.lastRole == nil)
         try check(role.pinned == false)
         try check(role.note.isEmpty)
         try check(role.readCount == nil)
+        try check(role.turnStats == nil)
         try check(role.messages.first?.starred == false)
         try check(restored.promptTemplates.isEmpty)
         try check(restored.projects.first?.cards.first?.checkedAcceptance == [])
@@ -2435,18 +2442,138 @@ struct WorkflowTests {
     }
 
     func turnStatsAreRecordedAfterSuccessfulTurn() async throws {
-        // 耗时统计只记成功跑完的轮次：跑完一轮 count 是 1，和上一轮用时一起记。
+        // 耗时统计只记成功跑完的轮次：跑完一轮 count 是 1，和上一轮用时一起记；
+        // 统计存在分支记录里，重启后还在，不是只记内存。
         let directory = try fixture()
         defer { try? FileManager.default.removeItem(at: directory) }
         let storage = directory.appending(path: "local.json")
         let store = RelayStore(dataURL: storage) { _, _, _, _, _ in AgentReply(text: "已完成。") }
         store.addProject(name: "示例", directory: directory.path)
         let roleID = try require(store.role?.id)
-        try check(store.turnStats[roleID] == nil)
+        try check(store.project?.role(roleID)?.turnStats == nil)
         try check(store.send("做完发我"))
         try await waitForTurns(store)
-        try check(store.turnStats[roleID]?.count == 1)
-        try check(store.turnStats[roleID]?.summary?.contains("1 轮") == true)
+        try check(store.project?.role(roleID)?.turnStats?.count == 1)
+        try check(store.project?.role(roleID)?.turnStats?.summary?.contains("1 轮") == true)
+        let reopened = RelayStore(dataURL: storage) { _, _, _, _, _ in AgentReply(text: "已完成。") }
+        try check(reopened.project?.role(roleID)?.turnStats?.count == 1)
+    }
+
+    func selectedRoleRestoresAfterRestart() throws {
+        // 重启后回到上次看的分支：点开开发再重启，直接回到开发，不是从主业务重新点；
+        // 切项目再切回来也一样；上次看的分支被删了，重启后回主业务。
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let storage = directory.appending(path: "local.json")
+        let store = RelayStore(dataURL: storage) { _, _, _, _, _ in AgentReply(text: "已核对。") }
+        store.addProject(name: "示例", directory: directory.path)
+        let projectID = try require(store.project?.id)
+        store.addRole(kind: .developer, name: "开发")
+        let developer = try require(store.project?.roles.first { $0.kind == .developer })
+        store.selectRole(developer.id)
+        try check(store.selectedRoleID == developer.id)
+        store.selectProject(projectID)
+        try check(store.selectedRoleID == developer.id)
+        let reopened = RelayStore(dataURL: storage) { _, _, _, _, _ in AgentReply(text: "已核对。") }
+        try check(reopened.selectedRoleID == developer.id)
+        try check(reopened.deleteRole(developer.id))
+        let reopenedAgain = RelayStore(dataURL: storage) { _, _, _, _, _ in AgentReply(text: "已核对。") }
+        try check(reopenedAgain.selectedRoleID == reopenedAgain.project?.business?.id)
+    }
+
+    func globalSearchFindsCards() throws {
+        // 全局搜索搜交接卡：标题、口令、验收条件都搜；接收分支已归档的卡不搜；
+        // 空查询和搜不到的词返回空。
+        var project = RelayProject(name: "示例", directory: "/tmp")
+        let business = try require(project.business)
+        let developer = try require(project.roles.first { $0.kind == .developer })
+        project.cards = [RelayCard(source: business.id, target: developer.id,
+                                   title: "实现登录", brief: "按 PRD 做登录表单", acceptance: "能登录")]
+        try check(GlobalSearch.searchCards(in: project, query: "登录").count == 1)
+        try check(GlobalSearch.searchCards(in: project, query: "PRD").count == 1)
+        try check(GlobalSearch.searchCards(in: project, query: "能登录").count == 1)
+        try check(GlobalSearch.searchCards(in: project, query: "不存在").isEmpty)
+        try check(GlobalSearch.searchCards(in: project, query: "").isEmpty)
+        var archivedDeveloper = developer
+        archivedDeveloper.archived = true
+        project.roles.replaceByID(archivedDeveloper)
+        try check(GlobalSearch.searchCards(in: project, query: "登录").isEmpty)
+    }
+
+    func jumpToCardSelectsTargetAndClosesSearch() throws {
+        // 全局搜索跳到交接卡：先切到接收分支，记下要打开的卡，再关掉搜索面板；
+        // 卡片详情由工作台在面板关掉后弹出来。
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let storage = directory.appending(path: "local.json")
+        let store = RelayStore(dataURL: storage) { _, _, _, _, _ in AgentReply(text: "已核对。") }
+        store.addProject(name: "示例", directory: directory.path)
+        store.addRole(kind: .developer, name: "开发")
+        let business = try require(store.project?.business)
+        let developer = try require(store.project?.roles.first { $0.kind == .developer })
+        store.saveCard(RelayCard(source: business.id, target: developer.id,
+                                 title: "实现登录", brief: "按 PRD 做登录表单"))
+        let card = try require(store.project?.cards.first)
+        store.showGlobalSearch = true
+        store.jumpToCard(card.id, in: developer.id)
+        try check(store.selectedRoleID == developer.id)
+        try check(store.pendingCardJump == card.id)
+        try check(!store.showGlobalSearch)
+    }
+
+    func conversationExportIncludesAttachmentList() throws {
+        // 导出对话附带附件清单：三种格式末尾都有名字、谁发的、几点发的；
+        // 没有附件时不写这一节，旧导出行为不变。
+        let project = RelayProject(name: "示例", directory: "/tmp")
+        let role = try require(project.business)
+        let day = Date(timeIntervalSince1970: 1_700_000_000)
+        let messages = [
+            RelayMessage(isUser: true, text: "看截图",
+                         attachments: [RelayAttachment(name: "截图.png", isImage: true)], created: day),
+            RelayMessage(isUser: false, text: "已看。",
+                         attachments: [RelayAttachment(name: "报告.pdf", isImage: false)], created: day),
+        ]
+        let markdown = ConversationExport.markdown(projectName: project.name, role: role,
+                                                   messages: messages, displayText: \.text)
+        try check(markdown.contains("## 附件清单"))
+        try check(markdown.contains("- 截图.png（用户 · "))
+        try check(markdown.contains("- 报告.pdf（主业务 · "))
+        let plain = ConversationExport.plainText(projectName: project.name, role: role,
+                                                 messages: messages, displayText: \.text)
+        try check(plain.contains("附件清单："))
+        try check(plain.contains("截图.png"))
+        let json = ConversationExport.json(projectName: project.name, role: role,
+                                           messages: messages, displayText: \.text)
+        try check(json.contains("\"attachments\""))
+        try check(json.contains("报告.pdf"))
+        let empty = ConversationExport.markdown(projectName: project.name, role: role,
+                                                messages: [RelayMessage(isUser: true, text: "你好")],
+                                                displayText: \.text)
+        try check(!empty.contains("附件清单"))
+    }
+
+    func modelAvailabilityWarnsWhenDisabledOrRemoved() throws {
+        // 模型已停用或已移除时侧边栏先警告：原生模型被移除、启用的自配模型
+        // 被停用时各一句；没选模型、沿用默认、模型正常时不警告。
+        let connection = ModelConnection(id: UUID(), name: "本地", endpoint: "https://example.com",
+                                         enabledModels: ["m1"])
+        let catalog = ModelCatalog(connections: [connection], nativeModels: ["codex": ["gpt-5"]])
+        var native = RelayRole(kind: .developer)
+        native.model = "gpt-5"
+        try check(ModelAvailability.warning(for: native, catalog: catalog) == nil)
+        native.model = "gpt-9"
+        try check(ModelAvailability.warning(for: native, catalog: catalog) == "模型已移除")
+        native.model = ""
+        try check(ModelAvailability.warning(for: native, catalog: catalog) == nil)
+        var compatible = RelayRole(kind: .developer)
+        compatible.provider = .compatible
+        compatible.modelConnectionID = connection.id
+        compatible.model = "m1"
+        try check(ModelAvailability.warning(for: compatible, catalog: catalog) == nil)
+        compatible.model = "m2"
+        try check(ModelAvailability.warning(for: compatible, catalog: catalog) == "模型已停用")
+        compatible.modelConnectionID = nil
+        try check(ModelAvailability.warning(for: compatible, catalog: catalog) == nil)
     }
 
     func cardOverdueOldestDaysForRole() throws {

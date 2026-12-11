@@ -60,17 +60,22 @@ struct RelayProject: Codable, Identifiable, Sendable {
     /// 一句话说明这个项目是干嘛的（Linear / Notion 的项目说明思路）：侧边栏直接显示，
     /// 项目多了不用点进去才知道它是哪个。旧数据没有该字段时为空。
     var note = ""
+    /// 上次看的分支（Slack / VS Code 重开回到上次位置的思路）：重启应用后
+    /// 回到这个分支，不用每次都从主业务点过去；旧数据没有该字段时为空。
+    var lastRole: UUID?
 
     /// 合成 Codable 解码时非可选字段缺键会直接抛错（即使声明里有默认值），
     /// 所以这里手写解码：缺的字段按默认值补，旧数据升级时不会整份读坏。
     /// 注意：加了 init(from:) 后合成的 memberwise 初始化就没了，这里把它补回来。
     init(id: UUID = UUID(), name: String, directory: String, note: String = "",
+         lastRole: UUID? = nil,
          roles: [RelayRole] = RoleKind.allCases.filter { $0 != .requirement && $0 != .fixer }.map { RelayRole(kind: $0) },
          cards: [RelayCard] = []) {
         self.id = id
         self.name = name
         self.directory = directory
         self.note = note
+        self.lastRole = lastRole
         self.roles = roles
         self.cards = cards
     }
@@ -81,6 +86,7 @@ struct RelayProject: Codable, Identifiable, Sendable {
         name = try c.decode(String.self, forKey: .name)
         directory = try c.decode(String.self, forKey: .directory)
         note = try c.decodeIfPresent(String.self, forKey: .note) ?? ""
+        lastRole = try c.decodeIfPresent(UUID.self, forKey: .lastRole)
         roles = try c.decodeIfPresent([RelayRole].self, forKey: .roles) ?? []
         cards = try c.decodeIfPresent([RelayCard].self, forKey: .cards) ?? []
     }
@@ -127,6 +133,10 @@ struct RelayRole: Codable, Identifiable, Sendable {
     /// 未读消息数：消息总数减去上次点开分支时记下的已读数（Slack / Telegram 的未读）。
     /// 旧数据没有已读数（nil）时按全部已读算，点开一次即清零，不会把历史都算成未读。
     var readCount: Int?
+    /// 本分支的轮次耗时统计（Linear / GitHub Actions 的运行耗时思路）：
+    /// 上一轮只记内存、重启就清，看不出跑得慢是偶然还是常态；攒进磁盘后
+    /// 重启还在，几轮、平均多久、最长多久一直能看到。旧数据没有该字段时为 nil。
+    var turnStats: TurnStats?
     var unreadCount: Int { max(0, messages.count - (readCount ?? messages.count)) }
     var messages: [RelayMessage] = []
     var conversationArchives: [String: [RelayMessage]]?
@@ -156,6 +166,7 @@ struct RelayRole: Codable, Identifiable, Sendable {
         pinned = try c.decodeIfPresent(Bool.self, forKey: .pinned) ?? false
         note = try c.decodeIfPresent(String.self, forKey: .note) ?? ""
         readCount = try c.decodeIfPresent(Int.self, forKey: .readCount)
+        turnStats = try c.decodeIfPresent(TurnStats.self, forKey: .turnStats)
         messages = try c.decodeIfPresent([RelayMessage].self, forKey: .messages) ?? []
         conversationArchives = try c.decodeIfPresent([String: [RelayMessage]].self, forKey: .conversationArchives)
     }
