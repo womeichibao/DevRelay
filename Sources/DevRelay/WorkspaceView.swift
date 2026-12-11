@@ -877,6 +877,10 @@ private struct ConversationView: View {
     @State private var searching = false
     @State private var searchText = ""
     @State private var matchIndex = 0
+    // 跳转目标高亮：全局搜索、未读分隔线、按日期跳转、附件定位跳过来时，
+    // 只滚到那条消息还不够，长对话里一眼找不到它；⌘F 的当前匹配有淡色底，
+    // 跳过来的目标也一样给三秒淡色底，找得到再消失。
+    @State private var jumpHighlightID: UUID?
     @FocusState private var searchFocused: Bool
     // 只看收藏（Slack / ChatGPT 的星标筛选）：对话长了，好回复不用一页一页翻。
     @State private var showingStarredOnly = false
@@ -981,6 +985,15 @@ private struct ConversationView: View {
             if !role.archived { composer }
         }
         .task(id: historyKey) { await loadHistory() }
+        // 跳转高亮三秒后自己消失：一直留着会和 ⌘F 的当前匹配混淆，
+        // 找得到目标就够了；切到别的分支也清掉，不留别的对话里的 id。
+        .task(id: jumpHighlightID) {
+            guard let id = jumpHighlightID else { return }
+            try? await Task.sleep(for: .seconds(3))
+            guard !Task.isCancelled, jumpHighlightID == id else { return }
+            jumpHighlightID = nil
+        }
+        .onChange(of: conversationIdentity) { _, _ in jumpHighlightID = nil }
         .confirmationDialog("归档此对话分支？", isPresented: $confirmArchive) {
             Button("归档分支") { store.archiveRole(role.id) }
             Button("取消", role: .cancel) {}
@@ -1097,6 +1110,11 @@ private struct ConversationView: View {
                 Button("导出为 JSON") { exportConversation(format: .json) }
                 Button("导出为 HTML") { exportConversation(format: .html) }
                 Button("导出为 PDF") { exportConversation(format: .pdf) }
+                // 只导出收藏的消息（Notion / ChatGPT 的思路）：星标是对话里
+                // 的要点，复盘或汇报时只想要这几条，不用整段导出来再删；
+                // 一条收藏都没有时不给入口，免得导个空文件。
+                Button("导出收藏的消息为 Markdown…") { exportStarred() }
+                    .disabled(!messages.contains(where: \.starred))
             } label: {
                 Label("导出对话", systemImage: "square.and.arrow.up").labelStyle(.iconOnly)
             }
@@ -1199,7 +1217,7 @@ private struct ConversationView: View {
                                     .id(message.id)
                                     .opacity(searchDim(for: message))
                                     .background {
-                                        if currentMatchID == message.id {
+                                        if currentMatchID == message.id || jumpHighlightID == message.id {
                                             RoundedRectangle(cornerRadius: 12)
                                                 .fill(RelayPalette.accentWash)
                                         }
@@ -1356,6 +1374,9 @@ private struct ConversationView: View {
         guard let id = store.jumpToMessageID, displayedMessages.contains(where: { $0.id == id }) else { return }
         proxy.scrollTo(id, anchor: .top)
         store.jumpToMessageID = nil
+        // 滚到的那条就是要看的，给它三秒淡色底：长对话里滚过去还得再找一遍，
+        // 高亮一下就知道停在哪条上；⌘F 的当前匹配是另一套高亮，不冲突。
+        jumpHighlightID = id
     }
 
     /// 对话内搜索条（Grokbot 的满胶囊形态）：敲字即筛，上下键在匹配之间跳，
@@ -1511,6 +1532,27 @@ private struct ConversationView: View {
         guard panel.runModal() == .OK, let url = panel.url else { return }
         do {
             try payload.write(to: url, options: .atomic)
+        } catch {
+            store.errorMessage = "导出失败：\(error.localizedDescription)"
+        }
+    }
+
+    /// 只导出收藏的消息：和整段导出同一份 Markdown（带时间与思路），
+    /// 只是消息先按星标筛过一遍；交接卡不跟进去，收藏的要点本身就是内容。
+    private func exportStarred() {
+        let starred = ConversationExport.starredMessages(in: messages)
+        guard !starred.isEmpty else { return }
+        let text = ConversationExport.markdown(projectName: project.name, role: role,
+                                               messages: starred, displayText: messageText,
+                                               cards: [],
+                                               roleName: { project.role($0)?.name ?? "" })
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = "\(project.name)-\(role.name)-收藏.md"
+        panel.allowedContentTypes = [UTType(filenameExtension: "md") ?? .plainText]
+        panel.canCreateDirectories = true
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            try text.write(to: url, options: .atomic)
         } catch {
             store.errorMessage = "导出失败：\(error.localizedDescription)"
         }
@@ -1726,6 +1768,25 @@ private struct ConversationView: View {
             if let query = activeMention, !sendingAttachments {
                 mentionSuggestions(query)
                     .padding([.horizontal, .top], 10)
+            }
+            // @ 提及接收方提示：口令一长就容易忘了 @ 的是谁，发送按钮只写
+            // “让 AI 生成交接”，没写给谁；这里把接收方列出来，发送前看一眼，
+            // 不用等 AI 建了卡才发现提错了人。
+            if preparesCards, let summary = ConversationMentions.targetSummary(
+                for: prompt, in: project, excluding: role.id) {
+                HStack(spacing: 5) {
+                    Image(systemName: "at")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(RelayPalette.accent)
+                        .accessibilityHidden(true)
+                    Text(summary)
+                        .font(.system(size: 12))
+                        .foregroundStyle(RelayPalette.muted)
+                        .lineLimit(1)
+                }
+                .padding(.horizontal, 11)
+                .padding(.top, 9)
+                .accessibilityLabel(summary)
             }
             if !attachmentDrafts.isEmpty {
                 VStack(alignment: .leading, spacing: 4) {
