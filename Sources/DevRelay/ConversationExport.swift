@@ -397,7 +397,7 @@ enum ConversationExport {
         let exported = ExportedConversation(
             project: projectName, role: role.name,
             model: role.model.isEmpty ? role.provider.title : role.model,
-            note: role.note,
+            note: role.note.trimmed,
             messages: messages.compactMap { message in
                 let text = displayText(message)
                 guard !text.trimmed.isEmpty || !(message.attachments ?? []).isEmpty else { return nil }
