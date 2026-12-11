@@ -17,9 +17,6 @@ final class RelayStore {
     /// 各分支上一轮成功跑完用了多久（只记内存，不进磁盘）：回复旁写“用时几秒”，
     /// 下次同样口令等多久心里有数；新一轮开始时清掉，失败和中止不记。
     private(set) var lastTurnDuration: [UUID: TimeInterval] = [:]
-    /// 各分支本会话的轮次耗时统计（只记内存，不进磁盘）：几轮、平均多久、
-    /// 最长多久，分支设置里看；只记成功跑完的轮次，失败和中止不记。
-    private(set) var turnStats: [UUID: TurnStats] = [:]
     /// 各分支最近一次轮次失败的原因（只记内存，不进磁盘）：失败只弹一次 alert
     /// 很容易错过，原因留在对话里，下一轮开始时清掉。
     private(set) var lastTurnError: [UUID: String] = [:]
@@ -43,6 +40,17 @@ final class RelayStore {
     /// 全局搜索跳过去的那条消息：ConversationView 看到它就滚到那条消息，
     /// 滚完自己清掉；分支切换时先选分支再设它，免得旧对话里找不到。
     var jumpToMessageID: UUID? = nil
+    /// 全局搜索跳过去的那张交接卡：等搜索面板关掉，工作台再把卡片详情页
+    /// 弹出来；直接在搜索面板还开着时弹，SwiftUI 一次只能开一张面板。
+    var pendingCardJump: UUID? = nil
+
+    /// 全局搜索跳到某张卡：先切到接收分支，记下要打开的卡，再关掉搜索面板；
+    /// 面板关掉后工作台看到 pendingCardJump 就弹卡片详情。
+    func jumpToCard(_ cardID: UUID, in roleID: UUID) {
+        selectRole(roleID)
+        pendingCardJump = cardID
+        showGlobalSearch = false
+    }
     /// 轮次代次：每次 startTurn 和轮次结束时各加一；流式进度只接受当前代次的更新，
     /// 这样上一轮迟到的进度不会在轮次结束后又把 streamingText 写回来。
     private var turnEpoch: [UUID: Int] = [:]
@@ -79,7 +87,9 @@ final class RelayStore {
             }
             if changed { apply(recovered) }
             selectedProjectID = data.lastProject ?? data.projects.first?.id
-            selectedRoleID = project?.business?.id
+            // 重启后回到上次看的分支：上次看的分支被删了就回主业务。
+            selectedRoleID = project?.lastRole.flatMap { project?.role($0) }?.id
+                ?? project?.business?.id
         } catch {
             storageBlocked = true
             let backupExists = FileManager.default.fileExists(atPath: url.appendingPathExtension("bak").path)
@@ -169,7 +179,8 @@ final class RelayStore {
     func selectProject(_ id: UUID) {
         guard let project = data.projects.first(where: { $0.id == id }) else { return }
         selectedProjectID = id
-        selectedRoleID = project.business?.id
+        // 切项目回到这个项目上次看的分支，没记过就看主业务。
+        selectedRoleID = project.lastRole.flatMap { project.role($0) }?.id ?? project.business?.id
         // 点开项目就记一次最近使用：项目菜单顶部直接点，不用再翻。
         RecentProjects.save(RecentProjects.record(RecentProjects.load(), id: id))
         var next = data
@@ -212,11 +223,14 @@ final class RelayStore {
         selectedRoleID = id
         // 点开分支就记一次最近使用：⌘K 面板顶部直接点，不用再敲字找。
         RecentRoles.save(RecentRoles.record(RecentRoles.load(), id: id))
-        // 点开分支就是已读：已读数记到当前消息数，未读角标清零。
-        guard role.readCount != role.messages.count else { return }
+        // 点开分支就是已读：已读数记到当前消息数，未读角标清零；同时把
+        // 这个分支记成项目上次看的，重启后直接回到这里。
         var next = role
         next.readCount = role.messages.count
-        _ = update(project.id) { $0.roles.replaceByID(next) }
+        _ = update(project.id) { current in
+            current.lastRole = id
+            current.roles.replaceByID(next)
+        }
     }
 
     /// 全局搜索跳到某条消息：先切到那个分支，再把消息 id 交给对话视图去滚。
@@ -393,6 +407,7 @@ final class RelayStore {
                 current.cards[index].updated = now
             }
             current.roles.removeAll { $0.id == id }
+            if current.lastRole == id { current.lastRole = current.business?.id }
         }) else { return false }
         // 分支删了，排队等着发给它的消息也不再发。
         queuedMessages[id] = nil
@@ -844,11 +859,18 @@ final class RelayStore {
                                    attachments: attachments, reply: reply, cardID: cardID,
                                    handoffTargets: handoffTargets, handoffAttachments: handoffAttachments)
                 // 上一轮用时记下来：turnStartedAt 在 defer 里才清，这里还能读到。
-                // 顺手攒进本会话的耗时统计：几轮、平均多久、最长多久，失败和中止不记。
+                // 顺手攒进分支的耗时统计：几轮、平均多久、最长多久，失败和中止不记；
+                // 统计写进分支记录、随数据进磁盘，重启后还在。
                 if let started = turnStartedAt[role.id] {
                     let duration = Date().timeIntervalSince(started)
                     lastTurnDuration[role.id] = duration
-                    turnStats[role.id, default: TurnStats()].record(duration)
+                    _ = update(project.id) { current in
+                        guard var bound = current.role(role.id) else { return }
+                        var stats = bound.turnStats ?? TurnStats()
+                        stats.record(duration)
+                        bound.turnStats = stats
+                        current.roles.replaceByID(bound)
+                    }
                 }
                 onDelivery?(saved)
             } catch {
