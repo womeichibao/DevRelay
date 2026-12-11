@@ -37,4 +37,15 @@ enum KeyboardShortcuts {
         KeyboardShortcutItem(id: "escape", keys: "Esc", action: "关闭搜索或建议列表"),
         KeyboardShortcutItem(id: "next-model", keys: "⌘⌥M", action: "切换到下一个模型"),
     ]
+
+    /// 按按键或动作筛（Raycast 命令面板的搜索思路）：快捷键攒到二十多条，
+    /// 想查“停止是哪个键”时敲“停止”比一页页扫快；空查询返回全部，
+    /// 不区分大小写（敲 esc 也能找到 Esc）。
+    static func filter(query: String) -> [KeyboardShortcutItem] {
+        let needle = query.trimmed.lowercased()
+        guard !needle.isEmpty else { return all }
+        return all.filter {
+            $0.keys.lowercased().contains(needle) || $0.action.lowercased().contains(needle)
+        }
+    }
 }
