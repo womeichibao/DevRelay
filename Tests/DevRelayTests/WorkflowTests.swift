@@ -1,4 +1,5 @@
 import Foundation
+import SwiftUI
 
 @main
 @MainActor
@@ -203,8 +204,11 @@ struct WorkflowTests {
         try await tests.finishedTurnStampsReplyModel()
         try tests.roleLastMessageAgoText()
         try tests.globalSearchSortsNewestFirst()
+        try tests.globalSearchTimeRangeFiltersHits()
+        try tests.appearancePreferenceMapsAndPersists()
+        try tests.sidebarWidthClampsAndPersists()
         try tests.claudeSessionsCarryLastActive()
-        print("工作流、模型、项目设置、附件与 Markdown 199 项检查通过。")
+        print("工作流、模型、项目设置、附件与 Markdown 202 项检查通过。")
     }
 
     func routesApprovedTaskAndResult() async throws {
@@ -4104,6 +4108,102 @@ struct WorkflowTests {
         try check(attachmentHits.map(\.attachment.name) == ["登录旧.pdf", "登录新.pdf"])
         try check(GlobalSearch.sorted(attachmentHits, by: .newestFirst).map(\.attachment.name)
                   == ["登录新.pdf", "登录旧.pdf"])
+    }
+
+    func globalSearchTimeRangeFiltersHits() throws {
+        // 全局搜索按时间范围筛选：今天按自然日算，7 天 / 30 天按 24 小时
+        // 回推；范围外的消息、卡片、附件命中去掉，顺序不变；将来的
+        // 时间也算在内，别让时钟快几分钟的消息被筛掉。
+        let calendar = Calendar.current
+        let noon = calendar.date(bySettingHour: 12, minute: 0, second: 0, of: Date())!
+        let yesterday = noon.addingTimeInterval(-26 * 3600)
+        let eightDaysAgo = noon.addingTimeInterval(-8 * 24 * 3600)
+        let fortyDaysAgo = noon.addingTimeInterval(-40 * 24 * 3600)
+        let laterToday = noon.addingTimeInterval(3600)
+        var project = RelayProject(name: "示例", directory: "/tmp")
+        let business = try require(project.business)
+        let developer = try require(project.roles.first { $0.kind == .developer })
+        addMessage("登录今", to: business.id, in: &project, created: noon)
+        addMessage("登录昨", to: business.id, in: &project, created: yesterday)
+        addMessage("登录8天前", to: developer.id, in: &project, isUser: false, created: eightDaysAgo)
+        addMessage("登录40天前", to: developer.id, in: &project, isUser: false, created: fortyDaysAgo)
+        addMessage("登录未来", to: developer.id, in: &project, isUser: false, created: laterToday)
+        let hits = GlobalSearch.search(in: project, query: "登录")
+        try check(hits.map(\.message.text) == ["登录今", "登录昨", "登录8天前", "登录40天前", "登录未来"])
+        try check(GlobalSearch.filtered(hits, range: .today, now: noon).map(\.message.text)
+                  == ["登录今", "登录未来"])
+        try check(GlobalSearch.filtered(hits, range: .last7Days, now: noon).map(\.message.text)
+                  == ["登录今", "登录昨", "登录未来"])
+        try check(GlobalSearch.filtered(hits, range: .last30Days, now: noon).map(\.message.text)
+                  == ["登录今", "登录昨", "登录8天前", "登录未来"])
+        try check(GlobalSearch.filtered(hits, range: .all, now: noon).count == 5)
+        // 卡片按创建时间筛，附件按所在消息的时间筛。
+        project.cards.append(RelayCard(source: business.id, target: developer.id,
+                                       title: "登录今卡", brief: "登录", created: noon))
+        project.cards.append(RelayCard(source: business.id, target: developer.id,
+                                       title: "登录旧卡", brief: "登录", created: fortyDaysAgo))
+        let cardHits = GlobalSearch.searchCards(in: project, query: "登录")
+        try check(GlobalSearch.filtered(cardHits, range: .last7Days, now: noon).map(\.card.title)
+                  == ["登录今卡"])
+        addMessageWithAttachment("登录今附件", name: "登录今.pdf", to: business.id, in: &project, created: noon)
+        addMessageWithAttachment("登录8天前附件", name: "登录旧.pdf", to: developer.id, in: &project,
+                                 isUser: false, created: eightDaysAgo)
+        let attachmentHits = GlobalSearch.searchAttachments(in: project, query: "登录")
+        try check(GlobalSearch.filtered(attachmentHits, range: .today, now: noon).map(\.attachment.name)
+                  == ["登录今.pdf"])
+        try check(GlobalSearch.filtered(attachmentHits, range: .last30Days, now: noon).map(\.attachment.name)
+                  == ["登录今.pdf", "登录旧.pdf"])
+    }
+
+    func appearancePreferenceMapsAndPersists() throws {
+        // 外观切换：跟随系统时 preferredColorScheme 传 nil，浅色/深色
+        // 各传各的；偏好存在 UserDefaults，重启后还在；存了不认识的
+        // 值时回退到跟随系统，不让坏偏好把界面锁死。
+        try check(AppearancePreference.system.colorScheme == nil)
+        try check(AppearancePreference.light.colorScheme == .light)
+        try check(AppearancePreference.dark.colorScheme == .dark)
+        try check(AppearancePreference.system.title == "跟随系统")
+        let previous = UserDefaults.standard.object(forKey: AppearancePreference.defaultsKey)
+        defer {
+            if let previous {
+                UserDefaults.standard.set(previous, forKey: AppearancePreference.defaultsKey)
+            } else {
+                UserDefaults.standard.removeObject(forKey: AppearancePreference.defaultsKey)
+            }
+        }
+        AppearancePreference.save(.dark)
+        try check(AppearancePreference.load() == .dark)
+        AppearancePreference.save(.light)
+        try check(AppearancePreference.load() == .light)
+        UserDefaults.standard.set("sepia", forKey: AppearancePreference.defaultsKey)
+        try check(AppearancePreference.load() == .system)
+        UserDefaults.standard.removeObject(forKey: AppearancePreference.defaultsKey)
+        try check(AppearancePreference.load() == .system)
+    }
+
+    func sidebarWidthClampsAndPersists() throws {
+        // 侧边栏宽度：夹在 180 到 320 之间，太窄分支名全被截断，太宽
+        // 对话区没地方；宽度存在 UserDefaults，重启后还在，存超了
+        // 范围的值读回来也夹回去，没存过时是默认的 224。
+        try check(SidebarWidth.clamped(100) == 180)
+        try check(SidebarWidth.clamped(224) == 224)
+        try check(SidebarWidth.clamped(500) == 320)
+        let previous = UserDefaults.standard.object(forKey: SidebarWidth.defaultsKey)
+        defer {
+            if let previous {
+                UserDefaults.standard.set(previous, forKey: SidebarWidth.defaultsKey)
+            } else {
+                UserDefaults.standard.removeObject(forKey: SidebarWidth.defaultsKey)
+            }
+        }
+        SidebarWidth.save(260)
+        try check(SidebarWidth.load() == 260)
+        SidebarWidth.save(999)
+        try check(SidebarWidth.load() == 320)
+        SidebarWidth.save(10)
+        try check(SidebarWidth.load() == 180)
+        UserDefaults.standard.removeObject(forKey: SidebarWidth.defaultsKey)
+        try check(SidebarWidth.load() == 224)
     }
 
     func conversationExportProjectMarkdown() throws {

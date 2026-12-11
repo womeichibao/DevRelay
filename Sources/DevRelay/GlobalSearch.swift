@@ -252,6 +252,54 @@ enum GlobalSearch {
         sort == .newestFirst ? hits.sorted { $0.messageCreated > $1.messageCreated } : hits
     }
 
+    /// 时间范围（Slack / GitHub 的搜索时间筛选思路）：对话攒了几个月后，
+    /// 同句话在好几个月前都出现过，只想看最近的；筛掉范围外的命中，
+    /// 不改匹配口径。分支结果没有时间，不参与筛选。纯函数，方便测试。
+    enum TimeRange: String, CaseIterable, Identifiable {
+        case all, today, last7Days, last30Days
+
+        var id: Self { self }
+
+        var title: String {
+            switch self {
+            case .all: "全部时间"
+            case .today: "今天"
+            case .last7Days: "最近 7 天"
+            case .last30Days: "最近 30 天"
+            }
+        }
+
+        /// 日期是否落在范围内：今天按自然日算（从今天 0 点起），
+        /// 7 天 / 30 天按 24 小时回推；将来的时间也算在内，别让时钟
+        /// 快几分钟的消息被筛掉。
+        func contains(_ date: Date, now: Date = Date()) -> Bool {
+            switch self {
+            case .all: true
+            case .today:
+                Calendar.current.isDate(date, inSameDayAs: now)
+            case .last7Days:
+                date >= now.addingTimeInterval(-7 * 24 * 3600)
+            case .last30Days:
+                date >= now.addingTimeInterval(-30 * 24 * 3600)
+            }
+        }
+    }
+
+    /// 按时间范围筛消息命中：范围外的去掉，顺序不变。
+    static func filtered(_ hits: [Hit], range: TimeRange, now: Date = Date()) -> [Hit] {
+        hits.filter { range.contains($0.message.created, now: now) }
+    }
+
+    /// 按时间范围筛卡片命中：按卡片创建时间算，顺序不变。
+    static func filtered(_ hits: [CardHit], range: TimeRange, now: Date = Date()) -> [CardHit] {
+        hits.filter { range.contains($0.card.created, now: now) }
+    }
+
+    /// 按时间范围筛附件命中：按附件所在消息的时间算，顺序不变。
+    static func filtered(_ hits: [AttachmentHit], range: TimeRange, now: Date = Date()) -> [AttachmentHit] {
+        hits.filter { range.contains($0.messageCreated, now: now) }
+    }
+
     /// 命中词分段（GitHub / Linear 的搜索结果思路）：摘要里光写命中处前后
     /// 的上下文还不够，命中词本身加粗才一眼看到为什么这条被搜出来；
     /// Markdown 渲染里做命中高亮成本高、容易把渲染弄乱，摘要是纯文本，

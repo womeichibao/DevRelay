@@ -675,6 +675,16 @@ private struct SessionPickerSheet: View {
                                             .foregroundStyle(.secondary)
                                     }
                                 }
+                                Spacer(minLength: 0)
+                                // 当前绑定（VS Code 的已选标记思路）：重新绑会话时，
+                                // 不标出来就分不清哪个已经绑在这个分支上了，误点
+                                // 同一个等于白绑一次；已绑定的行尾写“当前绑定”。
+                                if session.id == role.sessionID {
+                                    Text("当前绑定")
+                                        .font(.system(size: 11, weight: .semibold))
+                                        .foregroundStyle(RelayPalette.accent)
+                                        .accessibilityLabel("当前绑定的会话")
+                                }
                             }
                             .padding(.vertical, 5)
                             .tag(session.id)
@@ -1745,6 +1755,9 @@ struct GlobalSearchSheet: View {
     let store: RelayStore
     @State private var query = ""
     @State private var sort: GlobalSearch.Sort = .branchOrder
+    // 时间范围（Slack / GitHub 的搜索时间筛选思路）：对话攒久了同句话
+    // 在好几个月前都出现过，只想看最近的；分支结果没有时间，不参与筛选。
+    @State private var timeRange: GlobalSearch.TimeRange = .all
     @Environment(\.dismiss) private var dismiss
     // 键盘选中的行：上下键在全部结果之间移动，回车打开当前行；
     // 查询或排序变了就回到第一行，旧下标别指到不存在的行。
@@ -1753,15 +1766,21 @@ struct GlobalSearchSheet: View {
     @State private var recents: [String] = RecentSearches.load()
 
     private var hits: [GlobalSearch.Hit] {
-        GlobalSearch.sorted(GlobalSearch.search(in: store.data.projects, query: query), by: sort)
+        GlobalSearch.filtered(
+            GlobalSearch.sorted(GlobalSearch.search(in: store.data.projects, query: query), by: sort),
+            range: timeRange)
     }
 
     private var cardHits: [GlobalSearch.CardHit] {
-        GlobalSearch.sorted(GlobalSearch.searchCards(in: store.data.projects, query: query), by: sort)
+        GlobalSearch.filtered(
+            GlobalSearch.sorted(GlobalSearch.searchCards(in: store.data.projects, query: query), by: sort),
+            range: timeRange)
     }
 
     private var attachmentHits: [GlobalSearch.AttachmentHit] {
-        GlobalSearch.sorted(GlobalSearch.searchAttachments(in: store.data.projects, query: query), by: sort)
+        GlobalSearch.filtered(
+            GlobalSearch.sorted(GlobalSearch.searchAttachments(in: store.data.projects, query: query), by: sort),
+            range: timeRange)
     }
 
     private var roleHits: [GlobalSearch.RoleHit] {
@@ -1833,6 +1852,14 @@ struct GlobalSearchSheet: View {
                         .textFieldStyle(.plain)
                         .font(.system(size: 13))
                         .onSubmit { recordRecentSearch() }
+                    // 搜索框清空：搜完一轮直接清掉重搜，不用按住删除键一个个删。
+                    if !query.isEmpty {
+                        Button { query = "" } label: {
+                            Label("清空搜索", systemImage: "xmark.circle.fill").labelStyle(.iconOnly)
+                        }
+                        .buttonStyle(.plain)
+                        .foregroundStyle(RelayPalette.muted)
+                    }
                 }
                 .padding(.horizontal, 12)
                 .padding(.vertical, 8)
@@ -1914,6 +1941,30 @@ struct GlobalSearchSheet: View {
                         .menuStyle(.borderlessButton)
                         .help("搜索结果按分支顺序或最新优先排序")
                         .accessibilityLabel("搜索结果排序，当前\(sort.title)")
+                        // 时间范围：对话攒久了同句话在好几个月前都出现过，
+                        // 只想看最近的；分支结果没有时间，不参与筛选。
+                        Menu {
+                            ForEach(GlobalSearch.TimeRange.allCases) { option in
+                                Button { timeRange = option } label: {
+                                    if timeRange == option {
+                                        Label(option.title, systemImage: "checkmark")
+                                    } else {
+                                        Text(option.title)
+                                    }
+                                }
+                            }
+                        } label: {
+                            HStack(spacing: 3) {
+                                Image(systemName: "calendar")
+                                    .font(.system(size: 9, weight: .medium))
+                                Text(timeRange.title)
+                            }
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(RelayPalette.muted)
+                        }
+                        .menuStyle(.borderlessButton)
+                        .help("只看某个时间范围内的消息、卡片和附件，分支结果不受影响")
+                        .accessibilityLabel("搜索时间范围，当前\(timeRange.title)")
                     }
                     ScrollViewReader { proxy in
                         ScrollView {
@@ -2118,6 +2169,7 @@ struct GlobalSearchSheet: View {
             .padding(24)
             .onChange(of: query) { _, _ in selectedIndex = 0 }
             .onChange(of: sort) { _, _ in selectedIndex = 0 }
+            .onChange(of: timeRange) { _, _ in selectedIndex = 0 }
             // 键盘导航（⌘K 快速切换同款）：搜索框获焦时上下键在结果之间
             // 移动，回车打开当前行；没结果时不拦截，免得挡住别的按键。
             .onKeyPress(phases: .down) { press in
