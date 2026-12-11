@@ -70,6 +70,48 @@ enum GlobalSearch {
         projects.flatMap { searchCards(in: $0, query: query) }
     }
 
+    /// 附件命中：点一下跳到它所在分支的那条消息。文件名是唯一能搜到的
+    /// 东西——附件内容不在本地文本里，搜名字就够用了。
+    struct AttachmentHit: Identifiable, Sendable {
+        let attachment: RelayAttachment
+        let messageID: UUID
+        let messageCreated: Date
+        let isUser: Bool
+        let roleID: UUID
+        let roleName: String
+        let projectID: UUID
+        let projectName: String
+
+        var id: UUID { attachment.id }
+    }
+
+    /// 按项目里的分支顺序、分支内按消息顺序返回附件命中：文件名含查询词
+    /// 就算命中，不区分大小写；空查询返回空数组；已归档的分支不搜，
+    /// 归档就是不想再被翻出来。
+    static func searchAttachments(in project: RelayProject, query: String) -> [AttachmentHit] {
+        let needle = query.trimmed.lowercased()
+        guard !needle.isEmpty else { return [] }
+        var hits: [AttachmentHit] = []
+        for role in project.roles where !role.archived {
+            for message in role.messages {
+                for attachment in message.attachments ?? []
+                    where attachment.name.lowercased().contains(needle) {
+                    hits.append(AttachmentHit(
+                        attachment: attachment, messageID: message.id,
+                        messageCreated: message.created, isUser: message.isUser,
+                        roleID: role.id, roleName: role.name,
+                        projectID: project.id, projectName: project.name))
+                }
+            }
+        }
+        return hits
+    }
+
+    /// 跨项目搜附件：按项目顺序返回命中，点一下切到那个项目、跳到那条消息。
+    static func searchAttachments(in projects: [RelayProject], query: String) -> [AttachmentHit] {
+        projects.flatMap { searchAttachments(in: $0, query: query) }
+    }
+
     /// 命中词分段（GitHub / Linear 的搜索结果思路）：摘要里光写命中处前后
     /// 的上下文还不够，命中词本身加粗才一眼看到为什么这条被搜出来；
     /// Markdown 渲染里做命中高亮成本高、容易把渲染弄乱，摘要是纯文本，
