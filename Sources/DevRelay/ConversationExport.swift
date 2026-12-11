@@ -70,6 +70,14 @@ enum ConversationExport {
         return model
     }
 
+    /// 导出文件头的分支备注行：分支备注是“一句话说明这个分支负责什么”，
+    /// 导出发给别人复盘时，备注跟着文件走，不用另写说明；没写备注时不写这行。
+    static func noteLine(for role: RelayRole) -> String? {
+        let note = role.note.trimmed
+        guard !note.isEmpty else { return nil }
+        return "分支备注：\(note)"
+    }
+
     /// 导出整个项目为 Markdown（Notion 的导出整个工作区思路）：数据备份
     /// 是 JSON、只给恢复用，归档留底或发给别人看时要一份能直接读的；
     /// 全部支的对话按分支分节写进一个文件，交接卡跟在各自的分支后面。
@@ -86,6 +94,7 @@ enum ConversationExport {
             lines.append("## \(role.name)\(role.archived ? "（已归档）" : "")")
             lines.append("")
             lines.append("模型：\(role.model.isEmpty ? role.provider.title : role.model)")
+            if let note = noteLine(for: role) { lines.append(note) }
             lines.append("")
             var previous: RelayMessage?
             for message in role.messages {
@@ -134,8 +143,9 @@ enum ConversationExport {
             "# \(projectName) — \(role.name)",
             "",
             "模型：\(role.model.isEmpty ? role.provider.title : role.model)",
-            "",
         ]
+        if let note = noteLine(for: role) { lines.append(note) }
+        lines.append("")
         var previous: RelayMessage?
         for message in messages {
             let text = displayText(message)
@@ -234,6 +244,9 @@ enum ConversationExport {
             "<h1>\(escaping("\(projectName) — \(role.name)"))</h1>",
             "<p class=\"meta\">模型：\(escaping(role.model.isEmpty ? role.provider.title : role.model))</p>",
         ]
+        if let note = noteLine(for: role) {
+            parts.append("<p class=\"meta\">\(escaping(note))</p>")
+        }
         var previous: RelayMessage?
         for message in messages {
             let text = displayText(message)
@@ -309,8 +322,9 @@ enum ConversationExport {
             "\(projectName) — \(role.name)",
             "",
             "模型：\(role.model.isEmpty ? role.provider.title : role.model)",
-            "",
         ]
+        if let note = noteLine(for: role) { lines.append(note) }
+        lines.append("")
         var previous: RelayMessage?
         for message in messages {
             let text = displayText(message)
@@ -371,6 +385,7 @@ enum ConversationExport {
             var project: String
             var role: String
             var model: String
+            var note: String
             var messages: [ExportedMessage]
             var cards: [ExportedCard]
             var attachments: [ExportedAttachment]
@@ -382,6 +397,7 @@ enum ConversationExport {
         let exported = ExportedConversation(
             project: projectName, role: role.name,
             model: role.model.isEmpty ? role.provider.title : role.model,
+            note: role.note.trimmed,
             messages: messages.compactMap { message in
                 let text = displayText(message)
                 guard !text.trimmed.isEmpty || !(message.attachments ?? []).isEmpty else { return nil }

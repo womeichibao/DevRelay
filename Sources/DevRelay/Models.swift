@@ -623,6 +623,15 @@ enum RelayTime {
         formatter.dateFormat = "HH:mm"
         return formatter.string(from: date)
     }
+
+    /// 时刻悬停时的完整日期时间：只看“14:32”不知道是哪一天，往前翻几天
+    /// 前的消息时鼠标停在时刻上看一眼就知道，不用再去找日期分隔线。
+    static func fullString(from date: Date) -> String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "zh_CN")
+        formatter.dateFormat = "yyyy年M月d日 HH:mm"
+        return formatter.string(from: date)
+    }
 }
 
 extension String {

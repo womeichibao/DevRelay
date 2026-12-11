@@ -181,29 +181,57 @@ struct DraftAttachmentStrip: View {
     }
 }
 
-private struct AttachmentLabel: View {
+/// 附件缩略图（Finder / Photos 的文件列表思路）：图片行先看缩略图认出来，
+/// 不用一个个点开预览；缩略图用 ImageIO 按 100px 在后台解，20 MB 的大图
+/// 也不卡列表；读不到文件时回退到通用图标，不留空白。已发附件条和附件
+/// 一览共用这一份，别两处各写一份。
+struct AttachmentThumbnail: View {
     let attachment: RelayAttachment
     var url: URL?
     var data: Data?
     @State private var thumbnail: CGImage?
 
     var body: some View {
-        HStack(spacing: 6) {
-            Group {
-                if let thumbnail {
-                    Image(decorative: thumbnail, scale: 1)
-                        .resizable()
-                        .scaledToFit()
-                } else {
-                    Image(systemName: attachment.isImage ? "photo" : "doc")
-                        .font(.system(size: 13, weight: .medium))
-                        .foregroundStyle(RelayPalette.muted)
-                }
+        Group {
+            if let thumbnail {
+                Image(decorative: thumbnail, scale: 1)
+                    .resizable()
+                    .scaledToFit()
+            } else {
+                Image(systemName: attachment.isImage ? "photo" : "doc")
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(RelayPalette.muted)
             }
-            .frame(width: 30, height: 24)
-            .background(RelayPalette.slip, in: RoundedRectangle(cornerRadius: 4))
-            .clipShape(RoundedRectangle(cornerRadius: 4))
-            .accessibilityHidden(true)
+        }
+        .frame(width: 30, height: 24)
+        .background(RelayPalette.slip, in: RoundedRectangle(cornerRadius: 4))
+        .clipShape(RoundedRectangle(cornerRadius: 4))
+        .accessibilityHidden(true)
+        .task {
+            guard attachment.isImage else { return }
+            thumbnail = await Task.detached(priority: .utility) { [data, url] in
+                let source = data.flatMap { CGImageSourceCreateWithData($0 as CFData, nil) }
+                    ?? url.flatMap { CGImageSourceCreateWithURL($0 as CFURL, nil) }
+                guard let source else { return nil as CGImage? }
+                let options: [CFString: Any] = [
+                    kCGImageSourceCreateThumbnailFromImageAlways: true,
+                    kCGImageSourceCreateThumbnailWithTransform: true,
+                    kCGImageSourceThumbnailMaxPixelSize: 100,
+                ]
+                return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
+            }.value
+        }
+    }
+}
+
+private struct AttachmentLabel: View {
+    let attachment: RelayAttachment
+    var url: URL?
+    var data: Data?
+
+    var body: some View {
+        HStack(spacing: 6) {
+            AttachmentThumbnail(attachment: attachment, url: url, data: data)
 
             VStack(alignment: .leading, spacing: 1) {
                 Text(attachment.name)
@@ -223,19 +251,5 @@ private struct AttachmentLabel: View {
             }
         }
         .fixedSize(horizontal: true, vertical: false)
-        .task {
-            guard attachment.isImage else { return }
-            thumbnail = await Task.detached(priority: .utility) { [data, url] in
-                let source = data.flatMap { CGImageSourceCreateWithData($0 as CFData, nil) }
-                    ?? url.flatMap { CGImageSourceCreateWithURL($0 as CFURL, nil) }
-                guard let source else { return nil as CGImage? }
-                let options: [CFString: Any] = [
-                    kCGImageSourceCreateThumbnailFromImageAlways: true,
-                    kCGImageSourceCreateThumbnailWithTransform: true,
-                    kCGImageSourceThumbnailMaxPixelSize: 100,
-                ]
-                return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
-            }.value
-        }
     }
 }
