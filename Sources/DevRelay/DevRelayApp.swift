@@ -19,6 +19,8 @@ struct DevRelayApp: App {
                     .keyboardShortcut("k", modifiers: .command)
                 Button("全局搜索…") { store.showGlobalSearch = true }
                     .keyboardShortcut("f", modifiers: [.command, .shift])
+                Button("待处理总览…") { store.showPendingOverview = true }
+                    .keyboardShortcut("t", modifiers: [.command, .shift])
                 Divider()
                 Button("上一个项目") { store.selectAdjacentProject(step: -1) }
                     .keyboardShortcut(.leftArrow, modifiers: [.command, .option])
@@ -26,6 +28,13 @@ struct DevRelayApp: App {
                 Button("下一个项目") { store.selectAdjacentProject(step: 1) }
                     .keyboardShortcut(.rightArrow, modifiers: [.command, .option])
                     .disabled(store.data.projects.count < 2)
+            }
+            CommandMenu("对话") {
+                // 停止当前轮次（macOS 里 ⌘. 是通用的“取消”）：轮次跑太久时
+                // 键盘上直接停，不用摸到鼠标点“停止”。
+                Button("停止当前轮次") { store.cancelCurrentTurn() }
+                    .keyboardShortcut(".", modifiers: .command)
+                    .disabled(store.selectedRoleID.map { !store.isRunning($0) } ?? true)
             }
             CommandMenu("模型") {
                 Button("下一个模型") { store.cycleModel() }

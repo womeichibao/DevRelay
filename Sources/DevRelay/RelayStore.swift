@@ -37,6 +37,8 @@ final class RelayStore {
     var showDiagnostics = false
     /// 全局搜索是否打开：由应用的“前往”菜单和 ⌘⇧F 控制。
     var showGlobalSearch = false
+    /// 待处理总览是否打开：由侧边栏按钮和“前往”菜单的 ⌘⇧T 控制。
+    var showPendingOverview = false
     /// 全局搜索跳过去的那条消息：ConversationView 看到它就滚到那条消息，
     /// 滚完自己清掉；分支切换时先选分支再设它，免得旧对话里找不到。
     var jumpToMessageID: UUID? = nil
@@ -51,6 +53,16 @@ final class RelayStore {
         pendingCardJump = cardID
         showGlobalSearch = false
     }
+
+    /// 待处理总览里跳到某张卡：先切到它所在的项目、再切到接收分支，记下要
+    /// 打开的卡，关掉总览面板；面板关掉后工作台看到 pendingCardJump 就弹详情。
+    func jumpToCard(_ cardID: UUID, in projectID: UUID, to roleID: UUID) {
+        selectProject(projectID)
+        selectRole(roleID)
+        pendingCardJump = cardID
+        showPendingOverview = false
+    }
+
     /// 轮次代次：每次 startTurn 和轮次结束时各加一；流式进度只接受当前代次的更新，
     /// 这样上一轮迟到的进度不会在轮次结束后又把 streamingText 写回来。
     private var turnEpoch: [UUID: Int] = [:]
@@ -761,6 +773,13 @@ final class RelayStore {
     func cancelTurn(for roleID: UUID) {
         cancelTokens[roleID]?.cancel()
         runningTasks[roleID]?.cancel()
+    }
+
+    /// 停止当前分支正在执行的轮次（macOS 里 ⌘. 是通用的“取消”）：
+    /// 轮次跑太久时不用摸到鼠标点“停止”，键盘上直接停；没在执行时什么都不做。
+    func cancelCurrentTurn() {
+        guard let id = selectedRoleID, isRunning(id) else { return }
+        cancelTurn(for: id)
     }
 
     private func applyProgress(_ progress: AgentProgress, for roleID: UUID, epoch: Int) {

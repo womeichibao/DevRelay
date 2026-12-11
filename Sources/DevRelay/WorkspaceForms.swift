@@ -1519,3 +1519,95 @@ struct GlobalSearchSheet: View {
         }
     }
 }
+
+/// 待处理总览（Linear 收件箱的思路）：全部项目的待确认卡按项目分段列出，
+/// 点一下切到那个项目、打开卡片详情；没有待确认时显示空态。
+/// 跳卡走 store.jumpToCard：它会关掉本面板，工作台再弹卡片详情。
+struct PendingOverviewSheet: View {
+    let store: RelayStore
+    @Environment(\.dismiss) private var dismiss
+
+    private var groups: [PendingOverview.Group] {
+        PendingOverview.groups(projects: store.data.projects)
+    }
+
+    var body: some View {
+        DialogFrame(title: "待处理总览", symbol: "tray.full", width: 560) {
+            VStack(alignment: .leading, spacing: 12) {
+                Text("全部项目共 \(PendingOverview.totalPending(in: store.data.projects)) 张待确认交接，按最老优先排。")
+                    .font(.system(size: 12))
+                    .foregroundStyle(RelayPalette.muted)
+                if groups.isEmpty {
+                    VStack(spacing: 7) {
+                        Image(systemName: "checkmark.circle")
+                            .font(.system(size: 22, weight: .light))
+                            .accessibilityHidden(true)
+                        Text("暂无待确认交接")
+                            .font(.system(size: 12, weight: .medium))
+                    }
+                    .foregroundStyle(RelayPalette.muted)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 36)
+                } else {
+                    ScrollView {
+                        LazyVStack(alignment: .leading, spacing: 16) {
+                            ForEach(groups) { group in
+                                VStack(alignment: .leading, spacing: 8) {
+                                    HStack(spacing: 6) {
+                                        Text(group.project.name)
+                                            .font(.system(size: 12, weight: .semibold))
+                                            .foregroundStyle(RelayPalette.muted)
+                                        Text("\(group.cards.count) 张")
+                                            .font(.system(size: 11, weight: .medium))
+                                            .foregroundStyle(RelayPalette.muted)
+                                    }
+                                    .padding(.horizontal, 4)
+                                    ForEach(group.cards) { card in
+                                        Button {
+                                            store.jumpToCard(card.id, in: group.project.id, to: card.target)
+                                        } label: {
+                                            VStack(alignment: .leading, spacing: 4) {
+                                                Text(card.title)
+                                                    .font(.system(size: 13, weight: .semibold))
+                                                    .foregroundStyle(RelayPalette.ink)
+                                                    .lineLimit(1)
+                                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                                Text(card.brief)
+                                                    .font(.system(size: 12))
+                                                    .foregroundStyle(RelayPalette.muted)
+                                                    .lineLimit(1)
+                                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                                HStack(spacing: 6) {
+                                                    CardRoute(
+                                                        source: group.project.role(card.source)?.name ?? "来源分支",
+                                                        target: group.project.role(card.target)?.name ?? "接收分支"
+                                                    )
+                                                    Text(RelayTime.agoString(from: card.created))
+                                                        .font(.system(size: 11))
+                                                        .foregroundStyle(RelayPalette.muted)
+                                                }
+                                            }
+                                            .padding(.horizontal, 12)
+                                            .padding(.vertical, 9)
+                                            .frame(maxWidth: .infinity, alignment: .leading)
+                                            .background(RelayPalette.paper.opacity(0.75),
+                                                        in: RoundedRectangle(cornerRadius: 10))
+                                        }
+                                        .buttonStyle(.plain)
+                                        .accessibilityLabel("打开\(card.title)")
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    .frame(maxHeight: 380)
+                }
+            }
+            .padding(24)
+        } actions: {
+            Button("关闭", role: .cancel) { dismiss() }
+                .relayAction(prominent: true)
+                .keyboardShortcut(.cancelAction)
+        }
+    }
+}

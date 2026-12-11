@@ -78,6 +78,10 @@ struct WorkspaceView: View {
         .foregroundStyle(RelayPalette.ink)
         .onAppear { composerDrafts = ComposerDrafts.load() }
         .onChange(of: composerDrafts) { _, drafts in ComposerDrafts.save(drafts) }
+        // Dock 徽标（Mail / Messages 的思路）：待确认卡数写在 Dock 图标上，
+        // 应用不在前台时也不会漏掉要审的卡；总数变了就跟着更新。
+        .onAppear { updateDockBadge() }
+        .onChange(of: totalPending) { _, _ in updateDockBadge() }
         .sheet(item: $sheet) { action in
             switch action {
             case .project:
@@ -130,9 +134,21 @@ struct WorkspaceView: View {
         )) {
             GlobalSearchSheet(store: store)
         }
+        .sheet(isPresented: Binding(
+            get: { store.showPendingOverview },
+            set: { store.showPendingOverview = $0 }
+        )) {
+            PendingOverviewSheet(store: store)
+        }
         // 全局搜索跳到交接卡：搜索面板关掉后，再把卡片详情页弹出来；
         // 面板还开着时直接弹会被 SwiftUI 拦掉，所以等它关掉再弹。
         .onChange(of: store.showGlobalSearch) { _, shown in
+            guard !shown, let id = store.pendingCardJump else { return }
+            store.pendingCardJump = nil
+            sheet = .review(id)
+        }
+        // 待处理总览跳到交接卡：同全局搜索，总览面板关掉后，再把卡片详情页弹出来。
+        .onChange(of: store.showPendingOverview) { _, shown in
             guard !shown, let id = store.pendingCardJump else { return }
             store.pendingCardJump = nil
             sheet = .review(id)
@@ -297,6 +313,31 @@ struct WorkspaceView: View {
             }
             Spacer(minLength: 0)
             Divider()
+            // 待处理总览（Linear 收件箱 / Slack 未读汇总的思路）：待确认卡分散在
+            // 各个项目里，不切项目就看不到；点一下列出全部项目的待确认卡，
+            // 角标写总数，应用在后台时 Dock 上也有这个数。
+            Button { store.showPendingOverview = true } label: {
+                HStack {
+                    Label("待处理总览", systemImage: "tray.full")
+                        .font(.system(size: 13, weight: .medium))
+                    Spacer()
+                    if totalPending > 0 {
+                        Text("\(totalPending)")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(RelayPalette.paper)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(RelayPalette.accent, in: Capsule())
+                            .accessibilityLabel("\(totalPending) 张待确认交接")
+                    }
+                }
+                .padding(.vertical, 8)
+                .padding(.horizontal, 9)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(RelayRowStyle())
+            .help("查看全部项目的待确认交接 (⌘⇧T)")
             Button { store.showQuickSwitcher = true } label: {
                 HStack {
                     Label("快速切换", systemImage: "magnifyingglass")
@@ -347,6 +388,16 @@ struct WorkspaceView: View {
             guard copiedDirectory, (try? await Task.sleep(for: .seconds(2))) != nil, !Task.isCancelled else { return }
             copiedDirectory = false
         }
+    }
+
+    /// 全部项目待确认卡总数：侧边栏总览按钮旁的角标和 Dock 徽标都用它，
+    /// 应用在后台时也能一眼看到有几张卡等着审。
+    private var totalPending: Int { PendingOverview.totalPending(in: store.data.projects) }
+
+    /// Dock 徽标（Mail / Messages 的思路）：待确认卡数写在 Dock 图标上，
+    /// 应用不在前台时也不会漏掉要审的卡；没有待确认时清掉徽标。
+    private func updateDockBadge() {
+        NSApp.dockTile.badgeLabel = totalPending > 0 ? "\(totalPending)" : ""
     }
 
     /// 项目菜单里的一行：当前项目打勾；最近区和全部列表共用。
@@ -1227,6 +1278,15 @@ private struct ConversationView: View {
         .background(RelayPalette.ink, in: RoundedRectangle(cornerRadius: 17))
         .frame(maxWidth: 470, alignment: .trailing)
         .frame(maxWidth: .infinity, alignment: .trailing)
+        // 右键菜单（Slack / Telegram 的思路）：悬停按钮要摸到才出现，触控板用户
+        // 右键一点就能复制、引用、收藏，不用先把鼠标挪到操作行上。
+        .contextMenu {
+            Button("复制文本") { _ = copyMessageText(text) }
+            Button("引用这条消息") { insertQuote(messageText(message)) }
+            Button(message.starred ? "取消收藏" : "收藏消息") {
+                store.toggleStarred(messageID: message.id, for: role.id)
+            }
+        }
     }
 
     private func handoffMessage(_ message: RelayMessage, cardIDs: [UUID]) -> some View {
@@ -1276,6 +1336,14 @@ private struct ConversationView: View {
         .background(RelayPalette.accentWash, in: RoundedRectangle(cornerRadius: 17))
         .frame(maxWidth: 470, alignment: .trailing)
         .frame(maxWidth: .infinity, alignment: .trailing)
+        // 右键菜单：同用户消息，复制、引用、收藏都在右键里，不用先摸悬停按钮。
+        .contextMenu {
+            Button("复制文本") { _ = copyMessageText(messageText(message)) }
+            Button("引用这条消息") { insertQuote(messageText(message)) }
+            Button(message.starred ? "取消收藏" : "收藏消息") {
+                store.toggleStarred(messageID: message.id, for: role.id)
+            }
+        }
     }
 
     private var conversationIntro: some View {
@@ -1995,6 +2063,18 @@ struct AssistantMessage: View {
         .onHover { hovering = $0 }
         .focusable()
         .focused($focused)
+        // 右键菜单（Slack / Telegram 的思路）：复制、引用、收藏都在右键里，
+        // 触控板用户不用先把鼠标挪到悬停才出现的按钮上；复制分 Markdown 原文和纯文本。
+        .contextMenu {
+            Button("复制 Markdown 原文") { _ = copyMessageText(reply) }
+            Button("复制纯文本") { _ = copyMessageText(MessageCopy.plainText(from: reply)) }
+            if let quote {
+                Button("引用回复") { quote(reply) }
+            }
+            if let toggleStar {
+                Button(starred ? "取消收藏" : "收藏消息", action: toggleStar)
+            }
+        }
         .onKeyPress(phases: .down) { press in
             guard press.key == KeyEquivalent("c"), press.modifiers.contains(.command) else { return .ignored }
             keyboardCopied = copyMessageText(reply)
@@ -2074,6 +2154,9 @@ private struct HandoffPane: View {
     // 交接卡分组（Linear 的分组视图）：待处理卡多时按接收分支或按状态分段列出，
     // 找某个分支或某类状态的卡不用在整列里扫；分组在筛选之后做，只分筛出来的卡。
     @State private var grouping: CardGroupingMode = .none
+    // 交接卡排序（Linear 的排序菜单）：待处理默认最老优先、先来先办；
+    // 想先看最新来的卡时切到最新优先，排序在筛选之后做。
+    @State private var sortOrder: CardSortOrder = .oldestFirst
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var awaiting: [RelayCard] {
@@ -2134,9 +2217,10 @@ private struct HandoffPane: View {
                 .padding(.top, 10)
 
             let base = showingHistory ? history : awaiting
-            let visible = CardFilter.apply(cards: base, status: filterStatus, target: filterTarget,
-                                           source: filterSource,
-                                           query: filterQuery, roleName: { project.role($0)?.name })
+            let visible = CardGrouping.sorted(cards: CardFilter.apply(cards: base, status: filterStatus, target: filterTarget,
+                                               source: filterSource,
+                                               query: filterQuery, roleName: { project.role($0)?.name }),
+                                              order: sortOrder)
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 9) {
                     if visible.isEmpty {
@@ -2334,6 +2418,28 @@ private struct HandoffPane: View {
                 .menuStyle(.borderlessButton)
                 .help("按接收分支或按状态分组显示交接卡")
                 .accessibilityLabel("交接卡分组，当前\(grouping.title)")
+                Menu {
+                    ForEach(CardSortOrder.allCases) { order in
+                        Button { sortOrder = order } label: {
+                            if sortOrder == order {
+                                Label(order.title, systemImage: "checkmark")
+                            } else {
+                                Text(order.title)
+                            }
+                        }
+                    }
+                } label: {
+                    HStack(spacing: 3) {
+                        Image(systemName: "arrow.up.arrow.down")
+                            .font(.system(size: 9, weight: .medium))
+                        Text(sortOrder.title)
+                    }
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(RelayPalette.muted)
+                }
+                .menuStyle(.borderlessButton)
+                .help("待处理卡按创建时间排序：最老优先或最新优先")
+                .accessibilityLabel("交接卡排序，当前\(sortOrder.title)")
             }
             HStack(spacing: 6) {
                 Image(systemName: "magnifyingglass")
