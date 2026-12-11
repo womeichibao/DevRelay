@@ -1800,6 +1800,30 @@ private struct ConversationView: View {
                 .padding(.top, 9)
                 .accessibilityLabel(summary)
             }
+            // 模型不可用时输入框直接拦住（和侧边栏警告同一条判断）：侧边栏
+            // 写了警告，输入框里还能照常发、点了才弹错，等于没拦住；这里
+            // 写明原因、发送按钮一起禁用，点“分支设置…”直接去修。
+            if let reason = ModelAvailability.sendBlockedReason(for: role, catalog: store.modelCatalog) {
+                HStack(spacing: 5) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(RelayPalette.warning)
+                        .accessibilityHidden(true)
+                    Text("发不出去：\(reason)，先在分支设置里修好。")
+                        .font(.system(size: 12))
+                        .foregroundStyle(RelayPalette.warning)
+                        .lineLimit(1)
+                    Spacer(minLength: 4)
+                    Button("分支设置…", action: settings)
+                        .buttonStyle(.borderless)
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(RelayPalette.accent)
+                        .help("打开分支设置，重新选择模型")
+                        .accessibilityLabel("打开分支设置")
+                }
+                .padding(.horizontal, 11)
+                .padding(.top, 9)
+            }
             if !attachmentDrafts.isEmpty {
                 VStack(alignment: .leading, spacing: 4) {
                     DraftAttachmentStrip(drafts: attachmentDrafts,
@@ -1886,7 +1910,8 @@ private struct ConversationView: View {
                 }
                 .relayAction(prominent: true)
                 .disabled(attachmentLoads > 0 || (attachmentDrafts.isEmpty
-                    && prompt.trimmed.isEmpty))
+                    && prompt.trimmed.isEmpty)
+                    || ModelAvailability.sendBlockedReason(for: role, catalog: store.modelCatalog) != nil)
                 .help(store.isRunning(role.id)
                     ? "当前轮次结束后自动发送，不用等在原地（回车排队，Ctrl+回车换行）"
                     : (aiMediatedHandoff
@@ -2271,7 +2296,8 @@ private struct ConversationView: View {
     }
 
     private func sendPrompt() {
-        guard !sendingAttachments, attachmentLoads == 0 else { return }
+        guard !sendingAttachments, attachmentLoads == 0,
+              ModelAvailability.sendBlockedReason(for: role, catalog: store.modelCatalog) == nil else { return }
         let text = prompt
         if attachmentDrafts.isEmpty {
             if store.send(prompt, from: role.id) { recordSentPrompt(text); clearPrompt() }

@@ -108,7 +108,7 @@ enum CompatibleAdapter {
             return (nil, nil, true, text)
         }
         // 既不是流式块也不是完整 Completion：记一条诊断日志后忽略，不让一行坏数据断了整轮。
-        AdapterDiagnostics.note("无法解析的 SSE 行")
+        AdapterDiagnostics.note("无法解析的 SSE 行", source: "自配模型")
         return (nil, nil, false, nil)
     }
 

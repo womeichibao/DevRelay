@@ -15,7 +15,8 @@ struct QuickSwitcherSheet: View {
                 QuickSwitchItem(
                     id: role.id, name: role.name, project: project.name, projectID: project.id,
                     model: role.model.isEmpty ? role.provider.title : role.model,
-                    pending: project.pendingCardCount(for: role.id), archived: role.archived
+                    pending: project.pendingCardCount(for: role.id), archived: role.archived,
+                    running: store.isRunning(role.id)
                 )
             }
         }
@@ -127,6 +128,18 @@ struct QuickSwitcherSheet: View {
                     .foregroundStyle(RelayPalette.muted)
             }
             Spacer()
+            if item.running {
+                HStack(spacing: 4) {
+                    Circle()
+                        .fill(RelayPalette.accent)
+                        .frame(width: 6, height: 6)
+                        .accessibilityHidden(true)
+                    Text("执行中")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(RelayPalette.accent)
+                }
+                .accessibilityLabel("正在执行")
+            }
             if item.pending > 0 {
                 Text("\(item.pending) 张待确认")
                     .font(.system(size: 11, weight: .semibold))

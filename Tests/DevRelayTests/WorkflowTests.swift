@@ -49,6 +49,7 @@ struct WorkflowTests {
         try tests.exportStarredMessagesOnly()
         try tests.mentionTargetSummaryListsRecipients()
         try tests.quickSwitchFiltersAndSorts()
+        try tests.quickSwitchKeepsRunningFlag()
         try tests.roleOrderingPutsPinnedFirst()
         try tests.roleOrderingMoveKeepsGroups()
         try tests.moveRolePersistsOrder()
@@ -89,6 +90,7 @@ struct WorkflowTests {
         try tests.cardGroupingGroupsByTargetInOrder()
         try tests.cardGroupingGroupsByStatusInOrder()
         try tests.adapterDiagnosticsKeepsRecentEntries()
+        try tests.adapterDiagnosticsFiltersBySource()
         try tests.projectAdjacentIndexWrapsAround()
         try tests.projectSwitchShortcutsMoveBetweenProjects()
         try tests.conversationStartersForEachRole()
@@ -109,6 +111,7 @@ struct WorkflowTests {
         try tests.turnDurationStrings()
         try await tests.turnDurationIsRecordedAfterSuccessfulTurn()
         try tests.conversationExportIncludesRelatedCards()
+        try tests.conversationExportCardSectionIncludesAcceptanceAndNote()
         try tests.sendQueueCapsAtFiveAndKeepsOrder()
         try await tests.queuedMessageSendsAfterCurrentTurnFinishes()
         try await tests.queuedMessageCanBeCancelledBeforeItSends()
@@ -131,6 +134,7 @@ struct WorkflowTests {
         try tests.jumpToCardSelectsTargetAndClosesSearch()
         try tests.conversationExportIncludesAttachmentList()
         try tests.modelAvailabilityWarnsWhenDisabledOrRemoved()
+        try tests.modelAvailabilityBlocksSendWhenUnusable()
         try tests.pendingOverviewGroupsPendingAcrossProjects()
         try tests.pendingOverviewJumpSwitchesProjectAndOpensCard()
         try tests.cardGroupingSortsOldestAndNewestFirst()
@@ -180,7 +184,7 @@ struct WorkflowTests {
         try tests.roleLastMessageAgoText()
         try tests.globalSearchSortsNewestFirst()
         try tests.claudeSessionsCarryLastActive()
-        print("工作流、模型、项目设置、附件与 Markdown 175 项检查通过。")
+        print("工作流、模型、项目设置、附件与 Markdown 179 项检查通过。")
     }
 
     func routesApprovedTaskAndResult() async throws {
@@ -1567,6 +1571,22 @@ struct WorkflowTests {
         try check(QuickSwitch.filter(items, query: "不存在").isEmpty)
     }
 
+    func quickSwitchKeepsRunningFlag() throws {
+        // ⌘K 行显示执行中：running 跟着条目走过过滤和排序，不改原有顺序；
+        // 归档的分支仍沉底，正在跑也不例外。
+        let projectID = UUID()
+        let items = [
+            QuickSwitchItem(id: UUID(), name: "开发", project: "示例", projectID: projectID, model: "gpt-5", pending: 0, archived: false, running: true),
+            QuickSwitchItem(id: UUID(), name: "测试", project: "示例", projectID: projectID, model: "claude", pending: 0, archived: false),
+            QuickSwitchItem(id: UUID(), name: "主业务", project: "示例", projectID: projectID, model: "gpt-5", pending: 0, archived: true, running: true),
+        ]
+        let all = QuickSwitch.filter(items, query: "")
+        try check(all.map(\.name) == ["开发", "测试", "主业务"])
+        try check(all.first?.running == true)
+        try check(all[1].running == false)
+        try check(all.last?.running == true)
+    }
+
     func roleOrderingPutsPinnedFirst() throws {
         // 分支置顶：置顶的排前面，组内保持原有顺序；都没置顶时顺序不变。
         let project = RelayProject(name: "示例", directory: "/tmp")
@@ -2124,19 +2144,35 @@ struct WorkflowTests {
         // 诊断日志：同一标签只记一次；超过 100 条只留最近 100 条；清空后重记。
         AdapterDiagnostics.clear()
         defer { AdapterDiagnostics.clear() }
-        AdapterDiagnostics.note("未知 A")
-        AdapterDiagnostics.note("未知 A")
-        AdapterDiagnostics.note("未知 B")
+        AdapterDiagnostics.note("未知 A", source: "Codex")
+        AdapterDiagnostics.note("未知 A", source: "Codex")
+        AdapterDiagnostics.note("未知 B", source: "Claude")
         try check(AdapterDiagnostics.entries().map(\.label) == ["未知 A", "未知 B"])
-        for index in 0..<150 { AdapterDiagnostics.note("第 \(index) 条") }
+        for index in 0..<150 { AdapterDiagnostics.note("第 \(index) 条", source: "自配模型") }
         let entries = AdapterDiagnostics.entries()
         try check(entries.count == AdapterDiagnostics.maximumEntries)
         try check(entries.first?.label == "第 50 条")
         try check(entries.last?.label == "第 149 条")
         AdapterDiagnostics.clear()
         try check(AdapterDiagnostics.entries().isEmpty)
-        AdapterDiagnostics.note("未知 A")
+        AdapterDiagnostics.note("未知 A", source: "Codex")
         try check(AdapterDiagnostics.entries().map(\.label) == ["未知 A"])
+    }
+
+    func adapterDiagnosticsFiltersBySource() throws {
+        // 诊断日志按来源筛选：记的时候带上来源，筛 Codex 只剩 Codex 的，
+        // 不筛全留着，不存在的来源一条没有；来源也跟着记录一起存。
+        AdapterDiagnostics.clear()
+        defer { AdapterDiagnostics.clear() }
+        AdapterDiagnostics.note("Codex 未知 A", source: "Codex")
+        AdapterDiagnostics.note("Claude 未知 B", source: "Claude")
+        AdapterDiagnostics.note("SSE 未知 C", source: "自配模型")
+        let entries = AdapterDiagnostics.entries()
+        try check(entries.map(\.source) == ["Codex", "Claude", "自配模型"])
+        try check(AdapterDiagnostics.filtered(entries, source: "Codex").map(\.label) == ["Codex 未知 A"])
+        try check(AdapterDiagnostics.filtered(entries, source: "Claude").map(\.label) == ["Claude 未知 B"])
+        try check(AdapterDiagnostics.filtered(entries, source: nil).count == 3)
+        try check(AdapterDiagnostics.filtered(entries, source: "没有这个来源").isEmpty)
     }
 
     func conversationStartersForEachRole() throws {
@@ -2639,6 +2675,56 @@ struct WorkflowTests {
         let empty = ConversationExport.markdown(projectName: project.name, role: business,
                                                 messages: messages, displayText: \.text)
         try check(!empty.contains("交接卡"))
+    }
+
+    func conversationExportCardSectionIncludesAcceptanceAndNote() throws {
+        // 导出对话的交接卡附带验收条件与备注：只写标题和口令，复盘的人看不出
+        // 这张卡做到什么程度算完、又为什么先不确认；勾选状态一起带上。
+        // Markdown、纯文本、JSON 三处都要有，验收为空、备注为空时不写多余行。
+        let project = RelayProject(name: "示例", directory: "/tmp")
+        let business = try require(project.business)
+        let developer = try require(project.roles.first { $0.kind == .developer })
+        let messages = [RelayMessage(isUser: true, text: "开工")]
+        var card = RelayCard(source: business.id, target: developer.id,
+                             title: "落地登录", brief: "实现登录表单",
+                             acceptance: "- 登录成功进首页\n- 错密码有提示")
+        card.checkedAcceptance = [0]
+        card.note = "等老王确认再发"
+        let cards = [card]
+        let roleName = { (id: UUID) in project.role(id)?.name ?? "" }
+        let markdown = ConversationExport.markdown(projectName: project.name, role: business,
+                                                   messages: messages, displayText: \.text,
+                                                   cards: cards, roleName: roleName)
+        try check(markdown.contains("[x] 登录成功进首页"))
+        try check(markdown.contains("[ ] 错密码有提示"))
+        try check(markdown.contains("备注：等老王确认再发"))
+        let text = ConversationExport.plainText(projectName: project.name, role: business,
+                                                messages: messages, displayText: \.text,
+                                                cards: cards, roleName: roleName)
+        try check(text.contains("[x] 登录成功进首页"))
+        try check(text.contains("备注：等老王确认再发"))
+        let json = ConversationExport.json(projectName: project.name, role: business,
+                                           messages: messages, displayText: \.text,
+                                           cards: cards, roleName: roleName)
+        struct Decoded: Decodable {
+            struct Card: Decodable {
+                var brief: String
+                var acceptance: [String]
+                var checkedAcceptance: [Int]
+                var note: String
+            }
+            var cards: [Card]
+        }
+        let decoded = try JSONDecoder().decode(Decoded.self, from: json.data(using: .utf8)!)
+        try check(decoded.cards.first?.brief == "实现登录表单")
+        try check(decoded.cards.first?.acceptance == ["登录成功进首页", "错密码有提示"])
+        try check(decoded.cards.first?.checkedAcceptance == [0])
+        try check(decoded.cards.first?.note == "等老王确认再发")
+        let html = ConversationExport.html(projectName: project.name, role: business,
+                                           messages: messages, displayText: \.text,
+                                           cards: cards, roleName: roleName)
+        try check(html.contains("[x] 登录成功进首页"))
+        try check(html.contains("备注：等老王确认再发"))
     }
 
     func sendQueueCapsAtFiveAndKeepsOrder() throws {
@@ -3178,6 +3264,33 @@ struct WorkflowTests {
         try check(ModelAvailability.warning(for: compatible, catalog: catalog) == "模型已停用")
         compatible.modelConnectionID = nil
         try check(ModelAvailability.warning(for: compatible, catalog: catalog) == nil)
+    }
+
+    func modelAvailabilityBlocksSendWhenUnusable() throws {
+        // 输入框直接拦住：和 resolvedRole 同一条判断，模型已移除、已停用、
+        // 自配模型没绑接入或没选模型时都给一句原因；能发时为 nil。
+        let connection = ModelConnection(id: UUID(), name: "本地", endpoint: "https://example.com",
+                                         enabledModels: ["m1"])
+        let catalog = ModelCatalog(connections: [connection], nativeModels: ["codex": ["gpt-5"]])
+        var native = RelayRole(kind: .developer)
+        native.model = "gpt-5"
+        try check(ModelAvailability.sendBlockedReason(for: native, catalog: catalog) == nil)
+        native.model = "gpt-9"
+        try check(ModelAvailability.sendBlockedReason(for: native, catalog: catalog) == "模型已移除")
+        native.model = ""
+        try check(ModelAvailability.sendBlockedReason(for: native, catalog: catalog) == nil)
+        var compatible = RelayRole(kind: .developer)
+        compatible.provider = .compatible
+        compatible.modelConnectionID = connection.id
+        compatible.model = "m1"
+        try check(ModelAvailability.sendBlockedReason(for: compatible, catalog: catalog) == nil)
+        compatible.model = "m2"
+        try check(ModelAvailability.sendBlockedReason(for: compatible, catalog: catalog) == "模型已停用")
+        compatible.model = ""
+        try check(ModelAvailability.sendBlockedReason(for: compatible, catalog: catalog) == "未选择模型")
+        compatible.modelConnectionID = nil
+        compatible.model = "m1"
+        try check(ModelAvailability.sendBlockedReason(for: compatible, catalog: catalog) == "未选择模型")
     }
 
     func cardOverdueOldestDaysForRole() throws {

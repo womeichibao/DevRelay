@@ -307,7 +307,7 @@ enum ClaudeAdapter {
                 texts[id] = text
             }
         }
-        for unknown in unknownBlocks { AdapterDiagnostics.note("Claude 内容块类型：\(unknown)") }
+        for unknown in unknownBlocks { AdapterDiagnostics.note("Claude 内容块类型：\(unknown)", source: "Claude") }
         let combined = order.compactMap { texts[$0] }.filter { !$0.isEmpty }.joined(separator: "\n\n")
         return (combined, toolNames)
     }
