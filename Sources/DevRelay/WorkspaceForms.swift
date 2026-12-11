@@ -612,9 +612,10 @@ private struct SessionPickerSheet: View {
     @State private var searchText = ""
 
     /// 筛出来的会话：空查询返回全部；筛完把选中的那一行清掉，免得
-    /// 选中的会话不在列表里、“使用选中的会话”还亮着。
+    /// 选中的会话不在列表里、“使用选中的会话”还亮着。按最后活动时间排，
+    /// 最近动过的在上面，拿不到时间的沉底。
     private var filteredSessions: [SessionChoice] {
-        SessionChoiceFilter.filter(sessions, query: searchText)
+        SessionChoiceFilter.sortedByRecency(SessionChoiceFilter.filter(sessions, query: searchText))
     }
 
     var body: some View {
@@ -1172,6 +1173,15 @@ struct CardReviewSheet: View {
                         .lineLimit(1)
                 }
             }
+            // 用的模型：审卡时要知道这张卡发过去由哪个模型执行，模型不对
+            // 先在详情里看出来，不用确认完才发现；没选具体模型时写“默认模型”，
+            // 和 @ 提及建议行同一条口径，不编造模型名。
+            if let role {
+                Text(role.model.isEmpty ? "默认模型" : role.model)
+                    .font(.system(size: 10))
+                    .foregroundStyle(RelayPalette.muted)
+                    .lineLimit(1)
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .combine)
@@ -1535,8 +1545,10 @@ struct AttachmentsSheet: View {
                     .lineLimit(1)
                     .truncationMode(.middle)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                // 摘要后面跟大小：找文件时一眼看出是几百 KB 还是快 20 MB。
-                Text(entry.snippet + (entry.attachment.size.map { " · \(AttachmentSize.string(bytes: $0))" } ?? ""))
+                // 摘要后面跟大小，再跟消息日期：找文件时一眼看出是几百 KB
+                // 还是快 20 MB、是哪天发的，同名文件发过好几次也能分清。
+                Text(entry.snippet + (entry.attachment.size.map { " · \(AttachmentSize.string(bytes: $0))" } ?? "")
+                     + (entry.messageCreated.map { " · \(RelayTime.agoString(from: $0))" } ?? ""))
                     .font(.system(size: 11))
                     .foregroundStyle(RelayPalette.muted)
                     .lineLimit(1)
@@ -1910,6 +1922,13 @@ struct GlobalSearchSheet: View {
                                                 .font(.system(size: 11))
                                                 .foregroundStyle(RelayPalette.muted)
                                                 .lineLimit(1)
+                                            // 待确认数：跳过去之前就知道这个分支有没有卡等着审，
+                                            // 和侧边栏角标、⌘K 行同一条线；没有时不占地方。
+                                            if hit.pending > 0 {
+                                                Text("\(hit.pending) 张待确认")
+                                                    .font(.system(size: 11, weight: .semibold))
+                                                    .foregroundStyle(RelayPalette.accent)
+                                            }
                                         }
                                         if !hit.note.trimmed.isEmpty {
                                             highlightedText(hit.note, query: query)
