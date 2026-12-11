@@ -13,20 +13,28 @@ struct DevRelayApp: App {
                 .background(RelayPalette.paper)
         }
         .defaultSize(width: 1220, height: 780)
+        .commands {
+            CommandMenu("前往") {
+                Button("快速切换分支…") { store.showQuickSwitcher = true }
+                    .keyboardShortcut("k", modifiers: .command)
+            }
+        }
     }
 }
 
+// 配色往 Grokbot 的风格靠：近白画布、近黑墨色、单灰辅助、发丝线、
+// 暖橙只做点缀（待确认、主操作），深色模式保持现有的近黑。
 enum RelayPalette {
-    static let paper = adaptive(light: 0xFFFFFF, dark: 0x171717)
-    static let sidebar = adaptive(light: 0xFFFFFF, dark: 0x1E1D1C)
-    static let pane = adaptive(light: 0xF6F6F6, dark: 0x1E1D1C)
-    static let rowHighlight = adaptive(light: 0xF5F5F5, dark: 0x292826)
+    static let paper = adaptive(light: 0xFCFCFC, dark: 0x171717)
+    static let sidebar = adaptive(light: 0xFCFCFC, dark: 0x1E1D1C)
+    static let pane = adaptive(light: 0xF4F4F3, dark: 0x1E1D1C)
+    static let rowHighlight = adaptive(light: 0xF1F1F0, dark: 0x292826)
     static let slip = adaptive(light: 0xFFFFFF, dark: 0x292826)
-    static let line = adaptive(light: 0xE5E5E5, dark: 0x3A3835)
-    static let ink = adaptive(light: 0x171717, dark: 0xF5F3EF)
-    static let muted = adaptive(light: 0x666666, dark: 0xB4B0A8)
-    static let accent = adaptive(light: 0xA54124, dark: 0xFFC0A3)
-    static let accentWash = adaptive(light: 0xFAECE4, dark: 0x3F2C26)
+    static let line = adaptive(light: 0xE6E5E3, dark: 0x3A3835)
+    static let ink = adaptive(light: 0x050505, dark: 0xF5F3EF)
+    static let muted = adaptive(light: 0x636363, dark: 0xB4B0A8)
+    static let accent = adaptive(light: 0xE85A24, dark: 0xFFC0A3)
+    static let accentWash = adaptive(light: 0xFDEEE6, dark: 0x3F2C26)
     static let warning = adaptive(light: 0x8C401B, dark: 0xF4B188)
     static let sent = adaptive(light: 0x236551, dark: 0x94CFBC)
 

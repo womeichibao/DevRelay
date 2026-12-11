@@ -70,6 +70,9 @@ struct RelaySegmentedControl: View {
     @Binding var showsSecond: Bool
     @Namespace private var lens
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    // Liquid Glass Slider 的透镜思路：切换时选中药丸先胀开再弹簧回弹，
+    // 像按住的玻璃拇指张成透镜；减弱动效时不做胀开。
+    @State private var lensOpen = false
 
     var body: some View {
         HStack(spacing: 2) {
@@ -102,6 +105,8 @@ struct RelaySegmentedControl: View {
                         .fill(RelayPalette.slip.opacity(0.55))
                         .relayGlass(in: Capsule(), interactive: true)
                         .matchedGeometryEffect(id: "selection", in: lens)
+                        .scaleEffect(x: 1, y: lensOpen ? 1.32 : 1)
+                        .animation(.spring(response: 0.34, dampingFraction: 0.55), value: lensOpen)
                 }
             }
             .contentShape(Capsule())
@@ -112,6 +117,13 @@ struct RelaySegmentedControl: View {
     }
 
     private func select(second: Bool) {
+        if !reduceMotion {
+            lensOpen = true
+            Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(240))
+                lensOpen = false
+            }
+        }
         withAnimation(reduceMotion ? nil : .smooth(duration: 0.25)) {
             showsSecond = second
         }
