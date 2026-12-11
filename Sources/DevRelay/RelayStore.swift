@@ -17,6 +17,9 @@ final class RelayStore {
     /// 各分支上一轮成功跑完用了多久（只记内存，不进磁盘）：回复旁写“用时几秒”，
     /// 下次同样口令等多久心里有数；新一轮开始时清掉，失败和中止不记。
     private(set) var lastTurnDuration: [UUID: TimeInterval] = [:]
+    /// 各分支本会话的轮次耗时统计（只记内存，不进磁盘）：几轮、平均多久、
+    /// 最长多久，分支设置里看；只记成功跑完的轮次，失败和中止不记。
+    private(set) var turnStats: [UUID: TurnStats] = [:]
     /// 各分支最近一次轮次失败的原因（只记内存，不进磁盘）：失败只弹一次 alert
     /// 很容易错过，原因留在对话里，下一轮开始时清掉。
     private(set) var lastTurnError: [UUID: String] = [:]
@@ -35,6 +38,11 @@ final class RelayStore {
     var showShortcuts = false
     /// 诊断日志是否打开：由应用的“帮助”菜单控制。
     var showDiagnostics = false
+    /// 全局搜索是否打开：由应用的“前往”菜单和 ⌘⇧F 控制。
+    var showGlobalSearch = false
+    /// 全局搜索跳过去的那条消息：ConversationView 看到它就滚到那条消息，
+    /// 滚完自己清掉；分支切换时先选分支再设它，免得旧对话里找不到。
+    var jumpToMessageID: UUID? = nil
     /// 轮次代次：每次 startTurn 和轮次结束时各加一；流式进度只接受当前代次的更新，
     /// 这样上一轮迟到的进度不会在轮次结束后又把 streamingText 写回来。
     private var turnEpoch: [UUID: Int] = [:]
@@ -211,6 +219,12 @@ final class RelayStore {
         _ = update(project.id) { $0.roles.replaceByID(next) }
     }
 
+    /// 全局搜索跳到某条消息：先切到那个分支，再把消息 id 交给对话视图去滚。
+    func jumpToMessage(_ messageID: UUID, in roleID: UUID) {
+        selectRole(roleID)
+        jumpToMessageID = messageID
+    }
+
     /// 正在看的分支新消息算已读：轮次里追加消息时，如果该分支正被看着，
     /// 已读数跟到当前消息数，免得切走再回来时把刚看过的消息算成未读。
     private func markReadIfSelected(_ roleID: UUID, in project: inout RelayProject) {
@@ -324,6 +338,15 @@ final class RelayStore {
               role.modelSelection != selection else { return }
         role.modelSelection = selection
         _ = saveRole(role)
+    }
+
+    /// 模型快速切换（Raycast 循环切换的思路）：在当前提供方的可用模型里
+    /// 循环切到下一个，绕一圈回到开头；正在执行、没有分支或只有一个模型时不动。
+    func cycleModel() {
+        guard let role, !isRunning(role.id) else { return }
+        let choices = modelCatalog.choices(for: role.provider)
+        guard let next = ModelCycle.next(choices: choices, current: role.modelSelection) else { return }
+        switchModel(next.selection, for: role.id)
     }
 
     func archiveRole(_ id: UUID) {
@@ -821,8 +844,11 @@ final class RelayStore {
                                    attachments: attachments, reply: reply, cardID: cardID,
                                    handoffTargets: handoffTargets, handoffAttachments: handoffAttachments)
                 // 上一轮用时记下来：turnStartedAt 在 defer 里才清，这里还能读到。
+                // 顺手攒进本会话的耗时统计：几轮、平均多久、最长多久，失败和中止不记。
                 if let started = turnStartedAt[role.id] {
-                    lastTurnDuration[role.id] = Date().timeIntervalSince(started)
+                    let duration = Date().timeIntervalSince(started)
+                    lastTurnDuration[role.id] = duration
+                    turnStats[role.id, default: TurnStats()].record(duration)
                 }
                 onDelivery?(saved)
             } catch {
