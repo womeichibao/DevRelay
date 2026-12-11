@@ -12,7 +12,23 @@ struct QuickSwitchItem: Identifiable, Sendable {
     let pending: Int
     let archived: Bool
     /// 正在执行一轮：跳过去之前就知道这个分支正在跑，不用切过去才发现。
-    let running: Bool = false
+    let running: Bool
+
+    /// 显式写出 memberwise 初始化：只加 `running: Bool = false` 一个带
+    /// 默认值的字段，CI 上合成的 memberwise 初始化却不认 `running:` 这个
+    /// 参数（报 extra argument 'running' in call），改成显式初始化后
+    /// 旧的构造点不用改（running 默认 false）。
+    init(id: UUID, name: String, project: String, projectID: UUID, model: String,
+         pending: Int, archived: Bool, running: Bool = false) {
+        self.id = id
+        self.name = name
+        self.project = project
+        self.projectID = projectID
+        self.model = model
+        self.pending = pending
+        self.archived = archived
+        self.running = running
+    }
 }
 
 enum QuickSwitch {
