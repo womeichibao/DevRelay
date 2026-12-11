@@ -379,6 +379,7 @@ enum ConversationExport {
             var activity: [String]
             var model: String?
             var cancelled: Bool
+            var quoteID: UUID?
         }
         struct ExportedCard: Codable {
             var title: String
@@ -421,7 +422,7 @@ enum ConversationExport {
                     text: text, created: isoString(from: message.created), starred: message.starred,
                     attachments: (message.attachments ?? []).map(\.name),
                     activity: message.activity ?? [], model: modelLabel(for: message),
-                    cancelled: message.cancelled)
+                    cancelled: message.cancelled, quoteID: message.quoteID)
             },
             cards: relatedCards(for: role, in: cards).map { card in
                 ExportedCard(title: card.title, status: card.status.title,

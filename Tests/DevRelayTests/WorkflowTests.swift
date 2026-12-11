@@ -64,6 +64,7 @@ struct WorkflowTests {
         try tests.moveRolePersistsOrder()
         try tests.pinTogglePersists()
         try tests.messageQuoteFormatsQuote()
+        try tests.messageQuoteStripLabelTakesFirstLine()
         try tests.roleNoteIsSavedWithRole()
         try await tests.unreadCountMarksReadOnSelect()
         try tests.cardTimelineShowsCreatedAndStatus()
@@ -73,6 +74,7 @@ struct WorkflowTests {
         try await tests.messageStarTogglePersists()
         try tests.starredMessageDecodesFromOldData()
         try tests.oldRelayDataDecodesWithoutNewFields()
+        try tests.relayMessageQuoteIDDecodesWithDefaultNil()
         try tests.conversationExportMarksStarred()
         try tests.conversationExportIncludesTimestamps()
         try tests.conversationExportFilenameHasDate()
@@ -133,6 +135,7 @@ struct WorkflowTests {
         try tests.conversationExportCardSectionIncludesAcceptanceAndNote()
         try tests.sendQueueCapsAtFiveAndKeepsOrder()
         try await tests.queuedMessageSendsAfterCurrentTurnFinishes()
+        try await tests.sentMessageKeepsQuoteID()
         try await tests.queuedMessageCanBeCancelledBeforeItSends()
         try tests.roleStatusShowsQueuedWhenNotRunning()
         try await tests.markAllReadClearsUnreadForEveryRole()
@@ -228,7 +231,7 @@ struct WorkflowTests {
         try tests.appearancePreferenceMapsAndPersists()
         try tests.sidebarWidthClampsAndPersists()
         try tests.claudeSessionsCarryLastActive()
-        print("工作流、模型、项目设置、附件与 Markdown 222 项检查通过。")
+        print("工作流、模型、项目设置、附件与 Markdown 225 项检查通过。")
     }
 
     func routesApprovedTaskAndResult() async throws {
@@ -1918,6 +1921,14 @@ struct WorkflowTests {
         try check(MessageQuote.quote("   \n  ") == "")
     }
 
+    func messageQuoteStripLabelTakesFirstLine() throws {
+        // 引用条摘要：只取第一个非空行、最多 40 字，超长截断；空文本不显示引用条。
+        try check(MessageQuote.stripLabel("第一行\n第二行") == "第一行")
+        try check(MessageQuote.stripLabel("\n  \n第二行") == "第二行")
+        try check(MessageQuote.stripLabel(String(repeating: "字", count: 50)) == String(repeating: "字", count: 40) + "…")
+        try check(MessageQuote.stripLabel("   \n  ") == "")
+    }
+
     func roleNoteIsSavedWithRole() throws {
         // 分支备注：随分支设置保存，首尾空白去掉；没填备注的分支备注为空。
         let directory = try fixture()
@@ -2114,8 +2125,20 @@ struct WorkflowTests {
         try check(role.turnStats == nil)
         try check(role.messages.first?.starred == false)
         try check(role.messages.first?.cancelled == false)
+        try check(role.messages.first?.quoteID == nil)
         try check(restored.promptTemplates.isEmpty)
         try check(restored.projects.first?.cards.first?.checkedAcceptance == [])
+    }
+
+    func relayMessageQuoteIDDecodesWithDefaultNil() throws {
+        // 引用原文 id：旧数据没有该字段时解为 nil、不显示引用原文；有就读出来；
+        // memberwise 初始化不写时默认也是 nil。
+        let old = "{\"isUser\":true,\"text\":\"跟进一下\"}".data(using: .utf8)!
+        try check(JSONDecoder().decode(RelayMessage.self, from: old).quoteID == nil)
+        let quotedID = UUID()
+        let data = "{\"isUser\":true,\"text\":\"跟进一下\",\"quoteID\":\"\(quotedID.uuidString)\"}".data(using: .utf8)!
+        try check(JSONDecoder().decode(RelayMessage.self, from: data).quoteID == quotedID)
+        try check(RelayMessage(isUser: true, text: "跟进一下").quoteID == nil)
     }
 
     func promptTemplatesSaveDeleteAndInsert() throws {
@@ -3223,6 +3246,31 @@ struct WorkflowTests {
         try check(store.queuedCount(for: roleID) == 0)
         let userMessages = store.project?.role(roleID)?.messages.filter(\.isUser) ?? []
         try check(userMessages.map(\.text) == ["第一句", "第二句"])
+    }
+
+    func sentMessageKeepsQuoteID() async throws {
+        // 发送时带上引用 id：第一轮没跑完时发第二句，先进队列、引用 id
+        // 记在队里，本轮结束发出去时用户消息上还带着，之后点“引用原文”
+        // 才能跳回去；没带引用 id 的消息不带，芯片不乱显示。
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let storage = directory.appending(path: "local.json")
+        let attempts = Attempts()
+        let store = RelayStore(dataURL: storage) { _, _, _, _, _ in
+            if await attempts.next() == 1 { try await Task.sleep(for: .milliseconds(300)) }
+            return AgentReply(text: "已完成。")
+        }
+        store.addProject(name: "示例", directory: directory.path)
+        let roleID = try require(store.role?.id)
+        try check(store.send("第一句"))
+        let quotedID = try require(store.role?.messages.first?.id)
+        try check(store.send("第二句", quoteID: quotedID))
+        try check(store.queuedMessages[roleID]?.first?.quoteID == quotedID)
+        try await waitForTurns(store)
+        let userMessages = store.project?.role(roleID)?.messages.filter(\.isUser) ?? []
+        try check(userMessages.map(\.text) == ["第一句", "第二句"])
+        try check(userMessages.first?.quoteID == nil)
+        try check(userMessages.last?.quoteID == quotedID)
     }
 
     func queuedMessageCanBeCancelledBeforeItSends() async throws {
