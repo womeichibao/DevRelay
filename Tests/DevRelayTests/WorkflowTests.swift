@@ -145,6 +145,9 @@ struct WorkflowTests {
         try tests.attachmentSizeFormatsBytes()
         try tests.attachmentSizeDecodesFromOldData()
         try tests.attachmentDraftRecordsSize()
+        try tests.conversationSearchMatchesAttachmentFilename()
+        try tests.draftAttachmentSummaryAndNearLimit()
+        try tests.branchAttachmentsSortedAndSummarized()
         try tests.conversationExportHTMLStructuresPage()
         try tests.conversationExportProjectMarkdown()
         try tests.cardNoteDecodesFromOldDataAndSaves()
@@ -3261,6 +3264,54 @@ struct WorkflowTests {
         // 建草稿时大小按文件内容记：100 字节的文件就是 100，不用事后去磁盘上量。
         let draft = try AttachmentDraft(name: "a.txt", data: Data(repeating: 0, count: 100))
         try check(draft.attachment.size == 100)
+    }
+
+    func conversationSearchMatchesAttachmentFilename() throws {
+        // 对话内搜索也搜附件名：只记得文件名、不记得正文写了什么时也能找到；
+        // 正文匹配照常工作；附件名不区分大小写；没有附件的消息只搜正文。
+        let withPDF = RelayMessage(isUser: true, text: "需求说明",
+                                   attachments: [RelayAttachment(name: "登录接口.PDF", isImage: false)])
+        let plain = RelayMessage(isUser: false, text: "已核对。")
+        let messages = [withPDF, plain]
+        let text: (RelayMessage) -> String = { ConversationSearch.searchableText(for: $0, displayText: \.text) }
+        try check(ConversationSearch.matches(in: messages, query: "登录接口", text: text).map(\.id) == [withPDF.id])
+        try check(ConversationSearch.matches(in: messages, query: "pdf", text: text).map(\.id) == [withPDF.id])
+        try check(ConversationSearch.matches(in: messages, query: "已核对", text: text).map(\.id) == [plain.id])
+        try check(ConversationSearch.matches(in: messages, query: "不存在", text: text).isEmpty)
+    }
+
+    func draftAttachmentSummaryAndNearLimit() throws {
+        // 草稿附件总计文案与上限提醒：80% 就提醒，别等到发送时才报 40 MB 的错。
+        try check(AttachmentSize.draftSummary(count: 1, totalBytes: 512) == "1 个附件 · 共 512 B / 40.0 MB")
+        try check(AttachmentSize.draftSummary(count: 3, totalBytes: 2500000) == "3 个附件 · 共 2.4 MB / 40.0 MB")
+        try check(!AttachmentSize.isNearLimit(totalBytes: 0))
+        try check(!AttachmentSize.isNearLimit(totalBytes: 32 * 1024 * 1024 - 1))
+        try check(AttachmentSize.isNearLimit(totalBytes: 32 * 1024 * 1024))
+        try check(AttachmentSize.isNearLimit(totalBytes: 40 * 1024 * 1024))
+    }
+
+    func branchAttachmentsSortedAndSummarized() throws {
+        // 附件一览排序与总计：按大小是大的在前、没有大小的旧数据按 0 算沉底，
+        // 大小相同时保持消息顺序；按名字不区分大小写；总计只算有大小的。
+        let small = BranchAttachmentEntry(attachment: RelayAttachment(name: "b.pdf", isImage: false, size: 100),
+                                          messageIndex: 0, snippet: "一", isUserMessage: true)
+        let big = BranchAttachmentEntry(attachment: RelayAttachment(name: "a.pdf", isImage: false, size: 5 * 1024 * 1024),
+                                        messageIndex: 1, snippet: "二", isUserMessage: false)
+        let unsized = BranchAttachmentEntry(attachment: RelayAttachment(name: "c.pdf", isImage: false),
+                                            messageIndex: 2, snippet: "三", isUserMessage: true)
+        let entries = [small, big, unsized]
+        try check(BranchAttachments.sorted(entries: entries, by: .messageOrder).map(\.attachment.name)
+                  == ["b.pdf", "a.pdf", "c.pdf"])
+        try check(BranchAttachments.sorted(entries: entries, by: .size).map(\.attachment.name)
+                  == ["a.pdf", "b.pdf", "c.pdf"])
+        try check(BranchAttachments.sorted(entries: entries, by: .name).map(\.attachment.name)
+                  == ["a.pdf", "b.pdf", "c.pdf"])
+        let sameSize = BranchAttachmentEntry(attachment: RelayAttachment(name: "d.pdf", isImage: false, size: 100),
+                                             messageIndex: 3, snippet: "四", isUserMessage: true)
+        try check(BranchAttachments.sorted(entries: [small, sameSize], by: .size).map(\.attachment.name)
+                  == ["b.pdf", "d.pdf"])
+        try check(BranchAttachments.summary(entries: entries) == "共 3 个附件 · 合计 5.0 MB")
+        try check(BranchAttachments.summary(entries: [unsized]) == "共 1 个附件")
     }
 
     func globalSearchFindsAttachmentsByFilename() throws {
