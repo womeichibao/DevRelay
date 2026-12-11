@@ -110,18 +110,28 @@ struct WorkspaceView: View {
         // 失败原因都是轮次结束时才记一条新的，条数变多就是一轮刚跑完；
         // 应用不在前台时 Dock 图标跳一下，免得切出去就忘了回来看。
         .onChange(of: store.lastTurnDuration) { old, new in
-            nudgeIfTurnFinished(oldCount: old.count, newCount: new.count)
+            nudgeIfTurnFinished(oldCount: old.count, newCount: new.count,
+                                finishedIDs: TurnNotification.finishedIDs(old: old, new: new),
+                                outcome: .success)
         }
         .onChange(of: store.lastTurnError) { old, new in
-            nudgeIfTurnFinished(oldCount: old.count, newCount: new.count)
+            nudgeIfTurnFinished(oldCount: old.count, newCount: new.count,
+                                finishedIDs: TurnNotification.finishedIDs(old: old, new: new),
+                                outcome: .failed, errors: new)
         }
     }
 
-    /// 轮次刚跑完、应用又不在前台时 Dock 图标跳一下；只跳一下，不一直跳。
-    private func nudgeIfTurnFinished(oldCount: Int, newCount: Int) {
+    /// 轮次刚跑完、应用又不在前台时 Dock 图标跳一下，再发一条系统通知横幅；
+    /// 只跳一下、只发一条，不一直跳。应用在前台时什么都不做，人正看着。
+    private func nudgeIfTurnFinished(oldCount: Int, newCount: Int, finishedIDs: [UUID],
+                                     outcome: TurnRecord.Outcome, errors: [UUID: String] = [:]) {
         guard TurnAttention.shouldNudge(oldCount: oldCount, newCount: newCount,
                                         appActive: NSApp.isActive) else { return }
         NSApp.requestUserAttention(.informationalRequest)
+        for id in finishedIDs {
+            let name = store.data.projects.flatMap(\.roles).first { $0.id == id }?.name ?? "分支"
+            TurnNotification.post(roleName: name, outcome: outcome, error: errors[id])
+        }
     }
 
     var body: some View {
@@ -557,6 +567,9 @@ struct WorkspaceView: View {
         // 每个项目待确认几张，菜单里直接写出来（侧边栏总览角标的思路）：
         // 切项目之前就知道哪个项目有卡等着审，不用一个个点进去看。
         let pending = PendingOverview.totalPending(in: [project])
+        // 每个项目未读几条，菜单里一起写出来（侧边栏分支行未读角标的思路）：
+        // 切项目之前就知道哪个项目有新消息等着看；正在看的分支读数已记满，不算在内。
+        let unread = project.unreadCount
         return Button { store.selectProject(project.id) } label: {
             VStack(alignment: .leading, spacing: 1) {
                 HStack {
@@ -583,6 +596,15 @@ struct WorkspaceView: View {
                             .padding(.vertical, 2)
                             .background(RelayPalette.accent, in: Capsule())
                             .accessibilityLabel("\(pending) 张待确认交接")
+                    }
+                    if unread > 0 {
+                        Text("\(unread)")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(RelayPalette.muted)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(RelayPalette.pane, in: Capsule())
+                            .accessibilityLabel("\(unread) 条未读消息")
                     }
                 }
                 // 工作目录写在名字下面：同名项目、多个 worktree 时一眼分清
@@ -928,6 +950,9 @@ private struct ConversationView: View {
     @State private var cursor: NSRange? = NSRange(location: 0, length: 0)
     @State private var focusRequest = 0
     @State private var mentionIndex = 0
+    /// 按天折叠起来的日期（当天零点）：只记内存，切分支就清掉；
+    /// 今天不能折叠，正在进行的对话不能藏起来。
+    @State private var collapsedDays: Set<Date> = []
     @State private var hideSuggestions = false
     // 斜杠快捷指令（Slack 的 / 命令）：敲 `/` 唤出常用口令模板，选一个填进输入框。
     @State private var slashIndex = 0
@@ -1074,6 +1099,13 @@ private struct ConversationView: View {
             jumpHighlightID = nil
         }
         .onChange(of: conversationIdentity) { _, _ in jumpHighlightID = nil }
+        // 切分支后折叠状态清掉：上个分支折起来的天，在这个分支没有意义。
+        .onChange(of: store.selectedRoleID) { _, _ in collapsedDays = [] }
+        // “N 条未读”分隔线指到折起来的那天时自动展开：点开分支就是来看
+        // 新消息的，藏在折叠里等于没提醒。
+        .onChange(of: store.unreadDividerID) { _, id in
+            collapsedDays = DayCollapse.expandDay(of: id, in: displayedMessages, collapsed: collapsedDays)
+        }
         .confirmationDialog("归档此对话分支？", isPresented: $confirmArchive) {
             Button("归档分支") { store.archiveRole(role.id) }
             Button("取消", role: .cancel) {}
@@ -1277,9 +1309,11 @@ private struct ConversationView: View {
                             }
                             // 按天分组（Slack / Telegram 的日期分隔线）：同一天只有一条药丸，
                             // 今天和昨天写中文，翻长对话时知道这句话是哪天的。
+                            // 旧的天点一下分隔线能折起来，只留日期和条数。
                             ForEach(MessageDays.groups(for: displayedMessages)) { group in
-                                daySeparator(group.label)
-                                ForEach(group.messages) { message in
+                                daySeparator(group)
+                                if !collapsedDays.contains(group.date) {
+                                    ForEach(group.messages) { message in
                                     // “N 条未读”分隔线：点开分支时第一条没看过的消息上面
                                     // 画一条线，写几条未读，从哪开始是新的、不用猜。
                                     if message.id == store.unreadDividerID {
@@ -1310,6 +1344,7 @@ private struct ConversationView: View {
                                         }
                                     }
                                 }
+                            }
                             }
                             // 轮次失败留在对话里（Slack / ChatGPT 的行内失败态）：失败原因只弹一次
                             // alert 很容易错过，这里留一条横幅，原因和重新生成都在眼前，下一轮开始才消失。
@@ -1459,7 +1494,7 @@ private struct ConversationView: View {
     /// 藏起来的消息滚不到，先放着，等筛选放开再说。
     private func jumpIfNeeded(proxy: ScrollViewProxy) {
         guard let id = store.jumpToMessageID, displayedMessages.contains(where: { $0.id == id }) else { return }
-        proxy.scrollTo(id, anchor: .top)
+        scrollToMessage(id, proxy: proxy)
         store.jumpToMessageID = nil
         // 滚到的那条就是要看的，给它三秒淡色底：长对话里滚过去还得再找一遍，
         // 高亮一下就知道停在哪条上；⌘F 的当前匹配是另一套高亮，不冲突。
@@ -1484,7 +1519,7 @@ private struct ConversationView: View {
                 .onChange(of: searchText) { _, newValue in
                     matchIndex = 0
                     let found = ConversationSearch.matches(in: messages, query: newValue, text: searchableMessageText)
-                    if let first = found.first { proxy.scrollTo(first.id, anchor: .top) }
+                    if let first = found.first { scrollToMessage(first.id, proxy: proxy) }
                 }
             if !searchText.trimmed.isEmpty {
                 Text(found.isEmpty ? "无匹配" : "\(matchIndex + 1) / \(found.count)")
@@ -1564,7 +1599,7 @@ private struct ConversationView: View {
         matchIndex = direction > 0
             ? ConversationSearch.nextIndex(current: matchIndex, count: found.count)
             : ConversationSearch.previousIndex(current: matchIndex, count: found.count)
-        proxy.scrollTo(found[matchIndex].id, anchor: .top)
+        scrollToMessage(found[matchIndex].id, proxy: proxy)
     }
 
     /// “N 条未读”分隔线（Slack / Telegram 的思路）：点开分支时第一条没看过的
@@ -1585,18 +1620,54 @@ private struct ConversationView: View {
 
     /// 日期分隔线（Slack / Telegram 的思路）：同一天只有一条药丸，
     /// 今天和昨天写中文，翻长对话时知道这句话是哪天的。
-    private func daySeparator(_ label: String) -> some View {
-        HStack(spacing: 8) {
+    /// 按天折叠（Notion / GitHub 的折叠分区思路）：长对话按天切开后，旧的
+    /// 几天点一下分隔线就能折起来，只留日期和条数，翻历史不用一路滚过
+    /// 几十条消息；今天不能折叠，正在进行的对话不能藏起来。
+    @ViewBuilder
+    private func daySeparator(_ group: MessageDays.Day) -> some View {
+        let collapsed = collapsedDays.contains(group.date)
+        let isToday = Calendar.current.isDate(group.date, inSameDayAs: Date())
+        let label = collapsed ? "\(group.label) · \(group.messages.count) 条消息已折叠" : group.label
+        let content = HStack(spacing: 8) {
             Rectangle().fill(RelayPalette.line).frame(height: 1)
-            Text(label)
-                .font(.system(size: 11, weight: .medium))
-                .foregroundStyle(RelayPalette.muted)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 4)
-                .background(RelayPalette.pane, in: Capsule())
+            HStack(spacing: 4) {
+                if !isToday {
+                    Image(systemName: collapsed ? "chevron.right" : "chevron.down")
+                        .font(.system(size: 9, weight: .semibold))
+                        .foregroundStyle(RelayPalette.muted)
+                        .accessibilityHidden(true)
+                }
+                Text(label)
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(RelayPalette.muted)
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 4)
+            .background(RelayPalette.pane, in: Capsule())
             Rectangle().fill(RelayPalette.line).frame(height: 1)
         }
         .padding(.vertical, 4)
+        if isToday {
+            content
+        } else {
+            Button { collapsedDays = DayCollapse.toggle(collapsedDays, day: group.date) } label: { content }
+                .buttonStyle(.plain)
+                .help(collapsed ? "展开\(group.label)的消息" : "折叠\(group.label)的消息")
+                .accessibilityLabel(collapsed ? "展开\(group.label)，共 \(group.messages.count) 条消息" : "折叠\(group.label)")
+        }
+    }
+
+    /// 滚到某条消息：那天折起来了先展开，行要等下一轮渲染才出来，这轮
+    /// 滚不到地方；晚一拍再滚，做法和输入框聚焦的 DispatchQueue.main.async 同款。
+    private func scrollToMessage(_ id: UUID, proxy: ScrollViewProxy) {
+        let wasCollapsed = DayCollapse.day(of: id, in: displayedMessages)
+            .map { collapsedDays.contains($0) } == true
+        collapsedDays = DayCollapse.expandDay(of: id, in: displayedMessages, collapsed: collapsedDays)
+        if wasCollapsed {
+            DispatchQueue.main.async { proxy.scrollTo(id, anchor: .top) }
+        } else {
+            proxy.scrollTo(id, anchor: .top)
+        }
     }
 
     /// 把当前对话导出成文件：Markdown、纯文本、JSON、HTML、PDF 五种格式，
@@ -2268,7 +2339,17 @@ private struct ConversationView: View {
                             Button { chooseMention(target, range: query.range) } label: {
                                 HStack(spacing: 7) {
                                     RelayRoleAvatar(kind: target.kind, size: 22)
-                                    Text(target.name).lineLimit(1)
+                                    VStack(alignment: .leading, spacing: 1) {
+                                        Text(target.name).lineLimit(1)
+                                        // 分支备注（⌘K 快速切换行同款）：名字相似的分支靠
+                                        // 备注分清，提及之前就知道提的是哪个；没写备注时不占地方。
+                                        if !target.note.trimmed.isEmpty {
+                                            Text(target.note)
+                                                .font(.system(size: 10))
+                                                .foregroundStyle(RelayPalette.muted)
+                                                .lineLimit(1)
+                                        }
+                                    }
                                     Spacer()
                                     // 正在执行（⌘K 快速切换行同款）：提过去的口令要排队等
                                     // 它跑完这一轮，不先说明白，点了才发现要等。
@@ -2300,7 +2381,7 @@ private struct ConversationView: View {
                         }
                     }
                 }
-                .frame(height: CGFloat(min(query.recipients.count, 5) * 30))
+                .frame(height: mentionSuggestionsHeight(for: query.recipients))
                 .onChange(of: mentionIndex) { _, index in
                     proxy.scrollTo(index)
                 }
@@ -2308,6 +2389,11 @@ private struct ConversationView: View {
         }
         .padding(5)
         .background(RelayPalette.pane, in: RoundedRectangle(cornerRadius: 11))
+    }
+
+    /// 提及建议弹窗高度：有备注的行高一行，没备注的矮一行，最多露 5 行。
+    private func mentionSuggestionsHeight(for recipients: [RelayRole]) -> CGFloat {
+        CGFloat(Array(recipients.prefix(5)).reduce(0) { $0 + ($1.note.trimmed.isEmpty ? 30 : 44) })
     }
 
     private func mentionCommand(_ command: Selector) -> Bool {
