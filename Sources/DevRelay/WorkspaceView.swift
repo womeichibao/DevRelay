@@ -349,7 +349,7 @@ private struct ConversationView: View {
     @State private var viewportHeight: CGFloat = 0
 
     private struct ScrollEndKey: PreferenceKey {
-        static var defaultValue: CGFloat = 0
+        static let defaultValue: CGFloat = 0
         static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = nextValue() }
     }
 
@@ -1046,7 +1046,7 @@ struct AssistantMessage: View {
         .onHover { hovering = $0 }
         .focusable()
         .focused($focused)
-        .onKeyPress(keys: [KeyPress(key: KeyEquivalent("c"), modifiers: .command)], phases: .down) { _ in
+        .onKeyPress(keys: [KeyPress(KeyEquivalent("c"), modifiers: .command)], phases: .down) { _ in
             keyboardCopied = copyMessageText(reply)
             return .handled
         }
