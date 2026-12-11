@@ -14,6 +14,12 @@ final class RelayStore {
     private(set) var streamingText: [UUID: String] = [:]
     private var runningTasks: [UUID: Task<Void, Never>] = [:]
     private var cancelTokens: [UUID: TurnCancellation] = [:]
+    /// 各分支最近一次普通对话的口令（不含任务卡派单和 @提及交接）：用于“重新生成”，
+    /// 只记内存，不进磁盘。派单/交接轮次不记，避免重新生成时重复派单或重复建卡。
+    private var lastPrompt: [UUID: String] = [:]
+    /// 轮次代次：每次 startTurn 和轮次结束时各加一；流式进度只接受当前代次的更新，
+    /// 这样上一轮迟到的进度不会在轮次结束后又把 streamingText 写回来。
+    private var turnEpoch: [UUID: Int] = [:]
     private let dataURL: URL?
     private(set) var attachmentDrafts: [UUID: [AttachmentDraft]] = [:]
     private let run: @Sendable (RelayRole, String, String, [RelayInputFile], TurnContext) async throws -> AgentReply
@@ -401,7 +407,10 @@ final class RelayStore {
 
         do {
             if !handoff.targetIDs.isEmpty {
-                let targets = handoff.targetIDs.compactMap { project.role($0) }
+                // 同一个会话 @ 两次只算一次，避免交接列表和生成的卡里出现重复目标。
+                var seenTargets: Set<UUID> = []
+                let targets = handoff.targetIDs.filter { seenTargets.insert($0).inserted }
+                    .compactMap { project.role($0) }
                 // 所有角色的 @提及都不直接按原文建卡：先把消息发给当前 AI，
                 // 由它理解请求（例如到 PRD 里查“第一阶段”指什么）再生成待确认卡。
                 let resolved = try resolvedRole(role)
@@ -434,6 +443,17 @@ final class RelayStore {
         }
     }
 
+    /// 用最近一次普通对话的口令重新生成最后一条 AI 回复：不重复写用户消息，
+    /// 新回复追加在原来那条之后。派单、交接轮次没有记口令时返回 false。
+    @discardableResult
+    func retryLastTurn(for roleID: UUID) -> Bool {
+        guard let project, let role = project.role(roleID), !role.archived, !isRunning(roleID),
+              let prompt = lastPrompt[roleID], !prompt.isEmpty else { return false }
+        startTurn(project: project, role: role, message: prompt, files: [], cardID: nil,
+                  appendUserMessage: false)
+        return true
+    }
+
     func isRunning(_ roleID: UUID) -> Bool { runningRoles.contains(roleID) }
 
     /// 中止一个对话分支正在执行的轮次：通知适配器停下（如结束子进程、关闭连接），
@@ -443,7 +463,9 @@ final class RelayStore {
         runningTasks[roleID]?.cancel()
     }
 
-    private func applyProgress(_ progress: AgentProgress, for roleID: UUID) {
+    private func applyProgress(_ progress: AgentProgress, for roleID: UUID, epoch: Int) {
+        // 不是本轮代次的进度（上一轮迟到的回调）直接丢弃，避免把已清空的状态写回来。
+        guard turnEpoch[roleID] == epoch else { return }
         streamingText[roleID] = progress.text
         if !progress.activity.isEmpty { turnActivity[roleID] = progress.activity }
     }
@@ -451,6 +473,8 @@ final class RelayStore {
     func sessions(for role: RelayRole) async throws -> [SessionChoice] {
         guard let project else { return [] }
         let directory = project.directory
+        // 保持 detached：这里是 @MainActor 方法，普通 Task 会继承主线程，
+        // 而适配器的会话读取是阻塞式同步调用，不能占主线程。
         return try await Task.detached(priority: .userInitiated) {
             switch role.provider {
             case .codex: try CodexAdapter.sessions(directory: directory)
@@ -463,6 +487,7 @@ final class RelayStore {
     func history(for role: RelayRole) async throws -> [RelayMessage] {
         guard let project, let sessionID = role.sessionID else { return role.messages }
         let directory = project.directory
+        // 同上：保持 detached，避免阻塞式历史读取占主线程。
         let native = try await Task.detached(priority: .userInitiated) {
             switch role.provider {
             case .codex: try CodexAdapter.history(sessionID: sessionID, directory: directory)
@@ -475,8 +500,12 @@ final class RelayStore {
 
     private func startTurn(project: RelayProject, role: RelayRole, message: String, files: [RelayInputFile],
                            cardID: UUID?, onDelivery: ((Bool) -> Void)? = nil,
-                           handoffTargets: [RelayRole] = [], handoffAttachments: [RelayAttachment]? = nil) {
+                           handoffTargets: [RelayRole] = [], handoffAttachments: [RelayAttachment]? = nil,
+                           appendUserMessage: Bool = true) {
         let request = message.isEmpty ? "请查看附件。" : message
+        // 只记普通对话的口令：派单（有 cardID）和 @提及交接（有 handoffTargets）不记，
+        // 重新生成时不会重复派单或重复建卡。
+        if cardID == nil && handoffTargets.isEmpty { lastPrompt[role.id] = request }
         var prompt = RelayProtocol.prompt(for: role, project: project, message: request,
                                          attachmentNotes: role.provider == .compatible ? "" : RelayInputFile.instructions(for: files),
                                          handoffTargets: handoffTargets)
@@ -488,16 +517,22 @@ final class RelayStore {
         streamingText[role.id] = ""
         let token = TurnCancellation()
         cancelTokens[role.id] = token
-        // 流式进度从适配器的执行线程回调过来，用 Task 跳回主线程再写状态。
+        // 流式进度从适配器的执行线程回调过来，用 Task 跳回主线程再写状态；只接受本轮
+        // 代次的进度，轮次结束时代次加一，迟到的进度就被丢弃，不会把已清空的状态写回来。
+        turnEpoch[role.id, default: 0] += 1
+        let epoch = turnEpoch[role.id]!
         let progress: @Sendable (AgentProgress) -> Void = { [weak self] update in
-            Task { @MainActor in self?.applyProgress(update, for: role.id) }
+            Task { @MainActor in self?.applyProgress(update, for: role.id, epoch: epoch) }
         }
         let context = TurnContext(progress: progress, cancellation: token)
         // 用户消息立即写入对话，不等 AI 回复；失败时也保留，finish() 不再重复追加。
-        _ = update(project.id) { current in
-            guard var bound = current.role(role.id) else { return }
-            bound.messages.append(RelayMessage(isUser: true, text: request, attachments: attachments))
-            current.roles.replaceByID(bound)
+        // 重新生成时用户消息已经在对话里，不再重复写。
+        if appendUserMessage {
+            _ = update(project.id) { current in
+                guard var bound = current.role(role.id) else { return }
+                bound.messages.append(RelayMessage(isUser: true, text: request, attachments: attachments))
+                current.roles.replaceByID(bound)
+            }
         }
         let task = Task { [self] in
             defer {
@@ -506,6 +541,8 @@ final class RelayStore {
                 streamingText[role.id] = nil
                 runningTasks[role.id] = nil
                 cancelTokens[role.id] = nil
+                // 轮次结束时代次加一：本轮迟到的流式进度会被 applyProgress 丢弃。
+                turnEpoch[role.id, default: 0] += 1
             }
             do {
                 let reply = try await run(role, directory, prompt, files, context)
@@ -551,7 +588,9 @@ final class RelayStore {
 
     private nonisolated static func runAgent(role: RelayRole, directory: String, prompt: String,
                                              files: [RelayInputFile], context: TurnContext) async throws -> AgentReply {
-        try await Task.detached(priority: .userInitiated) {
+        // 用子任务而不是 Task.detached：取消会沿任务树传进来，适配器里的同步等待
+        // 靠中止令牌打断，任务取消本身也能被各适配器的检查点感知到。
+        try await Task(priority: .userInitiated) {
             switch role.provider {
             case .codex: try CodexAdapter.run(role: role, directory: directory, prompt: prompt, attachments: files, context: context)
             case .claude: try ClaudeAdapter.run(role: role, directory: directory, prompt: prompt, attachments: files, context: context)
@@ -569,8 +608,15 @@ final class RelayStore {
                                                          handoffTargets: handoffTargets)
             if let sessionID = reply.sessionID { role.sessionID = sessionID }
             // 用户消息已在 startTurn() 时写入，这里只追加 AI 回复及其活动摘要。
+            // 同时把本轮的原生 ID 打到本地消息上：用户消息取 nativeUserID，回复取
+            // nativeReplyID，之后合并原生历史时优先按 ID 匹配。
             role.messages.append(RelayMessage(isUser: false, text: text,
-                                              activity: reply.activity.isEmpty ? nil : reply.activity))
+                                              activity: reply.activity.isEmpty ? nil : reply.activity,
+                                              nativeID: reply.nativeReplyID))
+            if let userNativeID = reply.nativeUserID,
+               let lastUser = role.messages.lastIndex(where: { $0.isUser }) {
+                role.messages[lastUser].nativeID = userNativeID
+            }
             project.roles.replaceByID(role)
             var updatedProposals = proposals
             if let handoffAttachments, !updatedProposals.isEmpty {

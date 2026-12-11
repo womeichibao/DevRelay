@@ -107,6 +107,8 @@ enum CompatibleAdapter {
            let text = completion.choices.first?.message.text?.trimmed, !text.isEmpty {
             return (nil, nil, true, text)
         }
+        // 既不是流式块也不是完整 Completion：记一条诊断日志后忽略，不让一行坏数据断了整轮。
+        AdapterDiagnostics.note("无法解析的 SSE 行")
         return (nil, nil, false, nil)
     }
 
@@ -218,6 +220,13 @@ enum CompatibleAdapter {
         if !(200..<300).contains(http.statusCode) {
             var errorData = Data()
             do { for try await byte in bytes { errorData.append(byte) } } catch { }
+            // 流式不被接受时自动切回非流式：有些服务不支持 stream=true，会返回 400/422，
+            // 此时用 stream=false 再请求一次完整 Completion，能拿到结果就不算失败。
+            if http.statusCode == 400 || http.statusCode == 422,
+               let fallback = await Self.nonStreamingReply(url: url, key: key, model: model,
+                                                           messages: messages, session: session) {
+                return fallback
+            }
             let message = serviceError(status: http.statusCode, data: errorData, key: key)
             if http.statusCode >= 500 { throw PartiallySent(message: message) }
             throw RelayError(message)
@@ -238,7 +247,8 @@ enum CompatibleAdapter {
                 }
             }
             for try await line in bytes.lines {
-                if context.cancellation.isCancelled { throw CancellationError() }
+                // 中止令牌和任务取消都检查：令牌取消该子任务，任务取消沿任务树传进来。
+                if context.cancellation.isCancelled || Task.isCancelled { throw CancellationError() }
                 let parsed = Self.parseSSELine(line)
                 if let content = parsed.content, !content.isEmpty {
                     replyText += content
@@ -268,6 +278,24 @@ enum CompatibleAdapter {
                           activity: toolNames.isEmpty
                             ? ["正在调用兼容模型", "已返回结果"]
                             : toolNames.map { "调用工具：\($0)" })
+    }
+
+    /// 不支持流式的服务回退用：用 stream=false 再请求一次，拿完整 Completion 当回复。
+    /// 拿不到可用正文时返回 nil，由调用方按原来的服务错误处理。
+    private static func nonStreamingReply(url: URL, key: String?, model: String, messages: [Message],
+                                          session: URLSession) async -> AgentReply? {
+        var request = authorizedRequest(url: url, key: key)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        guard let body = try? JSONEncoder().encode(Request(model: model, messages: messages, stream: false))
+        else { return nil }
+        request.httpBody = body
+        guard let (data, response) = try? await session.data(for: request),
+              let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode),
+              let completion = try? JSONDecoder().decode(Completion.self, from: data),
+              let text = completion.choices.first?.message.text?.trimmed, !text.isEmpty
+        else { return nil }
+        return AgentReply(text: text, sessionID: nil, activity: ["正在调用兼容模型", "已返回结果"])
     }
 
     private static func authorizedRequest(url: URL, key: String?) -> URLRequest {

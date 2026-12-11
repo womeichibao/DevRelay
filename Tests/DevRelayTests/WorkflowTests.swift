@@ -24,7 +24,15 @@ struct WorkflowTests {
         try await tests.streamingShowsPartialTextAndCancelKeepsIt()
         try tests.localUserMessageAppearsOnceAfterHistoryMerge()
         try tests.scrollStaysPutWhenScrolledUp()
-        print("工作流、模型、项目设置、附件与 Markdown 19 项检查通过。")
+        try tests.historyMergeMatchesByNativeID()
+        try await tests.nativeIDsAreStampedOnFinishedTurn()
+        try await tests.cancelThenSendAgain()
+        try tests.adapterParsingIsDefensive()
+        try tests.pendingCardCountsPerRole()
+        try tests.relativeTimeStrings()
+        try await tests.retryRegeneratesLastReply()
+        try tests.duplicateProposalsAreDeduped()
+        print("工作流、模型、项目设置、附件与 Markdown 27 项检查通过。")
     }
 
     func routesApprovedTaskAndResult() async throws {
@@ -670,6 +678,178 @@ struct WorkflowTests {
 
         // 原生历史为空时直接用本地记录。
         try check(ConversationMerge.merge(local: [firstUser], remote: [], displayText: \.text).count == 1)
+    }
+
+    func historyMergeMatchesByNativeID() throws {
+        // 两次文本和回复都完全相同的提问：没有 ID 时文本匹配会认错，有 nativeID 时按 ID 对上。
+        let local = [
+            RelayMessage(isUser: true, text: "重复", nativeID: "u1"),
+            RelayMessage(isUser: false, text: "同", nativeID: "r1"),
+            RelayMessage(isUser: true, text: "重复", nativeID: "u2"),
+            RelayMessage(isUser: false, text: "同", nativeID: "r2"),
+        ]
+        let remote = [
+            RelayMessage(isUser: true, text: "重复", nativeID: "u1"),
+            RelayMessage(isUser: false, text: "同", nativeID: "r1"),
+            RelayMessage(isUser: true, text: "重复", nativeID: "u2"),
+            RelayMessage(isUser: false, text: "同", nativeID: "r2"),
+        ]
+        let merged = ConversationMerge.merge(local: local, remote: remote, displayText: \.text)
+        try check(merged.count == 4)
+        try check(merged.map(\.nativeID) == ["u1", "r1", "u2", "r2"])
+        // 本地刚发的、原生历史里还没有的轮次：按 ID 对不上就追加在末尾，不丢也不重复。
+        let pending = ConversationMerge.merge(
+            local: local + [RelayMessage(isUser: true, text: "重复", nativeID: "u3")],
+            remote: remote, displayText: \.text)
+        try check(pending.count == 5)
+        try check(pending.last?.nativeID == "u3")
+        // 没有 nativeID 的旧数据：仍走文本+下一条回复的回退匹配。
+        let legacy = ConversationMerge.merge(
+            local: [RelayMessage(isUser: true, text: "你好"), RelayMessage(isUser: false, text: "已核对")],
+            remote: [RelayMessage(isUser: true, text: "你好"), RelayMessage(isUser: false, text: "已核对")],
+            displayText: \.text)
+        try check(legacy.count == 2)
+    }
+
+    func nativeIDsAreStampedOnFinishedTurn() async throws {
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = RelayStore(dataURL: directory.appending(path: "local.json")) { _, _, _, _, _ in
+            AgentReply(text: "已核对。", nativeUserID: "item-u9", nativeReplyID: "item-a9")
+        }
+        store.addProject(name: "示例", directory: directory.path)
+        try check(store.send("核对退款规则"))
+        try await waitForTurns(store)
+        let messages = try require(store.role?.messages)
+        try check(messages.count == 2)
+        try check(messages[0].isUser && messages[0].nativeID == "item-u9")
+        try check(!messages[1].isUser && messages[1].nativeID == "item-a9")
+    }
+
+    func cancelThenSendAgain() async throws {
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let attempts = Attempts()
+        let store = RelayStore(dataURL: directory.appending(path: "local.json")) { _, _, _, _, context in
+            if await attempts.next() > 1 { return AgentReply(text: "第二条已收到。") }
+            // 第一轮一直等，直到任务取消或中止令牌触发。
+            for _ in 0..<600 {
+                if context.cancellation.isCancelled || Task.isCancelled { throw CancellationError() }
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            return AgentReply(text: "不该出现。")
+        }
+        store.addProject(name: "示例", directory: directory.path)
+        let role = try require(store.role)
+        try check(store.send("慢慢写"))
+        try await Task.sleep(for: .milliseconds(50))
+        store.cancelTurn(for: role.id)
+        try await waitForTurns(store)
+        try check(!store.isRunning(role.id))
+        try check(store.streamingText[role.id] == nil)
+        try check(store.role?.messages.count == 1)
+        try check(store.role?.messages.first?.isUser == true)
+        // 中止后可继续发送。
+        try check(store.send("再发一条"))
+        try await waitForTurns(store)
+        try check(store.role?.messages.count == 3)
+        try check(store.role?.messages.last?.text == "第二条已收到。")
+    }
+
+    func adapterParsingIsDefensive() throws {
+        // Codex：样本轮次按倒序返回，解析后按正序输出；未知类型跳过，content 字符串形态也认。
+        let parsed = CodexAdapter.historyMessages(from: AdapterSamples.codexTurns)
+        try check(parsed.map(\.text) == ["重复", "同", "重复", "同"])
+        try check(parsed.map(\.nativeID) == ["item-u1", "item-a1", "item-u2", nil])
+        // Claude：未知事件、content 字符串、缺 name 的 tool_use、坏行都跳过，不编造工具名。
+        let events = ClaudeAdapter.streamEvents(from: AdapterSamples.claudeStreamJSON)
+        try check(events.text == "先看登录代码，再跑测试。\n\n测试通过。")
+        try check(events.toolNames == ["Read"])
+        try check(ClaudeAdapter.toolActivity(from: AdapterSamples.claudeStreamJSON) == ["调用工具：Read"])
+        // 自配模型：未知字段忽略，缺 content 的块返回空，坏行和非 data 行返回空，不报错。
+        let lines = AdapterSamples.compatibleSSELines
+        try check(CompatibleAdapter.parseSSELine(lines[0]).content == "今天")
+        try check(CompatibleAdapter.parseSSELine(lines[1]).toolCall?.name == "get_weather")
+        let empty = CompatibleAdapter.parseSSELine(lines[2])
+        try check(empty.content == nil && empty.toolCall == nil && !empty.done)
+        try check(CompatibleAdapter.parseSSELine(lines[3]).content == nil)
+        try check(CompatibleAdapter.parseSSELine(lines[4]).content == nil)
+        try check(CompatibleAdapter.parseSSELine(lines[5]).done)
+    }
+
+    func pendingCardCountsPerRole() throws {
+        // 侧边栏角标：只数发给该分支、等审核的待确认卡；已发送、已撤销、发给别人的都不算。
+        var project = RelayProject(name: "示例", directory: "/tmp")
+        let business = try require(project.business)
+        let developer = try require(project.roles.first { $0.kind == .developer })
+        let tester = try require(project.roles.first { $0.kind == .tester })
+        project.cards = [
+            RelayCard(source: business.id, target: developer.id, title: "一", brief: "一"),
+            RelayCard(source: business.id, target: developer.id, title: "二", brief: "二"),
+            RelayCard(source: business.id, target: tester.id, title: "三", brief: "三"),
+            RelayCard(source: business.id, target: developer.id, title: "四", brief: "四", status: .sent),
+            RelayCard(source: business.id, target: developer.id, title: "五", brief: "五", status: .cancelled),
+        ]
+        try check(project.pendingCardCount(for: developer.id) == 2)
+        try check(project.pendingCardCount(for: tester.id) == 1)
+        try check(project.pendingCardCount(for: business.id) == 0)
+    }
+
+    func retryRegeneratesLastReply() async throws {
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let attempts = Attempts()
+        let store = RelayStore(dataURL: directory.appending(path: "local.json")) { _, _, _, _, _ in
+            let attempt = await attempts.next()
+            return AgentReply(text: attempt == 1 ? "第一次。" : "第二次。")
+        }
+        store.addProject(name: "示例", directory: directory.path)
+        let role = try require(store.role)
+        // 没有发过消息时重新生成返回 false。
+        try check(!store.retryLastTurn(for: role.id))
+        try check(store.send("核对退款规则"))
+        try await waitForTurns(store)
+        try check(store.role?.messages.map(\.text) == ["核对退款规则", "第一次。"])
+        // 重新生成：用户消息不重复写，新回复追加在原来那条之后。
+        try check(store.retryLastTurn(for: role.id))
+        try await waitForTurns(store)
+        try check(store.role?.messages.map(\.text) == ["核对退款规则", "第一次。", "第二次。"])
+        // 执行中不能重新生成。
+        try check(store.send("再想想"))
+        try check(!store.retryLastTurn(for: role.id))
+        try await waitForTurns(store)
+    }
+
+    func duplicateProposalsAreDeduped() throws {
+        // AI 一次返回两张完全相同的卡时只留一张；内容不同的卡不受影响。
+        let project = RelayProject(name: "示例", directory: "/tmp")
+        let business = try require(project.business)
+        let developer = try require(project.roles.first { $0.kind == .developer })
+        let reply = """
+            已确认。
+            <relay_tasks>
+            [{"target":"\(developer.id)","title":"做一件事","brief":"做一件事","acceptance":""},
+             {"target":"\(developer.id)","title":"做一件事","brief":"做一件事","acceptance":""},
+             {"target":"\(developer.id)","title":"另一件事","brief":"另一件事","acceptance":""}]
+            </relay_tasks>
+            """
+        let (text, cards) = RelayProtocol.decode(reply, from: business, in: project)
+        try check(text == "已确认。")
+        try check(cards.count == 2)
+        try check(cards.map(\.title) == ["做一件事", "另一件事"])
+        try check(cards.allSatisfy { $0.target == developer.id && $0.status == .pending })
+    }
+
+    func relativeTimeStrings() throws {
+        // 卡片相对时间：刚刚、分钟、小时、天四档，刚好在边界上进下一档。
+        let now = Date()
+        try check(RelayTime.agoString(from: now.addingTimeInterval(-30), now: now) == "刚刚")
+        try check(RelayTime.agoString(from: now.addingTimeInterval(-60), now: now) == "1分钟前")
+        try check(RelayTime.agoString(from: now.addingTimeInterval(-90), now: now) == "1分钟前")
+        try check(RelayTime.agoString(from: now.addingTimeInterval(-3600), now: now) == "1小时前")
+        try check(RelayTime.agoString(from: now.addingTimeInterval(-7200), now: now) == "2小时前")
+        try check(RelayTime.agoString(from: now.addingTimeInterval(-86400 * 3), now: now) == "3天前")
+        try check(RelayTime.agoString(from: now.addingTimeInterval(60), now: now) == "刚刚")
     }
 
     func scrollStaysPutWhenScrolledUp() throws {

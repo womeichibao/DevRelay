@@ -6,13 +6,18 @@ import Foundation
 /// 消息不再重复出现，尚未写入原生历史的本地消息（进行中的轮次、刚发送的用户消息、
 /// 以及文本与原生历史对不上的消息）按原顺序追加在末尾，绝不丢弃。
 ///
-/// 匹配用“显示文本 + 下一条回复”双重校验：只看用户消息的文本会把两次相同的提问
-/// 认成同一条，所以匹配时还要求下一条 AI 回复的文本也相同（附件消息只看用户文本，
-/// 因为原生历史不存附件）。
+/// 匹配分两级：先按 nativeID 精确匹配——每条本地消息在轮次结束时会被打上原生历史里
+/// 对应记录的 ID（Codex 的 item id、Claude 的 transcript uuid），两次文本完全相同的
+/// 提问也能靠 ID 区分；没有 nativeID 的消息（旧数据、取不到 ID 的轮次）再回退到
+/// “显示文本 + 下一条回复”双重校验（附件消息只看用户文本，因为原生历史不存附件）。
 enum ConversationMerge {
     static func merge(local: [RelayMessage], remote: [RelayMessage],
                       displayText: (RelayMessage) -> String) -> [RelayMessage] {
         let displayedRemote = remote.map { displayText($0).trimmed }
+        var nativeIDs: [String: Int] = [:]
+        for index in remote.indices where remote[index].nativeID != nil {
+            nativeIDs[remote[index].nativeID!] = index
+        }
         var insertions: [Int: [RelayMessage]] = [:]
         var attached: [Int: [RelayAttachment]] = [:]
         var consumed: Set<Int> = []
@@ -21,6 +26,13 @@ enum ConversationMerge {
             if local[index].handoffCardIDs != nil {
                 insertions[remoteEnd, default: []].append(local[index])
                 consumed.insert(index)
+            } else if let nativeID = local[index].nativeID,
+                      let match = nativeIDs[nativeID], match < remoteEnd {
+                // 按原生 ID 精确匹配：同一轮的用户消息和 AI 回复各自按自己的 ID 对上，
+                // 文本完全相同的两轮也不会错位或重复。
+                consumed.insert(index)
+                if local[index].attachments != nil { attached[match] = local[index].attachments }
+                remoteEnd = match
             } else if index + 1 < local.count, local[index].isUser, !local[index + 1].isUser,
                       let match = remote.indices.prefix(remoteEnd).last(where: { candidate in
                           guard remote[candidate].isUser, displayedRemote[candidate] == local[index].text.trimmed
