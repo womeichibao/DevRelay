@@ -1117,8 +1117,10 @@ struct WorkflowTests {
     }
 
     func projectUnreadCountsSumRoles() throws {
-        // 项目菜单角标：全项目未读消息数是各分支未读之和；刚加的消息还没
-        // 记已读数（旧数据缺 readCount）时按全部已读算，不凭空多出未读。
+        // 项目菜单角标：全项目未读消息数是各分支未读之和；旧数据缺已读数
+        // （readCount 为 nil）时按全部已读算，不凭空多出未读。新分支的
+        // readCount 初始是 0，所以刚加的消息先算未读，这里显式置 nil
+        // 模拟旧数据。
         var project = RelayProject(name: "示例", directory: "/tmp")
         let business = try require(project.business)
         let developer = try require(project.roles.first { $0.kind == .developer })
@@ -1127,6 +1129,14 @@ struct WorkflowTests {
         addMessage("三", to: developer.id, in: &project)
         addMessage("四", to: developer.id, in: &project)
         addMessage("五", to: developer.id, in: &project)
+        if var role = project.role(business.id) {
+            role.readCount = nil
+            project.roles.replaceByID(role)
+        }
+        if var role = project.role(developer.id) {
+            role.readCount = nil
+            project.roles.replaceByID(role)
+        }
         try check(project.unreadCount == 0)
         // 主业务 2 条都没读，开发 3 条只读了 1 条，共 4 条未读。
         if var role = project.role(business.id) {
