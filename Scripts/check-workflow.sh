@@ -26,7 +26,7 @@ swiftc -swift-version 6 -parse-as-library \
   Sources/DevRelay/PendingOverview.swift Sources/DevRelay/DataBackup.swift \
   Sources/DevRelay/UnreadJump.swift Sources/DevRelay/RoleNaming.swift \
   Sources/DevRelay/AttachmentSize.swift Sources/DevRelay/GitBranch.swift \
-  Sources/DevRelay/ConversationPDF.swift Sources/DevRelay/RoleConfigText.swift \
+  Sources/DevRelay/AttachmentExport.swift Sources/DevRelay/ConversationPDF.swift Sources/DevRelay/RoleConfigText.swift \
   Sources/DevRelay/ConnectionTest.swift \
   Sources/DevRelay/ProjectDelete.swift Sources/DevRelay/ClearConversation.swift \
   Sources/DevRelay/SessionChoiceFilter.swift Sources/DevRelay/RecentSearches.swift \
