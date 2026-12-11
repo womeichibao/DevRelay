@@ -48,4 +48,11 @@ enum AcceptanceChecklist {
         if next.contains(index) { next.remove(index) } else { next.insert(index) }
         return next
     }
+
+    /// 验收进度（Linear / GitHub 的任务清单进度思路）：已勾选占全部的比例，
+    /// 0 到 1 之间；没有清单项时为 0，界面上不显示进度条。
+    static func progress(items: [AcceptanceChecklistItem]) -> Double {
+        guard !items.isEmpty else { return 0 }
+        return Double(items.filter(\.checked).count) / Double(items.count)
+    }
 }
