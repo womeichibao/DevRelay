@@ -19,4 +19,16 @@ enum CardExport {
         while lines.last?.isEmpty == true { lines.removeLast() }
         return lines.joined(separator: "\n") + "\n"
     }
+
+    /// 单张卡的 Markdown：标题、状态、路由、创建时间、口令、验收，贴到文档或
+    /// PR 描述里直接能用；口令或验收为空时不写空行。
+    static func cardMarkdown(card: RelayCard, sourceName: String, targetName: String) -> String {
+        var lines = ["# \(card.title)", "",
+                     "- 状态：\(card.status.title)",
+                     "- 路由：\(sourceName) → \(targetName)",
+                     "- 创建：\(RelayTime.agoString(from: card.created))"]
+        if !card.brief.trimmed.isEmpty { lines.append("- 口令：\(card.brief)") }
+        if !card.acceptance.trimmed.isEmpty { lines.append("- 验收：\(card.acceptance)") }
+        return lines.joined(separator: "\n") + "\n"
+    }
 }
