@@ -46,6 +46,7 @@ struct WorkflowTests {
         try tests.conversationExportMarkdown()
         try tests.conversationExportIncludesAnswerModel()
         try tests.conversationExportIncludesRoleNote()
+        try tests.projectExportIncludesProjectNote()
         try tests.codeBlockFileSuggestedFilename()
         try tests.exportStarredMessagesOnly()
         try tests.mentionTargetSummaryListsRecipients()
@@ -105,6 +106,8 @@ struct WorkflowTests {
         try await tests.deleteRoleBlocksWhileCardIsSending()
         try tests.deleteProjectSwitchesToRemainingProject()
         try await tests.deleteProjectBlocksWhileRunning()
+        try tests.projectDeleteMessageCountsBranchesMessagesAndCards()
+        try tests.clearConversationMessageWarnsAboutStarred()
         try tests.clearMessagesKeepsArchives()
         try tests.cardExportMarkdownListsStatusRouteAndBrief()
         try tests.branchAttachmentsFilterSplitsImagesAndFiles()
@@ -134,6 +137,7 @@ struct WorkflowTests {
         try tests.selectedRoleRestoresAfterRestart()
         try tests.globalSearchFindsCards()
         try tests.globalSearchFindsCardsByNote()
+        try tests.globalSearchFindsRolesByNote()
         try tests.jumpToCardSelectsTargetAndClosesSearch()
         try tests.conversationExportIncludesAttachmentList()
         try tests.modelAvailabilityWarnsWhenDisabledOrRemoved()
@@ -188,7 +192,7 @@ struct WorkflowTests {
         try tests.roleLastMessageAgoText()
         try tests.globalSearchSortsNewestFirst()
         try tests.claudeSessionsCarryLastActive()
-        print("工作流、模型、项目设置、附件与 Markdown 183 项检查通过。")
+        print("工作流、模型、项目设置、附件与 Markdown 187 项检查通过。")
     }
 
     func routesApprovedTaskAndResult() async throws {
@@ -1538,6 +1542,18 @@ struct WorkflowTests {
         try check(whole.contains("## 主业务\n\n模型：Codex\n分支备注：只维护主 PRD，不写代码\n"))
     }
 
+    func projectExportIncludesProjectNote() throws {
+        // 导出整个项目带项目备注：第二十九轮给导出加了分支备注，项目备注
+        // 还没跟上；发给别人复盘时项目是干嘛的不用另写说明，没写备注时不写这行。
+        var project = RelayProject(name: "示例", directory: "/tmp")
+        project.note = "  大众三期，CAN/LIN 协议工具  "
+        let whole = ConversationExport.projectMarkdown(project: project)
+        try check(whole.contains("项目备注：大众三期，CAN/LIN 协议工具\n"))
+        var plainProject = RelayProject(name: "示例", directory: "/tmp")
+        plainProject.note = ""
+        try check(!ConversationExport.projectMarkdown(project: plainProject).contains("项目备注"))
+    }
+
     func codeBlockFileSuggestedFilename() throws {
         // 代码块保存为文件：后缀按语言栏里的语言定，大小写和版本号不影响；
         // 不认识的语言和没写语言的都存成 .txt，不猜错后缀。
@@ -2523,6 +2539,29 @@ struct WorkflowTests {
         try check(reopened.data.projects.isEmpty)
     }
 
+    func projectDeleteMessageCountsBranchesMessagesAndCards() throws {
+        // 删除项目确认框写清数量：删项目是最狠的操作，光说“全部删掉”
+        // 不够，分支数、消息数、交接卡数都写出来，点下去之前心里有数。
+        var project = RelayProject(name: "示例", directory: "/tmp")
+        let business = try require(project.business)
+        let developer = try require(project.roles.first { $0.kind == .developer })
+        addMessage("核对退款规则", to: business.id, in: &project)
+        addMessage("已核对。", to: developer.id, in: &project, isUser: false)
+        project.cards.append(RelayCard(source: business.id, target: developer.id,
+                                       title: "落地登录", brief: "实现登录表单"))
+        try check(ProjectDelete.message(for: project)
+            == "会删除「示例」的全部分支（共 3 个）、对话（共 2 条消息）和交接记录（共 1 张）。附件文件和本地数据目录不动。")
+    }
+
+    func clearConversationMessageWarnsAboutStarred() throws {
+        // 清空对话确认框写清收藏数：收藏的消息是对话里的要点，清空会
+        // 一起删掉；有收藏时补一句，没有时不写多余的话。
+        try check(ClearConversation.message(roleName: "开发", messageCount: 12, starredCount: 2)
+            == "会删除「开发」当前对话里的全部消息（共 12 条）。其中 2 条已收藏，也会一起删掉。归档的旧会话记录不受影响，换个会话绑定还能再读回来。")
+        try check(ClearConversation.message(roleName: "开发", messageCount: 12, starredCount: 0)
+            == "会删除「开发」当前对话里的全部消息（共 12 条）。归档的旧会话记录不受影响，换个会话绑定还能再读回来。")
+    }
+
     func deleteProjectBlocksWhileRunning() async throws {
         // 项目里有分支正在执行时不能删项目：先等它跑完或取消，删的按钮才放开。
         let directory = try fixture()
@@ -3152,6 +3191,26 @@ struct WorkflowTests {
         try check(GlobalSearch.searchCards(in: project, query: "等老父亲确认").first?.card.title == "实现登录")
         try check(GlobalSearch.searchCards(in: project, query: "登录").count == 1)
         try check(GlobalSearch.searchCards(in: project, query: "不存在").isEmpty)
+    }
+
+    func globalSearchFindsRolesByNote() throws {
+        // 全局搜索搜分支：只记得分支是干嘛的、不记得叫什么时，按备注或
+        // 模型也能找到；侧边栏搜索只筛当前项目，全局搜索跨项目找。
+        var project = RelayProject(name: "示例", directory: "/tmp")
+        var developer = try require(project.roles.first { $0.kind == .developer })
+        developer.note = "只写登录接口，不碰页面"
+        developer.model = "gpt-5"
+        project.roles.replaceByID(developer)
+        try check(GlobalSearch.searchRoles(in: project, query: "登录接口").count == 1)
+        try check(GlobalSearch.searchRoles(in: project, query: "登录接口").first?.roleName == "开发")
+        try check(GlobalSearch.searchRoles(in: project, query: "gpt-5").count == 1)
+        try check(GlobalSearch.searchRoles(in: project, query: "主业务").count == 1)
+        try check(GlobalSearch.searchRoles(in: project, query: "不存在").isEmpty)
+        // 已归档的分支不搜。
+        var archivedDeveloper = try require(project.role(developer.id))
+        archivedDeveloper.archived = true
+        project.roles.replaceByID(archivedDeveloper)
+        try check(GlobalSearch.searchRoles(in: project, query: "登录接口").isEmpty)
     }
 
     func jumpToCardSelectsTargetAndClosesSearch() throws {

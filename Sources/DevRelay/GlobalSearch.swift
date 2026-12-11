@@ -71,6 +71,40 @@ enum GlobalSearch {
         projects.flatMap { searchCards(in: $0, query: query) }
     }
 
+    /// 分支命中：只记得分支是干嘛的、不记得叫什么时，按备注或模型找；
+    /// 侧边栏搜索只筛当前项目，全局搜索跨项目找。点一下切到那个分支。
+    struct RoleHit: Identifiable, Sendable {
+        let roleID: UUID
+        let roleName: String
+        let model: String
+        let note: String
+        let projectID: UUID
+        let projectName: String
+
+        var id: UUID { roleID }
+    }
+
+    /// 按项目里的分支顺序返回分支命中：名字、模型（含提供方名）或备注
+    /// 含查询词就算命中，不区分大小写；空查询返回空数组；已归档的分支
+    /// 不搜，归档就是不想再被翻出来。和侧边栏分支搜索同一条匹配口径。
+    static func searchRoles(in project: RelayProject, query: String) -> [RoleHit] {
+        let needle = query.trimmed.lowercased()
+        guard !needle.isEmpty else { return [] }
+        return project.roles.filter { !$0.archived }.compactMap { role in
+            let model = role.model.isEmpty ? role.provider.title : role.model
+            guard role.name.lowercased().contains(needle)
+                || model.lowercased().contains(needle)
+                || role.note.lowercased().contains(needle) else { return nil }
+            return RoleHit(roleID: role.id, roleName: role.name, model: model,
+                           note: role.note, projectID: project.id, projectName: project.name)
+        }
+    }
+
+    /// 跨项目搜分支：按项目顺序返回命中，点一下切到那个项目、打开分支。
+    static func searchRoles(in projects: [RelayProject], query: String) -> [RoleHit] {
+        projects.flatMap { searchRoles(in: $0, query: query) }
+    }
+
     /// 附件命中：点一下跳到它所在分支的那条消息。文件名是唯一能搜到的
     /// 东西——附件内容不在本地文本里，搜名字就够用了。
     struct AttachmentHit: Identifiable, Sendable {
