@@ -53,10 +53,11 @@ struct WorkflowTests {
         try tests.composerDraftsSurviveRestart()
         try await tests.messageStarTogglePersists()
         try tests.starredMessageDecodesFromOldData()
+        try tests.oldRelayDataDecodesWithoutNewFields()
         try tests.conversationExportMarksStarred()
         try tests.turnElapsedStrings()
         try tests.keyboardShortcutsList()
-        print("工作流、模型、项目设置、附件与 Markdown 51 项检查通过。")
+        print("工作流、模型、项目设置、附件与 Markdown 52 项检查通过。")
     }
 
     func routesApprovedTaskAndResult() async throws {
@@ -1269,6 +1270,23 @@ struct WorkflowTests {
         let data = #"{"id":"6F2B1C3A-0000-4000-8000-000000000001","isUser":false,"text":"你好"}"#.data(using: .utf8)!
         let message = try JSONDecoder().decode(RelayMessage.self, from: data)
         try check(message.starred == false)
+    }
+
+    func oldRelayDataDecodesWithoutNewFields() throws {
+        // 整份旧数据缺后加字段（pinned/note/readCount/starred/updated）仍能解开，
+        // 各按默认值补：这是升级不丢数据的底线，之前合成 Codable 会整份抛错。
+        let data = """
+        {"projects":[{"id":"6F2B1C3A-0000-4000-8000-000000000001","name":"示例","directory":"/tmp",
+        "roles":[{"id":"6F2B1C3A-0000-4000-8000-000000000002","kind":"business","name":"主业务",
+        "instructions":"做主业务","messages":[{"id":"6F2B1C3A-0000-4000-8000-000000000003",
+        "isUser":false,"text":"你好"}]}],"cards":[]}]}
+        """.data(using: .utf8)!
+        let restored = try JSONDecoder().decode(RelayData.self, from: data)
+        let role = try require(restored.projects.first?.roles.first)
+        try check(role.pinned == false)
+        try check(role.note.isEmpty)
+        try check(role.readCount == nil)
+        try check(role.messages.first?.starred == false)
     }
 
     func conversationExportMarksStarred() throws {

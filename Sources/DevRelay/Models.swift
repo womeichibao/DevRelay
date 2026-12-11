@@ -58,6 +58,17 @@ struct RelayProject: Codable, Identifiable, Sendable {
         .map { RelayRole(kind: $0) }
     var cards: [RelayCard] = []
 
+    /// 合成 Codable 解码时非可选字段缺键会直接抛错（即使声明里有默认值），
+    /// 所以这里手写解码：缺的字段按默认值补，旧数据升级时不会整份读坏。
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
+        name = try c.decode(String.self, forKey: .name)
+        directory = try c.decode(String.self, forKey: .directory)
+        roles = try c.decodeIfPresent([RelayRole].self, forKey: .roles) ?? []
+        cards = try c.decodeIfPresent([RelayCard].self, forKey: .cards) ?? []
+    }
+
     var business: RelayRole? { roles.first { $0.kind == .business } }
     func role(_ id: UUID) -> RelayRole? { roles.first { $0.id == id } }
 
@@ -112,6 +123,27 @@ struct RelayRole: Codable, Identifiable, Sendable {
         readCount = 0
     }
 
+    /// 同 RelayProject：手写解码，pinned / note 等后加字段缺键时按默认值补。
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
+        kind = try c.decode(RoleKind.self, forKey: .kind)
+        name = try c.decode(String.self, forKey: .name)
+        instructions = try c.decode(String.self, forKey: .instructions)
+        allowTestWorkspaceWrites = try c.decodeIfPresent(Bool.self, forKey: .allowTestWorkspaceWrites)
+        provider = try c.decodeIfPresent(Provider.self, forKey: .provider) ?? .codex
+        sessionID = try c.decodeIfPresent(String.self, forKey: .sessionID)
+        model = try c.decodeIfPresent(String.self, forKey: .model) ?? ""
+        endpoint = try c.decodeIfPresent(String.self, forKey: .endpoint) ?? ""
+        modelConnectionID = try c.decodeIfPresent(UUID.self, forKey: .modelConnectionID)
+        archived = try c.decodeIfPresent(Bool.self, forKey: .archived) ?? false
+        pinned = try c.decodeIfPresent(Bool.self, forKey: .pinned) ?? false
+        note = try c.decodeIfPresent(String.self, forKey: .note) ?? ""
+        readCount = try c.decodeIfPresent(Int.self, forKey: .readCount)
+        messages = try c.decodeIfPresent([RelayMessage].self, forKey: .messages) ?? []
+        conversationArchives = try c.decodeIfPresent([String: [RelayMessage]].self, forKey: .conversationArchives)
+    }
+
     var modelSelection: ModelSelection {
         get { ModelSelection(connectionID: modelConnectionID, model: model) }
         set {
@@ -134,6 +166,19 @@ struct RelayMessage: Codable, Identifiable, Sendable {
     var nativeID: String?
     /// 收藏（Slack / ChatGPT 的星标）：好回复留着以后找；旧数据没有该字段时为 false。
     var starred = false
+
+    /// 同 RelayProject：手写解码，starred 等后加字段缺键时按默认值补。
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
+        isUser = try c.decode(Bool.self, forKey: .isUser)
+        text = try c.decode(String.self, forKey: .text)
+        handoffCardIDs = try c.decodeIfPresent([UUID].self, forKey: .handoffCardIDs)
+        attachments = try c.decodeIfPresent([RelayAttachment].self, forKey: .attachments)
+        activity = try c.decodeIfPresent([String].self, forKey: .activity)
+        nativeID = try c.decodeIfPresent(String.self, forKey: .nativeID)
+        starred = try c.decodeIfPresent(Bool.self, forKey: .starred) ?? false
+    }
 }
 
 struct SessionChoice: Identifiable, Sendable {
@@ -178,17 +223,50 @@ struct RelayCard: Codable, Identifiable, Sendable {
     var updated: Date?
     var detail: String?
     var attachments: [RelayAttachment]?
+
+    /// 同 RelayProject：手写解码，updated 等后加字段缺键时按默认值补。
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
+        source = try c.decode(UUID.self, forKey: .source)
+        target = try c.decode(UUID.self, forKey: .target)
+        title = try c.decode(String.self, forKey: .title)
+        brief = try c.decode(String.self, forKey: .brief)
+        acceptance = try c.decodeIfPresent(String.self, forKey: .acceptance) ?? ""
+        kind = try c.decodeIfPresent(CardKind.self, forKey: .kind) ?? .task
+        original = try c.decodeIfPresent(UUID.self, forKey: .original)
+        status = try c.decodeIfPresent(CardStatus.self, forKey: .status) ?? .pending
+        created = try c.decodeIfPresent(Date.self, forKey: .created) ?? Date()
+        updated = try c.decodeIfPresent(Date.self, forKey: .updated)
+        detail = try c.decodeIfPresent(String.self, forKey: .detail)
+        attachments = try c.decodeIfPresent([RelayAttachment].self, forKey: .attachments)
+    }
 }
 
 struct RelayData: Codable {
     var projects: [RelayProject] = []
     var lastProject: UUID?
     var modelCatalog: ModelCatalog?
+
+    /// 同 RelayProject：手写解码，缺键时按默认值补。
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        projects = try c.decodeIfPresent([RelayProject].self, forKey: .projects) ?? []
+        lastProject = try c.decodeIfPresent(UUID.self, forKey: .lastProject)
+        modelCatalog = try c.decodeIfPresent(ModelCatalog.self, forKey: .modelCatalog)
+    }
 }
 
 struct ModelCatalog: Codable, Equatable, Sendable {
     var connections: [ModelConnection] = []
     var nativeModels: [String: [String]] = [:]
+
+    /// 同 RelayProject：手写解码，缺键时按默认值补。
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        connections = try c.decodeIfPresent([ModelConnection].self, forKey: .connections) ?? []
+        nativeModels = try c.decodeIfPresent([String: [String]].self, forKey: .nativeModels) ?? [:]
+    }
 
     func models(for provider: Provider) -> [String] { nativeModels[provider.rawValue] ?? [] }
 
@@ -227,6 +305,17 @@ struct ModelConnection: Codable, Identifiable, Equatable, Sendable {
     var discoveredModels: [String] = []
     var manualModels: [String] = []
     var enabledModels: [String] = []
+
+    /// 同 RelayProject：手写解码，缺键时按默认值补。
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
+        name = try c.decodeIfPresent(String.self, forKey: .name) ?? ""
+        endpoint = try c.decodeIfPresent(String.self, forKey: .endpoint) ?? ""
+        discoveredModels = try c.decodeIfPresent([String].self, forKey: .discoveredModels) ?? []
+        manualModels = try c.decodeIfPresent([String].self, forKey: .manualModels) ?? []
+        enabledModels = try c.decodeIfPresent([String].self, forKey: .enabledModels) ?? []
+    }
 
     var models: [String] { modelIDs(discoveredModels + manualModels + enabledModels) }
 }
