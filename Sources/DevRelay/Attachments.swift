@@ -9,6 +9,13 @@ struct RelayAttachment: Codable, Identifiable, Sendable {
     let isImage: Bool
 
     /// id 是后加的默认值字段：手写解码，旧数据缺 id 时补一个新的，不整份读坏。
+    /// 加了 init(from:) 后合成的 memberwise 初始化就没了，这里把它补回来。
+    init(id: UUID = UUID(), name: String, isImage: Bool) {
+        self.id = id
+        self.name = name
+        self.isImage = isImage
+    }
+
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()

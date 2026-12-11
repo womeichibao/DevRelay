@@ -60,6 +60,17 @@ struct RelayProject: Codable, Identifiable, Sendable {
 
     /// 合成 Codable 解码时非可选字段缺键会直接抛错（即使声明里有默认值），
     /// 所以这里手写解码：缺的字段按默认值补，旧数据升级时不会整份读坏。
+    /// 注意：加了 init(from:) 后合成的 memberwise 初始化就没了，这里把它补回来。
+    init(id: UUID = UUID(), name: String, directory: String,
+         roles: [RelayRole] = RoleKind.allCases.filter { $0 != .requirement && $0 != .fixer }.map { RelayRole(kind: $0) },
+         cards: [RelayCard] = []) {
+        self.id = id
+        self.name = name
+        self.directory = directory
+        self.roles = roles
+        self.cards = cards
+    }
+
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
@@ -168,6 +179,20 @@ struct RelayMessage: Codable, Identifiable, Sendable {
     var starred = false
 
     /// 同 RelayProject：手写解码，starred 等后加字段缺键时按默认值补。
+    /// 加了 init(from:) 后合成的 memberwise 初始化就没了，这里把它补回来。
+    init(id: UUID = UUID(), isUser: Bool, text: String, handoffCardIDs: [UUID]? = nil,
+         attachments: [RelayAttachment]? = nil, activity: [String]? = nil,
+         nativeID: String? = nil, starred: Bool = false) {
+        self.id = id
+        self.isUser = isUser
+        self.text = text
+        self.handoffCardIDs = handoffCardIDs
+        self.attachments = attachments
+        self.activity = activity
+        self.nativeID = nativeID
+        self.starred = starred
+    }
+
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
@@ -225,6 +250,26 @@ struct RelayCard: Codable, Identifiable, Sendable {
     var attachments: [RelayAttachment]?
 
     /// 同 RelayProject：手写解码，updated 等后加字段缺键时按默认值补。
+    /// 加了 init(from:) 后合成的 memberwise 初始化就没了，这里把它补回来。
+    init(id: UUID = UUID(), source: UUID, target: UUID, title: String, brief: String,
+         acceptance: String = "", kind: CardKind = .task, original: UUID? = nil,
+         status: CardStatus = .pending, created: Date = Date(), updated: Date? = nil,
+         detail: String? = nil, attachments: [RelayAttachment]? = nil) {
+        self.id = id
+        self.source = source
+        self.target = target
+        self.title = title
+        self.brief = brief
+        self.acceptance = acceptance
+        self.kind = kind
+        self.original = original
+        self.status = status
+        self.created = created
+        self.updated = updated
+        self.detail = detail
+        self.attachments = attachments
+    }
+
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
@@ -249,6 +294,13 @@ struct RelayData: Codable {
     var modelCatalog: ModelCatalog?
 
     /// 同 RelayProject：手写解码，缺键时按默认值补。
+    /// 加了 init(from:) 后合成的 memberwise 初始化就没了，这里把它补回来。
+    init(projects: [RelayProject] = [], lastProject: UUID? = nil, modelCatalog: ModelCatalog? = nil) {
+        self.projects = projects
+        self.lastProject = lastProject
+        self.modelCatalog = modelCatalog
+    }
+
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         projects = try c.decodeIfPresent([RelayProject].self, forKey: .projects) ?? []
@@ -262,6 +314,12 @@ struct ModelCatalog: Codable, Equatable, Sendable {
     var nativeModels: [String: [String]] = [:]
 
     /// 同 RelayProject：手写解码，缺键时按默认值补。
+    /// 加了 init(from:) 后合成的 memberwise 初始化就没了，这里把它补回来。
+    init(connections: [ModelConnection] = [], nativeModels: [String: [String]] = [:]) {
+        self.connections = connections
+        self.nativeModels = nativeModels
+    }
+
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         connections = try c.decodeIfPresent([ModelConnection].self, forKey: .connections) ?? []
@@ -307,6 +365,17 @@ struct ModelConnection: Codable, Identifiable, Equatable, Sendable {
     var enabledModels: [String] = []
 
     /// 同 RelayProject：手写解码，缺键时按默认值补。
+    /// 加了 init(from:) 后合成的 memberwise 初始化就没了，这里把它补回来。
+    init(id: UUID = UUID(), name: String = "", endpoint: String = "",
+         discoveredModels: [String] = [], manualModels: [String] = [], enabledModels: [String] = []) {
+        self.id = id
+        self.name = name
+        self.endpoint = endpoint
+        self.discoveredModels = discoveredModels
+        self.manualModels = manualModels
+        self.enabledModels = enabledModels
+    }
+
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
