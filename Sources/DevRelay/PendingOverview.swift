@@ -23,4 +23,34 @@ enum PendingOverview {
     static func totalPending(in projects: [RelayProject]) -> Int {
         projects.reduce(0) { $0 + $1.cards.count { $0.status == .pending } }
     }
+
+    /// 一个项目里的待确认卡按接收分支分段（Linear 收件箱按负责人分组的
+    /// 思路）：同一项目里好几个分支都有卡等着审时，混在一起分不清哪张
+    /// 是发给谁的；分段后每段写“发给开发 · 2 张”，审哪个分支的卡直接
+    /// 找那一段。段按项目里分支的顺序排，段内卡按最老优先；接收分支
+    /// 已不在项目里时段名写“接收分支”，卡不丢。
+    struct Section: Identifiable {
+        let targetID: UUID
+        let targetName: String
+        let cards: [RelayCard]
+        var id: UUID { targetID }
+    }
+
+    static func sections(for group: Group) -> [Section] {
+        let roleOrder = group.project.roles.map(\.id)
+        var ordered: [UUID] = []
+        var byTarget: [UUID: [RelayCard]] = [:]
+        for card in group.cards.sorted(by: { $0.created < $1.created }) {
+            if byTarget[card.target] == nil { ordered.append(card.target) }
+            byTarget[card.target, default: []].append(card)
+        }
+        let sortedTargets = ordered.sorted { a, b in
+            (roleOrder.firstIndex(of: a) ?? Int.max) < (roleOrder.firstIndex(of: b) ?? Int.max)
+        }
+        return sortedTargets.map { target in
+            Section(targetID: target,
+                    targetName: group.project.role(target)?.name ?? "接收分支",
+                    cards: byTarget[target] ?? [])
+        }
+    }
 }
