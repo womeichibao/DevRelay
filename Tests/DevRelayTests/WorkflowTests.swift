@@ -45,6 +45,9 @@ struct WorkflowTests {
         try tests.cardFilterAppliesStatusTargetQuery()
         try tests.conversationExportMarkdown()
         try tests.conversationExportIncludesAnswerModel()
+        try tests.codeBlockFileSuggestedFilename()
+        try tests.exportStarredMessagesOnly()
+        try tests.mentionTargetSummaryListsRecipients()
         try tests.quickSwitchFiltersAndSorts()
         try tests.roleOrderingPutsPinnedFirst()
         try tests.roleOrderingMoveKeepsGroups()
@@ -173,7 +176,7 @@ struct WorkflowTests {
         try tests.roleLastMessageAgoText()
         try tests.globalSearchSortsNewestFirst()
         try tests.claudeSessionsCarryLastActive()
-        print("工作流、模型、项目设置、附件与 Markdown 168 项检查通过。")
+        print("工作流、模型、项目设置、附件与 Markdown 171 项检查通过。")
     }
 
     func routesApprovedTaskAndResult() async throws {
@@ -1486,6 +1489,62 @@ struct WorkflowTests {
         addMessage("已核对。", to: role.id, in: &projectWithMessages, isUser: false, model: "gpt-5")
         let whole = ConversationExport.projectMarkdown(project: projectWithMessages)
         try check(whole.contains(" · 模型：gpt-5\n"))
+    }
+
+    func codeBlockFileSuggestedFilename() throws {
+        // 代码块保存为文件：后缀按语言栏里的语言定，大小写和版本号不影响；
+        // 不认识的语言和没写语言的都存成 .txt，不猜错后缀。
+        try check(CodeBlockFile.suggestedFilename(language: "swift") == "代码.swift")
+        try check(CodeBlockFile.suggestedFilename(language: "python") == "代码.py")
+        try check(CodeBlockFile.suggestedFilename(language: "JavaScript") == "代码.js")
+        try check(CodeBlockFile.suggestedFilename(language: "Swift 5.9") == "代码.swift")
+        try check(CodeBlockFile.suggestedFilename(language: "c++") == "代码.cpp")
+        try check(CodeBlockFile.suggestedFilename(language: "shell") == "代码.txt")
+        try check(CodeBlockFile.suggestedFilename(language: nil) == "代码.txt")
+        try check(CodeBlockFile.suggestedFilename(language: "") == "代码.txt")
+    }
+
+    func exportStarredMessagesOnly() throws {
+        // 只导出收藏的消息：星标的留下来，没星标的不进文件；一条收藏都没有时筛出来是空的。
+        let project = RelayProject(name: "示例", directory: "/tmp")
+        let role = try require(project.business)
+        let messages = [
+            RelayMessage(isUser: true, text: "核对退款规则"),
+            RelayMessage(isUser: false, text: "已核对，结论写在这里。", starred: true),
+            RelayMessage(isUser: false, text: "顺便提一句，不重要。"),
+            RelayMessage(isUser: true, text: "这个结论很关键", starred: true),
+        ]
+        let starred = ConversationExport.starredMessages(in: messages)
+        try check(starred.map(\.text) == ["已核对，结论写在这里。", "这个结论很关键"])
+        try check(ConversationExport.starredMessages(in: Array(messages.prefix(1))).isEmpty)
+        let markdown = ConversationExport.markdown(projectName: project.name, role: role,
+                                                   messages: starred, displayText: \.text)
+        try check(markdown.contains("已核对，结论写在这里。"))
+        try check(markdown.contains("这个结论很关键"))
+        try check(!markdown.contains("核对退款规则"))
+        try check(!markdown.contains("顺便提一句，不重要。"))
+    }
+
+    func mentionTargetSummaryListsRecipients() throws {
+        // @ 提及接收方提示：@ 了谁就列谁，同一个提两次只列一次；没 @ 时不显示；
+        // 已归档的分支 @ 了也不算，提它不会生成交接。
+        let project = RelayProject(name: "示例", directory: "/tmp")
+        let business = try require(project.business)
+        let developer = try require(project.roles.first { $0.kind == .developer })
+        try check(ConversationMentions.targetSummary(for: "@开发 帮我实现登录", in: project,
+                                                    excluding: business.id) == "将请 AI 生成交接给：开发")
+        try check(ConversationMentions.targetSummary(for: "@开发 @测试 一起看", in: project,
+                                                    excluding: business.id) == "将请 AI 生成交接给：开发、测试")
+        try check(ConversationMentions.targetSummary(for: "@开发 @开发 再说一遍", in: project,
+                                                    excluding: business.id) == "将请 AI 生成交接给：开发")
+        try check(ConversationMentions.targetSummary(for: "直接发，不提人", in: project,
+                                                    excluding: business.id) == nil)
+        var archivedDeveloper = try require(project.role(developer.id))
+        archivedDeveloper.archived = true
+        var archivedProject = project
+        archivedProject.roles.replaceByID(archivedDeveloper)
+        try check(ConversationMentions.targetSummary(for: "@开发 帮我实现登录", in: archivedProject,
+                                                    excluding: business.id) == nil)
     }
 
     func quickSwitchFiltersAndSorts() throws {

@@ -104,6 +104,13 @@ enum ConversationExport {
         cards.filter { $0.source == role.id || $0.target == role.id }
     }
 
+    /// 只导出收藏的消息：星标是对话里的要点，复盘或汇报时只想要这几条，
+    /// 不用整段对话导出来再一条条删；没有收藏时调用方不给入口，不导空文件。
+    /// 纯函数，方便测试；写文件由界面层用 NSSavePanel 做。
+    static func starredMessages(in messages: [RelayMessage]) -> [RelayMessage] {
+        messages.filter(\.starred)
+    }
+
     static func markdown(projectName: String, role: RelayRole, messages: [RelayMessage],
                          displayText: (RelayMessage) -> String,
                          cards: [RelayCard] = [], roleName: @escaping (UUID) -> String = { _ in "" }) -> String {

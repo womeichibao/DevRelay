@@ -30,12 +30,21 @@ struct SentAttachmentStrip: View {
                                     set: { if !$0, previewID == attachment.id { previewID = nil } }
                                 )) {
                                     if let url, let image = NSImage(contentsOf: url) {
-                                        Image(nsImage: image)
-                                            .resizable()
-                                            .scaledToFit()
-                                            .frame(width: 420, height: 290)
-                                            .padding(10)
-                                            .accessibilityLabel(attachment.name)
+                                        VStack(spacing: 8) {
+                                            Image(nsImage: image)
+                                                .resizable()
+                                                .scaledToFit()
+                                                .frame(width: 420, height: 290)
+                                            // 复制图片（Slack / Telegram 的思路）：AI 返回的截图、
+                                            // 流程图想贴到别处时，不用先存到磁盘再找文件，直接进剪贴板。
+                                            Button("复制图片") { copyImage(image) }
+                                                .buttonStyle(.bordered)
+                                                .controlSize(.small)
+                                                .help("把这张图片复制到剪贴板")
+                                                .accessibilityLabel("复制图片")
+                                        }
+                                        .padding(10)
+                                        .accessibilityLabel(attachment.name)
                                     } else {
                                         Text("无法预览此图片。").padding(14)
                                     }
@@ -59,6 +68,9 @@ struct SentAttachmentStrip: View {
                         // 在 Finder 中显示（和附件一览同款右键）：已发附件在磁盘上的
                         // 原文件要改名、压缩或发给别人时，不用先猜它存在哪个目录。
                         .contextMenu {
+                            if attachment.isImage, let url, let image = NSImage(contentsOf: url) {
+                                Button("复制图片") { copyImage(image) }
+                            }
                             if let url {
                                 Button("在 Finder 中显示") {
                                     NSWorkspace.shared.activateFileViewerSelecting([url])
@@ -70,6 +82,12 @@ struct SentAttachmentStrip: View {
             }
             .scrollIndicators(.hidden)
         }
+    }
+
+    private func copyImage(_ image: NSImage) {
+        let board = NSPasteboard.general
+        board.clearContents()
+        board.writeObjects([image])
     }
 }
 

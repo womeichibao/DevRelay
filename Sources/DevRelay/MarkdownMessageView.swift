@@ -104,6 +104,17 @@ private struct CodeBlockView: View {
                     guard copied, (try? await Task.sleep(for: .seconds(2))) != nil, !Task.isCancelled else { return }
                     copied = false
                 }
+                // 保存为文件（VS Code / GitHub 的思路）：AI 给的代码不只想看，
+                // 还想直接拿去跑；复制了还得自己新建文件挑后缀，这里一步存成文件，
+                // 后缀按语言栏里的语言定，不认识的语言存成 .txt。
+                Button { save() } label: {
+                    Label("保存为文件", systemImage: "square.and.arrow.down")
+                        .font(.system(size: 11, weight: .medium))
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(inverted ? foreground : RelayPalette.muted)
+                .help("把这段代码保存成文件")
+                .accessibilityLabel("保存代码为文件")
             }
             .padding(.horizontal, 11)
             .padding(.vertical, 6)
@@ -124,6 +135,14 @@ private struct CodeBlockView: View {
     private func copy() {
         copied = copyMessageText(source)
         if copied { copyCount += 1 }
+    }
+
+    private func save() {
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = CodeBlockFile.suggestedFilename(language: language)
+        panel.canCreateDirectories = true
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        try? source.write(to: url, atomically: true, encoding: .utf8)
     }
 }
 
