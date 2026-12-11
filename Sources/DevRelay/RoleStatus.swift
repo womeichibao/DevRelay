@@ -27,4 +27,12 @@ enum RoleStatus: Equatable {
         guard let last = role.messages.last else { return nil }
         return "最后消息 · \(RelayTime.agoString(from: last.created, now: now))"
     }
+
+    /// 等回传等了多久：派出去的任务已送达、还没回传时，分支行只写“等待回传”
+    /// 不知道等了多久；取最早一张已送达未回传卡的送达时间（updated，没有时用
+    /// created），等得久了就知道该去催还是再等等；没有这样的卡时返回 nil。
+    static func awaitingReturnSince(cards: [RelayCard], for roleID: UUID) -> Date? {
+        cards.filter { $0.source == roleID && $0.status == .sent }
+            .map { $0.updated ?? $0.created }.min()
+    }
 }
