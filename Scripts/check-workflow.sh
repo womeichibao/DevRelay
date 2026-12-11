@@ -29,6 +29,7 @@ swiftc -swift-version 6 -parse-as-library \
   Sources/DevRelay/ConversationPDF.swift Sources/DevRelay/RoleConfigText.swift \
   Sources/DevRelay/ConnectionTest.swift \
   Sources/DevRelay/ProjectDelete.swift Sources/DevRelay/ClearConversation.swift \
+  Sources/DevRelay/SessionChoiceFilter.swift Sources/DevRelay/RecentSearches.swift \
   Sources/DevRelay/CodexAdapter.swift Sources/DevRelay/CodexTransport.swift \
   Sources/DevRelay/ClaudeAdapter.swift Sources/DevRelay/CompatibleAdapter.swift \
   Tests/DevRelayTests/AdapterSamples.swift Tests/DevRelayTests/WorkflowTests.swift -o "$temporary_directory/check-workflow"

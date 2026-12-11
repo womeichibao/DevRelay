@@ -138,6 +138,10 @@ struct WorkflowTests {
         try tests.globalSearchFindsCards()
         try tests.globalSearchFindsCardsByNote()
         try tests.globalSearchFindsRolesByNote()
+        try tests.globalSearchNavigationFlattensSectionsInPanelOrder()
+        try tests.sessionChoiceFilterMatchesTitleDirectoryAndID()
+        try tests.composerDraftMarksUnsentText()
+        try tests.recentSearchesKeepMostRecentFive()
         try tests.jumpToCardSelectsTargetAndClosesSearch()
         try tests.conversationExportIncludesAttachmentList()
         try tests.modelAvailabilityWarnsWhenDisabledOrRemoved()
@@ -192,7 +196,7 @@ struct WorkflowTests {
         try tests.roleLastMessageAgoText()
         try tests.globalSearchSortsNewestFirst()
         try tests.claudeSessionsCarryLastActive()
-        print("工作流、模型、项目设置、附件与 Markdown 187 项检查通过。")
+        print("工作流、模型、项目设置、附件与 Markdown 191 项检查通过。")
     }
 
     func routesApprovedTaskAndResult() async throws {
@@ -3211,6 +3215,74 @@ struct WorkflowTests {
         archivedDeveloper.archived = true
         project.roles.replaceByID(archivedDeveloper)
         try check(GlobalSearch.searchRoles(in: project, query: "登录接口").isEmpty)
+    }
+
+    func globalSearchNavigationFlattensSectionsInPanelOrder() throws {
+        // 全局搜索键盘导航：四类结果按面板顺序拼成一列，分支、卡片、
+        // 消息、附件；上下键越过头尾循环，和对话内搜索同一条线。
+        let projectID = UUID()
+        let roleID = UUID()
+        let message = RelayMessage(isUser: false, text: "登录接口已调通")
+        let role = GlobalSearch.RoleHit(roleID: roleID, roleName: "开发", model: "gpt-5",
+                                        note: "只写登录接口", projectID: projectID, projectName: "示例")
+        let card = GlobalSearch.CardHit(
+            card: RelayCard(source: UUID(), target: roleID, title: "实现登录", brief: "按 PRD 做登录表单"),
+            targetID: roleID, targetName: "开发", sourceName: "主业务",
+            projectID: projectID, projectName: "示例")
+        let hit = GlobalSearch.Hit(roleID: roleID, roleName: "开发", projectID: projectID,
+                                   projectName: "示例", message: message)
+        let attachment = GlobalSearch.AttachmentHit(
+            attachment: RelayAttachment(name: "登录.png", isImage: true), messageID: message.id,
+            messageCreated: message.created, isUser: false, roleID: roleID, roleName: "开发",
+            projectID: projectID, projectName: "示例", snippet: "登录接口已调通")
+        let items = GlobalSearch.flattened(roles: [role], cards: [card], messages: [hit], attachments: [attachment])
+        try check(items.count == 4)
+        try check(items[0].id == "role-\(roleID.uuidString)")
+        try check(items[1].id == "card-\(card.card.id.uuidString)")
+        try check(items[2].id == "message-\(message.id.uuidString)")
+        try check(items[3].id == "attachment-\(attachment.attachment.id.uuidString)")
+        // 越过头尾循环：最后一个的下一个回到开头，第一个的上一个回到末尾。
+        try check(ConversationSearch.nextIndex(current: 3, count: 4) == 0)
+        try check(ConversationSearch.previousIndex(current: 0, count: 4) == 3)
+        try check(ConversationSearch.nextIndex(current: 0, count: 0) == 0)
+        // 空列表拼出来也是空的，面板没结果时键盘不拦截。
+        try check(GlobalSearch.flattened(roles: [], cards: [], messages: [], attachments: []).isEmpty)
+    }
+
+    func sessionChoiceFilterMatchesTitleDirectoryAndID() throws {
+        // 会话选择器搜索：按标题、目录或会话 id 筛，不区分大小写；
+        // 空查询返回全部。
+        let sessions = [
+            SessionChoice(id: "codex-abc", title: "登录页联调", directory: "/tmp/demo"),
+            SessionChoice(id: "claude-xyz", title: "退款规则核对", directory: "/tmp/shop"),
+        ]
+        try check(SessionChoiceFilter.filter(sessions, query: "").count == 2)
+        try check(SessionChoiceFilter.filter(sessions, query: "登录页").count == 1)
+        try check(SessionChoiceFilter.filter(sessions, query: "登录页").first?.id == "codex-abc")
+        try check(SessionChoiceFilter.filter(sessions, query: "SHOP").count == 1)
+        try check(SessionChoiceFilter.filter(sessions, query: "claude-xyz").count == 1)
+        try check(SessionChoiceFilter.filter(sessions, query: "不存在").isEmpty)
+    }
+
+    func composerDraftMarksUnsentText() throws {
+        // 侧边栏草稿标记：没发出去的才算草稿，只有空白不算，没有也不算。
+        let roleID = UUID()
+        try check(!ComposerDrafts.hasDraft(for: roleID, in: [:]))
+        try check(!ComposerDrafts.hasDraft(for: roleID, in: [roleID: "   "]))
+        try check(ComposerDrafts.hasDraft(for: roleID, in: [roleID: "写一半的口令"]))
+        // 别的分支的草稿不算到这个分支头上。
+        try check(!ComposerDrafts.hasDraft(for: roleID, in: [UUID(): "写一半的口令"]))
+    }
+
+    func recentSearchesKeepMostRecentFive() throws {
+        // 全局搜索最近搜索：新词放最前面，搜过的提到前面不重复，
+        // 最多留 5 条；空词不记。
+        try check(RecentSearches.appending("登录", to: []) == ["登录"])
+        try check(RecentSearches.appending("登录", to: ["登录", "退款"]) == ["登录", "退款"])
+        try check(RecentSearches.appending("退款", to: ["登录", "退款"]) == ["退款", "登录"])
+        try check(RecentSearches.appending("  ", to: ["登录"]) == ["登录"])
+        try check(RecentSearches.appending("六", to: ["一", "二", "三", "四", "五"]) == ["六", "一", "二", "三", "四"])
+        try check(RecentSearches.maximumCount == 5)
     }
 
     func jumpToCardSelectsTargetAndClosesSearch() throws {
