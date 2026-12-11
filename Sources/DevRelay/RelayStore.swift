@@ -56,11 +56,14 @@ final class RelayStore {
 
     /// 待处理总览里跳到某张卡：先切到它所在的项目、再切到接收分支，记下要
     /// 打开的卡，关掉总览面板；面板关掉后工作台看到 pendingCardJump 就弹详情。
+    /// 全局搜索跨项目跳卡也走这里：两个面板同一时间只会开一张，两个开关一起
+    /// 关掉没关系，免得从搜索面板跳过来时总览开关还留着。
     func jumpToCard(_ cardID: UUID, in projectID: UUID, to roleID: UUID) {
         selectProject(projectID)
         selectRole(roleID)
         pendingCardJump = cardID
         showPendingOverview = false
+        showGlobalSearch = false
     }
 
     /// 轮次代次：每次 startTurn 和轮次结束时各加一；流式进度只接受当前代次的更新，
@@ -247,6 +250,13 @@ final class RelayStore {
 
     /// 全局搜索跳到某条消息：先切到那个分支，再把消息 id 交给对话视图去滚。
     func jumpToMessage(_ messageID: UUID, in roleID: UUID) {
+        selectRole(roleID)
+        jumpToMessageID = messageID
+    }
+
+    /// 全局搜索跨项目跳到某条消息：先切项目、再切分支，再把消息 id 交给对话视图去滚。
+    func jumpToMessage(_ messageID: UUID, in roleID: UUID, to projectID: UUID) {
+        selectProject(projectID)
         selectRole(roleID)
         jumpToMessageID = messageID
     }
@@ -744,6 +754,31 @@ final class RelayStore {
                 current.roles[index].readCount = current.roles[index].messages.count
             }
         }
+    }
+
+    /// 导出整份数据备份：和磁盘保存用同一份编码，导出的文件能直接恢复。
+    func exportBackup() throws -> Data {
+        try DataBackup.export(data)
+    }
+
+    /// 从备份文件恢复：解码失败就抛错、不动现有数据；恢复前先把正在发送中
+    /// 的卡按启动恢复的规矩置为待核对，免得恢复后还以为它在发送。
+    /// 恢复会写盘（apply 自带 .bak），旧数据还在备份里，恢复错了能再导回来。
+    func importBackup(_ raw: Data) throws {
+        var next = try DataBackup.restore(from: raw)
+        for project in next.projects.indices {
+            for card in next.projects[project].cards.indices
+            where next.projects[project].cards[card].status == .sending {
+                next.projects[project].cards[card].status = .uncertain
+                next.projects[project].cards[card].detail = "应用在收到回执前退出。先核对目标会话，再确认实际发送状态。"
+            }
+        }
+        // 备份里记的上次项目还在就回到它，不在就看第一个项目。
+        let first = next.projects.first { $0.id == next.lastProject } ?? next.projects.first
+        next.lastProject = first?.id
+        guard apply(next) else { throw RelayError("恢复备份失败，数据没有改动。") }
+        selectedProjectID = first?.id
+        selectedRoleID = first?.lastRole.flatMap { first?.role($0) }?.id ?? first?.business?.id
     }
 
     /// 失败的轮次能不能重新生成：最近一次普通对话的口令还在内存里、且当前没在执行。
