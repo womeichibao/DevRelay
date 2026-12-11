@@ -7,6 +7,8 @@ enum GlobalSearch {
     struct Hit: Identifiable, Sendable {
         let roleID: UUID
         let roleName: String
+        let projectID: UUID
+        let projectName: String
         let message: RelayMessage
 
         var id: UUID { message.id }
@@ -20,10 +22,17 @@ enum GlobalSearch {
         var hits: [Hit] = []
         for role in project.roles where !role.archived {
             for message in role.messages where searchableText(message).lowercased().contains(needle) {
-                hits.append(Hit(roleID: role.id, roleName: role.name, message: message))
+                hits.append(Hit(roleID: role.id, roleName: role.name,
+                                projectID: project.id, projectName: project.name, message: message))
             }
         }
         return hits
+    }
+
+    /// 跨项目搜：在全部项目里找，记得一句话、连哪个项目都不记得时也不用
+    /// 一个个切过去翻；按项目顺序、项目内按分支顺序返回命中。
+    static func search(in projects: [RelayProject], query: String) -> [Hit] {
+        projects.flatMap { search(in: $0, query: query) }
     }
 
     /// 交接卡命中：点一下跳到接收分支、打开这张卡的详情页。卡片的
@@ -33,6 +42,8 @@ enum GlobalSearch {
         let targetID: UUID
         let targetName: String
         let sourceName: String
+        let projectID: UUID
+        let projectName: String
 
         var id: UUID { card.id }
     }
@@ -49,8 +60,14 @@ enum GlobalSearch {
             else { return nil }
             return CardHit(card: card, targetID: card.target,
                            targetName: project.role(card.target)?.name ?? "已删除",
-                           sourceName: project.role(card.source)?.name ?? "已删除")
+                           sourceName: project.role(card.source)?.name ?? "已删除",
+                           projectID: project.id, projectName: project.name)
         }
+    }
+
+    /// 跨项目搜卡：按项目顺序返回命中，点一下切到那个项目、打开卡片详情。
+    static func searchCards(in projects: [RelayProject], query: String) -> [CardHit] {
+        projects.flatMap { searchCards(in: $0, query: query) }
     }
 
     /// 可搜的正文：用户消息存的是带 “[DevRelay 角色]” 前缀的完整口令，

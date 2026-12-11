@@ -655,6 +655,9 @@ struct CardReviewSheet: View {
     // 复制口令后的“已复制”提示：两秒后恢复，避免一直停在已复制上。
     @State private var copiedPrompt = false
     @State private var promptCopyCount = 0
+    // 复制整张卡后的“已复制”提示：和复制口令各记各的，免得两个按钮一起变。
+    @State private var copiedCard = false
+    @State private var cardCopyCount = 0
 
     private enum ReviewConfirmation {
         case cancel
@@ -796,6 +799,26 @@ struct CardReviewSheet: View {
                         guard copiedPrompt, (try? await Task.sleep(for: .seconds(2))) != nil,
                               !Task.isCancelled else { return }
                         copiedPrompt = false
+                    }
+                    // 复制整张卡（Linear / GitHub 的复制按钮思路）：标题、状态、
+                    // 路由、口令、验收一起带走，贴到文档或 PR 描述里直接能用；
+                    // 只复制口令时，标题和验收还得另外抄一遍。
+                    Button(copiedCard ? "已复制" : "复制卡片") {
+                        copiedCard = copyMessageText(CardExport.cardMarkdown(
+                            card: card,
+                            sourceName: project.role(card.source)?.name ?? "来源分支",
+                            targetName: targetName))
+                        if copiedCard { cardCopyCount += 1 }
+                    }
+                    .buttonStyle(.borderless)
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(copiedCard ? RelayPalette.sent : RelayPalette.accent)
+                    .help("复制这张卡的 Markdown（标题、状态、路由、口令、验收）")
+                    .accessibilityLabel(copiedCard ? "已复制卡片" : "复制卡片")
+                    .task(id: cardCopyCount) {
+                        guard copiedCard, (try? await Task.sleep(for: .seconds(2))) != nil,
+                              !Task.isCancelled else { return }
+                        copiedCard = false
                     }
                     if recipient != nil {
                         Text(project.directory)
@@ -1257,7 +1280,15 @@ struct AttachmentsSheet: View {
         }
         // 在 Finder 中显示（macOS 文件浏览的右键思路）：附件在磁盘上的原文件
         // 要改名、压缩或发给别人时，不用先猜它存在哪个目录，直接定位过去。
+        // 定位到消息：附件是为哪句话发的，看一眼上下文才知道这文件是干嘛的，
+        // 不用关掉一览、回对话里自己翻。
         .contextMenu {
+            if let messageID = BranchAttachments.messageID(of: entry, in: messages) {
+                Button("定位到消息") {
+                    store.jumpToMessage(messageID, in: role.id)
+                    dismiss()
+                }
+            }
             if let url {
                 Button("在 Finder 中显示") {
                     NSWorkspace.shared.activateFileViewerSelecting([url])
@@ -1402,13 +1433,11 @@ struct GlobalSearchSheet: View {
     @Environment(\.dismiss) private var dismiss
 
     private var hits: [GlobalSearch.Hit] {
-        guard let project = store.project else { return [] }
-        return GlobalSearch.search(in: project, query: query)
+        GlobalSearch.search(in: store.data.projects, query: query)
     }
 
     private var cardHits: [GlobalSearch.CardHit] {
-        guard let project = store.project else { return [] }
-        return GlobalSearch.searchCards(in: project, query: query)
+        GlobalSearch.searchCards(in: store.data.projects, query: query)
     }
 
     var body: some View {
@@ -1428,7 +1457,7 @@ struct GlobalSearchSheet: View {
                 .background(RelayPalette.pane, in: Capsule())
                 .overlay { Capsule().strokeBorder(RelayPalette.line).allowsHitTesting(false) }
                 if query.trimmed.isEmpty {
-                    Text("敲几个字，在当前项目的全部对话分支和交接卡里找。已归档的分支不搜。")
+                    Text("敲几个字，在全部项目的对话分支和交接卡里找。已归档的分支不搜。")
                         .font(.system(size: 12))
                         .foregroundStyle(RelayPalette.muted)
                 } else if hits.isEmpty && cardHits.isEmpty {
@@ -1443,7 +1472,7 @@ struct GlobalSearchSheet: View {
                         LazyVStack(alignment: .leading, spacing: 4) {
                             ForEach(cardHits) { hit in
                                 Button {
-                                    store.jumpToCard(hit.card.id, in: hit.targetID)
+                                    store.jumpToCard(hit.card.id, in: hit.projectID, to: hit.targetID)
                                 } label: {
                                     VStack(alignment: .leading, spacing: 3) {
                                         HStack(spacing: 6) {
@@ -1455,6 +1484,10 @@ struct GlobalSearchSheet: View {
                                                 .foregroundStyle(RelayPalette.ink)
                                                 .lineLimit(1)
                                             Text("\(hit.sourceName) → \(hit.targetName)")
+                                                .font(.system(size: 11))
+                                                .foregroundStyle(RelayPalette.muted)
+                                                .lineLimit(1)
+                                            Text(hit.projectName)
                                                 .font(.system(size: 11))
                                                 .foregroundStyle(RelayPalette.muted)
                                                 .lineLimit(1)
@@ -1477,7 +1510,7 @@ struct GlobalSearchSheet: View {
                             }
                             ForEach(hits) { hit in
                                 Button {
-                                    store.jumpToMessage(hit.message.id, in: hit.roleID)
+                                    store.jumpToMessage(hit.message.id, in: hit.roleID, to: hit.projectID)
                                     dismiss()
                                 } label: {
                                     VStack(alignment: .leading, spacing: 3) {
@@ -1488,6 +1521,10 @@ struct GlobalSearchSheet: View {
                                             Text(hit.message.isUser ? "我的消息" : "AI 回复")
                                                 .font(.system(size: 11))
                                                 .foregroundStyle(RelayPalette.muted)
+                                            Text(hit.projectName)
+                                                .font(.system(size: 11))
+                                                .foregroundStyle(RelayPalette.muted)
+                                                .lineLimit(1)
                                             Text(RelayTime.agoString(from: hit.message.created))
                                                 .font(.system(size: 11))
                                                 .foregroundStyle(RelayPalette.muted)
