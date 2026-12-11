@@ -7,6 +7,7 @@ enum CardFilterStatus: String, CaseIterable, Sendable {
     case pending
     case active
     case failed
+    case overdue
 
     var title: String {
         switch self {
@@ -14,13 +15,15 @@ enum CardFilterStatus: String, CaseIterable, Sendable {
         case .pending: "待确认"
         case .active: "执行中"
         case .failed: "失败"
+        case .overdue: "超期"
         }
     }
 
-    /// 该筛选项对应的卡片状态；全部时不限制状态。
+    /// 该筛选项对应的卡片状态；全部时不限制状态。超期不是一个状态，
+    /// 是待确认里放超过一天的，apply 里单独用 CardOverdue 判断。
     var statuses: [CardStatus]? {
         switch self {
-        case .all: nil
+        case .all, .overdue: nil
         case .pending: [.pending]
         case .active: [.sending, .uncertain]
         case .failed: [.failed]
@@ -31,11 +34,14 @@ enum CardFilterStatus: String, CaseIterable, Sendable {
 enum CardFilter {
     /// 对传入的卡片列表做筛选：状态、接收分支、来源分支（nil 为全部）、关键字
     /// （标题、口令、来源或接收分支名，忽略大小写）。空查询不限制。
+    /// 超期只留待确认里放超过一天的卡，超期多久以 now 为准，默认现在。
     static func apply(cards: [RelayCard], status: CardFilterStatus, target: UUID?,
-                      source: UUID? = nil, query: String, roleName: (UUID) -> String?) -> [RelayCard] {
+                      source: UUID? = nil, query: String, roleName: (UUID) -> String?,
+                      now: Date = Date()) -> [RelayCard] {
         let needle = query.trimmed.lowercased()
         return cards.filter { card in
             if let statuses = status.statuses, !statuses.contains(card.status) { return false }
+            if status == .overdue, !CardOverdue.isOverdue(card, now: now) { return false }
             if let target, card.target != target { return false }
             if let source, card.source != source { return false }
             guard !needle.isEmpty else { return true }
@@ -49,11 +55,15 @@ enum CardFilter {
 
     /// 各筛选项对应的卡片数：筛卡片的药丸上直接写数量（Linear 的过滤计数思路），
     /// 不用点进去才知道每个状态有几张；全部就是列表总数。
-    static func counts(cards: [RelayCard]) -> [CardFilterStatus: Int] {
+    static func counts(cards: [RelayCard], now: Date = Date()) -> [CardFilterStatus: Int] {
         var result: [CardFilterStatus: Int] = [.all: cards.count]
         for status in CardFilterStatus.allCases where status != .all {
-            let wanted = status.statuses ?? []
-            result[status] = cards.count { wanted.contains($0.status) }
+            if status == .overdue {
+                result[status] = cards.count { CardOverdue.isOverdue($0, now: now) }
+            } else {
+                let wanted = status.statuses ?? []
+                result[status] = cards.count { wanted.contains($0.status) }
+            }
         }
         return result
     }
