@@ -1837,7 +1837,10 @@ struct WorkflowTests {
         try check(store.deleteRole(developer.id) == false)
         try check(store.errorMessage?.contains("正在发送中") == true)
         try await waitForTurns(store)
-        try check(store.project?.cards.first { $0.id == result.id }?.status == .returned)
+        // 回传卡发完后自己是已送达，原任务卡才变已回传（finish 里 markOriginal 打的）：
+        // 之前这里错写成回传卡变已回传，CI 一直卡在这一行。
+        try check(store.project?.cards.first { $0.id == result.id }?.status == .sent)
+        try check(store.project?.cards.first { $0.id == task.id }?.status == .returned)
         try check(store.deleteRole(developer.id))
     }
 
