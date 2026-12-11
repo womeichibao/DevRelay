@@ -20,4 +20,12 @@ enum RoleConfigText {
         }
         return lines.joined(separator: "\n")
     }
+
+    /// 导出配置时的建议文件名：分支名里的 / \ : 进不了文件名，换成 -，
+    /// 空名字给个“分支”，免得保存面板里出现空文件名。
+    static func filename(for role: RelayRole) -> String {
+        let name = role.name.trimmed
+        let safe = name.isEmpty ? "分支" : String(name.map { "/\\:".contains($0) ? "-" : $0 })
+        return "\(safe)-分支配置.txt"
+    }
 }
