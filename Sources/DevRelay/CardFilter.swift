@@ -1,0 +1,48 @@
+import Foundation
+
+/// 待处理卡片的筛选（Linear 的 F 过滤）：按状态、接收分支和关键字
+/// 缩小交接列表，卡多的时候不用一眼一眼翻。纯函数，方便测试。
+enum CardFilterStatus: String, CaseIterable, Sendable {
+    case all
+    case pending
+    case active
+    case failed
+
+    var title: String {
+        switch self {
+        case .all: "全部"
+        case .pending: "待确认"
+        case .active: "执行中"
+        case .failed: "失败"
+        }
+    }
+
+    /// 该筛选项对应的卡片状态；全部时不限制状态。
+    var statuses: [CardStatus]? {
+        switch self {
+        case .all: nil
+        case .pending: [.pending]
+        case .active: [.sending, .uncertain]
+        case .failed: [.failed]
+        }
+    }
+}
+
+enum CardFilter {
+    /// 对传入的卡片列表做筛选：状态、接收分支（nil 为全部）、关键字
+    /// （标题、口令、来源或接收分支名，忽略大小写）。空查询不限制。
+    static func apply(cards: [RelayCard], status: CardFilterStatus, target: UUID?,
+                      query: String, roleName: (UUID) -> String?) -> [RelayCard] {
+        let needle = query.trimmed.lowercased()
+        return cards.filter { card in
+            if let statuses = status.statuses, !statuses.contains(card.status) { return false }
+            if let target, card.target != target { return false }
+            guard !needle.isEmpty else { return true }
+            let haystack = [
+                card.title, card.brief,
+                roleName(card.source) ?? "", roleName(card.target) ?? "",
+            ].joined(separator: " ").lowercased()
+            return haystack.contains(needle)
+        }
+    }
+}
