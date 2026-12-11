@@ -1,0 +1,187 @@
+import AppKit
+import SwiftUI
+import UniformTypeIdentifiers
+
+struct ComposerTextView: NSViewRepresentable {
+    @Binding var text: String
+    @Binding var selection: NSRange?
+    let placeholder: String
+    let focusRequest: Int
+    let onCommand: (Selector) -> Bool
+    let onSubmit: () -> Void
+    let acceptsEdits: Bool
+    let onFiles: ([URL]) -> Void
+    let onImage: (Data, UTType) -> Void
+    let onDragTarget: (Bool) -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+    func makeNSView(context: Context) -> NSScrollView {
+        let scroll = NSScrollView()
+        let editor = Editor(frame: .zero)
+        scroll.borderType = .noBorder
+        scroll.hasVerticalScroller = true
+        scroll.documentView = editor
+        configure(editor, in: scroll, coordinator: context.coordinator)
+        return scroll
+    }
+
+    private func configure(_ editor: Editor, in scroll: NSScrollView, coordinator: Coordinator) {
+        scroll.drawsBackground = false
+        scroll.autohidesScrollers = true
+        editor.drawsBackground = false
+        editor.isRichText = false
+        editor.importsGraphics = false
+        editor.font = .systemFont(ofSize: 14)
+        editor.textColor = .labelColor
+        editor.textContainer?.lineFragmentPadding = 0
+        editor.textContainerInset = .zero
+        editor.textContainer?.widthTracksTextView = true
+        editor.autoresizingMask = [.width]
+        editor.isVerticallyResizable = true
+        editor.isAutomaticQuoteSubstitutionEnabled = false
+        editor.isAutomaticDashSubstitutionEnabled = false
+        editor.isAutomaticTextReplacementEnabled = false
+        editor.isAutomaticLinkDetectionEnabled = false
+        editor.allowsUndo = true
+        editor.setAccessibilityLabel(placeholder)
+        editor.delegate = coordinator
+        editor.registerForDraggedTypes(editor.registeredDraggedTypes + Editor.attachmentTypes)
+        editor.onSubmit = { [weak coordinator] in coordinator?.parent.onSubmit() }
+        editor.onFiles = { [weak coordinator] urls in coordinator?.parent.onFiles(urls) }
+        editor.onImage = { [weak coordinator] data, type in coordinator?.parent.onImage(data, type) }
+        editor.onDragTarget = { [weak coordinator] targeted in coordinator?.parent.onDragTarget(targeted) }
+    }
+
+    func updateNSView(_ scroll: NSScrollView, context: Context) {
+        guard let editor = scroll.documentView as? Editor else { return }
+        let coordinator = context.coordinator
+        let previousFocus = coordinator.parent.focusRequest
+        coordinator.parent = self
+        editor.isEditable = acceptsEdits
+        coordinator.updating = true
+        defer { coordinator.updating = false }
+        if !editor.hasMarkedText() {
+            if editor.string != text { editor.string = text }
+            if let selection, selection != editor.selectedRange(), NSMaxRange(selection) <= text.utf16.count {
+                editor.setSelectedRange(selection)
+                editor.scrollRangeToVisible(selection)
+            }
+        }
+        if focusRequest != previousFocus {
+            DispatchQueue.main.async { [weak editor] in
+                guard let editor else { return }
+                editor.window?.makeFirstResponder(editor)
+            }
+        }
+    }
+
+    final class Editor: NSTextView {
+        private static let imageTypes: [UTType] = [.png, .jpeg, .tiff, .heic, .webP, .gif]
+        static let attachmentTypes = [.fileURL] + imageTypes.map { NSPasteboard.PasteboardType($0.identifier) }
+
+        var onSubmit: (() -> Void)?
+        var onFiles: (([URL]) -> Void)?
+        var onImage: ((Data, UTType) -> Void)?
+        var onDragTarget: ((Bool) -> Void)?
+
+        override func paste(_ sender: Any?) {
+            if !importAttachments(from: .general) { super.paste(sender) }
+        }
+
+        override func validateUserInterfaceItem(_ item: any NSValidatedUserInterfaceItem) -> Bool {
+            if item.action == #selector(paste(_:)), isEditable,
+               NSPasteboard.general.availableType(from: Self.attachmentTypes) != nil { return true }
+            return super.validateUserInterfaceItem(item)
+        }
+
+        override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation {
+            if acceptsAttachments(sender) {
+                onDragTarget?(true)
+                return .copy
+            }
+            return super.draggingEntered(sender)
+        }
+
+        override func draggingUpdated(_ sender: any NSDraggingInfo) -> NSDragOperation {
+            acceptsAttachments(sender) ? .copy : super.draggingUpdated(sender)
+        }
+
+        override func draggingExited(_ sender: (any NSDraggingInfo)?) {
+            onDragTarget?(false)
+            super.draggingExited(sender)
+        }
+
+        override func prepareForDragOperation(_ sender: any NSDraggingInfo) -> Bool {
+            if acceptsAttachments(sender) {
+                sender.animatesToDestination = false
+                return true
+            }
+            return super.prepareForDragOperation(sender)
+        }
+
+        override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
+            onDragTarget?(false)
+            if importAttachments(from: sender.draggingPasteboard) { return true }
+            return super.performDragOperation(sender)
+        }
+
+        private func acceptsAttachments(_ sender: any NSDraggingInfo) -> Bool {
+            isEditable && sender.draggingPasteboard.availableType(from: Self.attachmentTypes) != nil
+        }
+
+        private func importAttachments(from pasteboard: NSPasteboard) -> Bool {
+            guard isEditable else { return false }
+            let files = pasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL]
+            if let files, !files.isEmpty {
+                onFiles?(files)
+                return true
+            }
+            if let type = Self.imageTypes.first(where: {
+                pasteboard.availableType(from: [NSPasteboard.PasteboardType($0.identifier)]) != nil
+            }), let data = pasteboard.data(forType: NSPasteboard.PasteboardType(type.identifier)) {
+                onImage?(data, type)
+                return true
+            }
+            return false
+        }
+
+        override func keyDown(with event: NSEvent) {
+            let modifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+            if modifiers == .command, event.charactersIgnoringModifiers == "\r", !hasMarkedText() {
+                onSubmit?()
+            } else {
+                super.keyDown(with: event)
+            }
+        }
+    }
+
+    @MainActor
+    final class Coordinator: NSObject, NSTextViewDelegate {
+        var parent: ComposerTextView
+        var updating = false
+
+        init(_ parent: ComposerTextView) { self.parent = parent }
+
+        func textDidChange(_ notification: Notification) {
+            guard !updating, let editor = notification.object as? NSTextView else { return }
+            parent.text = editor.string
+            publishSelection(editor)
+        }
+
+        func textViewDidChangeSelection(_ notification: Notification) {
+            guard !updating, let editor = notification.object as? NSTextView else { return }
+            publishSelection(editor)
+        }
+
+        func textView(_ textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
+            guard !textView.hasMarkedText() else { return false }
+            return parent.onCommand(commandSelector)
+        }
+
+        private func publishSelection(_ editor: NSTextView) {
+            let newValue = editor.hasMarkedText() ? nil : editor.selectedRange()
+            if parent.selection != newValue { parent.selection = newValue }
+        }
+    }
+}

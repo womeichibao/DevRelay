@@ -1,0 +1,145 @@
+import AppKit
+import ImageIO
+import SwiftUI
+
+struct SentAttachmentStrip: View {
+    let attachments: [RelayAttachment]
+    let store: RelayStore
+
+    var body: some View {
+        if !attachments.isEmpty {
+            ScrollView(.horizontal) {
+                HStack(spacing: 6) {
+                    ForEach(attachments) { attachment in
+                        let url = store.attachmentURL(attachment)
+                        Button {
+                            guard let url, NSWorkspace.shared.open(url) else {
+                                store.errorMessage = "无法打开附件「\(attachment.name)」。"
+                                return
+                            }
+                        } label: {
+                            AttachmentLabel(attachment: attachment, url: url)
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 5)
+                                .background(RelayPalette.pane, in: RoundedRectangle(cornerRadius: 8))
+                        }
+                        .buttonStyle(.plain)
+                        .help("打开 \(attachment.name)")
+                    }
+                }
+            }
+            .scrollIndicators(.hidden)
+        }
+    }
+}
+
+struct DraftAttachmentStrip: View {
+    let drafts: [AttachmentDraft]
+    let remove: (UUID) -> Void
+    @State private var previewID: UUID?
+
+    var body: some View {
+        ScrollView(.horizontal) {
+            HStack(spacing: 7) {
+                ForEach(drafts) { draft in
+                    HStack(spacing: 4) {
+                        if draft.attachment.isImage {
+                            Button { previewID = draft.id } label: {
+                                AttachmentLabel(attachment: draft.attachment, data: draft.data)
+                            }
+                            .buttonStyle(.plain)
+                            .help("预览 \(draft.attachment.name)")
+                            .popover(isPresented: Binding(
+                                get: { previewID == draft.id },
+                                set: { if !$0, previewID == draft.id { previewID = nil } }
+                            )) {
+                                if let image = NSImage(data: draft.data) {
+                                    Image(nsImage: image)
+                                        .resizable()
+                                        .scaledToFit()
+                                        .frame(width: 420, height: 290)
+                                        .padding(10)
+                                        .accessibilityLabel(draft.attachment.name)
+                                } else {
+                                    Text("无法预览此图片。").padding(14)
+                                }
+                            }
+                        } else {
+                            AttachmentLabel(attachment: draft.attachment)
+                        }
+
+                        Button { remove(draft.id) } label: {
+                            Image(systemName: "xmark")
+                                .font(.system(size: 9, weight: .semibold))
+                                .frame(width: 20, height: 22)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .foregroundStyle(RelayPalette.muted)
+                        .accessibilityLabel("移除 \(draft.attachment.name)")
+                        .help("移除附件")
+                    }
+                    .padding(.leading, 6)
+                    .padding(.trailing, 3)
+                    .padding(.vertical, 4)
+                    .background(RelayPalette.pane, in: RoundedRectangle(cornerRadius: 8))
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 8)
+                            .strokeBorder(RelayPalette.line)
+                            .allowsHitTesting(false)
+                    }
+                }
+            }
+        }
+        .scrollIndicators(.hidden)
+    }
+}
+
+private struct AttachmentLabel: View {
+    let attachment: RelayAttachment
+    var url: URL?
+    var data: Data?
+    @State private var thumbnail: CGImage?
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Group {
+                if let thumbnail {
+                    Image(decorative: thumbnail, scale: 1)
+                        .resizable()
+                        .scaledToFit()
+                } else {
+                    Image(systemName: attachment.isImage ? "photo" : "doc")
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(RelayPalette.muted)
+                }
+            }
+            .frame(width: 30, height: 24)
+            .background(RelayPalette.slip, in: RoundedRectangle(cornerRadius: 4))
+            .clipShape(RoundedRectangle(cornerRadius: 4))
+            .accessibilityHidden(true)
+
+            Text(attachment.name)
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(RelayPalette.ink)
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .frame(maxWidth: 145, alignment: .leading)
+        }
+        .fixedSize(horizontal: true, vertical: false)
+        .task {
+            guard attachment.isImage else { return }
+            thumbnail = await Task.detached(priority: .utility) { [data, url] in
+                let source = data.flatMap { CGImageSourceCreateWithData($0 as CFData, nil) }
+                    ?? url.flatMap { CGImageSourceCreateWithURL($0 as CFURL, nil) }
+                guard let source else { return nil as CGImage? }
+                let options: [CFString: Any] = [
+                    kCGImageSourceCreateThumbnailFromImageAlways: true,
+                    kCGImageSourceCreateThumbnailWithTransform: true,
+                    kCGImageSourceThumbnailMaxPixelSize: 100,
+                ]
+                return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
+            }.value
+        }
+    }
+}

@@ -1,0 +1,16 @@
+#!/bin/bash
+set -euo pipefail
+
+source_directory="$(cd "$(dirname "$0")/.." && pwd)"
+temporary_directory="$(mktemp -d)"
+trap 'rm -rf "$temporary_directory"' EXIT
+cd "$source_directory"
+
+swiftc -swift-version 6 -parse-as-library \
+  Sources/DevRelay/Models.swift Sources/DevRelay/RolePrompts.swift Sources/DevRelay/RelayProtocol.swift \
+  Sources/DevRelay/ConversationMentions.swift Sources/DevRelay/Attachments.swift Sources/DevRelay/MessageMarkdown.swift \
+  Sources/DevRelay/LaunchSupport.swift Sources/DevRelay/RelayStore.swift \
+  Sources/DevRelay/CodexAdapter.swift Sources/DevRelay/CodexTransport.swift \
+  Sources/DevRelay/ClaudeAdapter.swift Sources/DevRelay/CompatibleAdapter.swift \
+  Tests/DevRelayTests/WorkflowTests.swift -o "$temporary_directory/check-workflow"
+"$temporary_directory/check-workflow"

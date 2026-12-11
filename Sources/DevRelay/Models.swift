@@ -1,0 +1,225 @@
+import Foundation
+
+enum Provider: String, Codable, CaseIterable, Identifiable, Sendable {
+    case codex, claude, compatible
+
+    var id: Self { self }
+    var title: String {
+        switch self {
+        case .codex: "Codex"
+        case .claude: "Claude Code"
+        case .compatible: "自配模型"
+        }
+    }
+}
+
+enum RoleKind: String, Codable, CaseIterable, Identifiable, Sendable {
+    case business, developer, tester, fixer, requirement
+
+    var id: Self { self }
+    var title: String {
+        switch self {
+        case .business: "主业务"
+        case .developer: "开发"
+        case .tester: "测试"
+        case .fixer: "改 Bug"
+        case .requirement: "子需求"
+        }
+    }
+    var symbol: String {
+        switch self {
+        case .business: "doc.text"
+        case .developer: "chevron.left.forwardslash.chevron.right"
+        case .tester: "checkmark.shield"
+        case .fixer: "ladybug"
+        case .requirement: "arrow.triangle.branch"
+        }
+    }
+    var instructions: String {
+        RolePrompts.instructions(for: self)
+    }
+
+    var legacyInstructions: String {
+        switch self {
+        case .business: "维护主 PRD 和开发阶段。依据已确认的需求安排开发或测试。收到测试失败或修复结果时补充复现条件、期望行为和回归范围。"
+        case .developer: "按已批准的任务实施，交付时说明实际变更、验证结果和相关文件。"
+        case .tester: "依据任务的验收条件验证行为，记录通过项、失败项、复现步骤和实际结果。"
+        case .fixer: "按主业务确认的预期行为修复缺陷，并说明变更和回归结果。需求语义不明确时提出具体问题。"
+        case .requirement: "与用户讨论子需求，维护子 PRD。确认收尾时生成一张发给主业务的任务卡，列明子 PRD 路径、已确认的决策和合并时需核对的内容。"
+        }
+    }
+}
+
+struct RelayProject: Codable, Identifiable, Sendable {
+    var id = UUID()
+    var name: String
+    var directory: String
+    var roles: [RelayRole] = RoleKind.allCases.filter { $0 != .requirement && $0 != .fixer }
+        .map { RelayRole(kind: $0) }
+    var cards: [RelayCard] = []
+
+    var business: RelayRole? { roles.first { $0.kind == .business } }
+    func role(_ id: UUID) -> RelayRole? { roles.first { $0.id == id } }
+}
+
+struct RelayRole: Codable, Identifiable, Sendable {
+    var id = UUID()
+    var kind: RoleKind
+    var name: String
+    var instructions: String
+    var allowTestWorkspaceWrites: Bool?
+    var provider: Provider = .codex
+    var sessionID: String?
+    var model = ""
+    var endpoint = ""
+    var modelConnectionID: UUID?
+    var archived = false
+    var messages: [RelayMessage] = []
+    var conversationArchives: [String: [RelayMessage]]?
+
+    init(kind: RoleKind) {
+        self.kind = kind
+        name = kind.title
+        instructions = kind.instructions
+    }
+
+    var modelSelection: ModelSelection {
+        get { ModelSelection(connectionID: modelConnectionID, model: model) }
+        set {
+            modelConnectionID = newValue.connectionID
+            model = newValue.model
+        }
+    }
+}
+
+struct RelayMessage: Codable, Identifiable, Sendable {
+    var id = UUID()
+    var isUser: Bool
+    var text: String
+    var handoffCardIDs: [UUID]?
+    var attachments: [RelayAttachment]?
+}
+
+struct SessionChoice: Identifiable, Sendable {
+    var id: String
+    var title: String
+    var directory: String
+}
+
+enum CardKind: String, Codable, CaseIterable, Sendable {
+    case task, result, requirements
+}
+
+enum CardStatus: String, Codable, Sendable {
+    case pending, sending, sent, returned, cancelled, uncertain, failed
+
+    var title: String {
+        switch self {
+        case .pending: "待确认"
+        case .sending: "执行中"
+        case .sent: "已送达"
+        case .returned: "已回传"
+        case .cancelled: "已撤销"
+        case .uncertain: "发送状态待核对"
+        case .failed: "执行失败"
+        }
+    }
+}
+
+struct RelayCard: Codable, Identifiable, Sendable {
+    var id = UUID()
+    var source: UUID
+    var target: UUID
+    var title: String
+    var brief: String
+    var acceptance = ""
+    var kind: CardKind = .task
+    var original: UUID?
+    var status: CardStatus = .pending
+    var created = Date()
+    var detail: String?
+    var attachments: [RelayAttachment]?
+}
+
+struct RelayData: Codable {
+    var projects: [RelayProject] = []
+    var lastProject: UUID?
+    var modelCatalog: ModelCatalog?
+}
+
+struct ModelCatalog: Codable, Equatable, Sendable {
+    var connections: [ModelConnection] = []
+    var nativeModels: [String: [String]] = [:]
+
+    func models(for provider: Provider) -> [String] { nativeModels[provider.rawValue] ?? [] }
+
+    func connection(_ id: UUID?) -> ModelConnection? { connections.first { $0.id == id } }
+
+    func choices(for provider: Provider) -> [ModelChoice] {
+        if provider == .compatible {
+            return connections.flatMap { connection in
+                connection.enabledModels.map { model in
+                    ModelChoice(selection: ModelSelection(connectionID: connection.id, model: model),
+                                title: "\(model) · \(connection.name)")
+                }
+            }
+        }
+        return [ModelChoice(selection: ModelSelection(), title: "沿用提供方默认")]
+            + models(for: provider).map { ModelChoice(selection: ModelSelection(model: $0), title: $0) }
+    }
+}
+
+struct ModelSelection: Hashable {
+    var connectionID: UUID?
+    var model = ""
+}
+
+struct ModelChoice: Identifiable {
+    let selection: ModelSelection
+    let title: String
+
+    var id: ModelSelection { selection }
+}
+
+struct ModelConnection: Codable, Identifiable, Equatable, Sendable {
+    var id = UUID()
+    var name = ""
+    var endpoint = ""
+    var discoveredModels: [String] = []
+    var manualModels: [String] = []
+    var enabledModels: [String] = []
+
+    var models: [String] { modelIDs(discoveredModels + manualModels + enabledModels) }
+}
+
+func modelIDs(_ values: [String]) -> [String] {
+    var seen: Set<String> = []
+    return values.map(\.trimmed).filter { !$0.isEmpty && seen.insert($0).inserted }
+        .sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+}
+
+struct RelayError: LocalizedError, Sendable {
+    let message: String
+    var errorDescription: String? { message }
+
+    init(_ message: String) { self.message = message }
+}
+
+struct PartiallySent: LocalizedError, Sendable {
+    let message: String
+    var sessionID: String?
+    var errorDescription: String? { message }
+}
+
+struct AgentReply: Sendable {
+    var text: String
+    var sessionID: String?
+}
+
+extension String {
+    var trimmed: String { trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    func capped(_ maximum: Int) -> String {
+        count <= maximum ? self : String(prefix(maximum)) + "…"
+    }
+}

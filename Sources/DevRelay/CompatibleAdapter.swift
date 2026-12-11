@@ -1,0 +1,259 @@
+import CryptoKit
+import Foundation
+import Security
+
+enum CompatibleAdapter {
+    private static let keychainService = "DevRelay.CompatibleModel"
+
+    private struct Message: Encodable {
+        enum Content: Encodable {
+            struct Part: Encodable {
+                struct ImageURL: Encodable { let url: String }
+                let type: String
+                var text: String?
+                var image_url: ImageURL?
+
+                static func text(_ value: String) -> Self { Self(type: "text", text: value) }
+                static func image(_ url: String) -> Self { Self(type: "image_url", image_url: ImageURL(url: url)) }
+            }
+
+            case text(String)
+            case parts([Part])
+
+            func encode(to encoder: Encoder) throws {
+                var container = encoder.singleValueContainer()
+                switch self {
+                case .text(let text): try container.encode(text)
+                case .parts(let parts): try container.encode(parts)
+                }
+            }
+        }
+
+        var role: String
+        var content: Content
+    }
+
+    private struct Request: Encodable {
+        var model: String
+        var messages: [Message]
+        var stream = false
+    }
+
+    private struct Completion: Decodable {
+        struct Choice: Decodable {
+            struct Answer: Decodable {
+                struct Block: Decodable { var text: String? }
+                var text: String?
+
+                init(from decoder: Decoder) throws {
+                    let container = try decoder.container(keyedBy: CodingKeys.self)
+                    if let content = try? container.decode(String.self, forKey: .content) {
+                        text = content
+                    } else if let blocks = try? container.decode([Block].self, forKey: .content) {
+                        text = blocks.compactMap(\.text).joined(separator: "\n")
+                    }
+                }
+
+                private enum CodingKeys: String, CodingKey { case content }
+            }
+
+            var message: Answer
+        }
+
+        var choices: [Choice]
+    }
+
+    private struct ErrorBody: Decodable {
+        struct Detail: Decodable { var message: String }
+        var error: Detail
+    }
+
+    private struct ModelList: Decodable {
+        struct Model: Decodable { var id: String }
+        var data: [Model]
+    }
+
+    private final class NoRedirect: NSObject, URLSessionTaskDelegate, Sendable {
+        func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                        newRequest request: URLRequest) async -> URLRequest? { nil }
+    }
+
+    static func validateEndpoint(_ endpoint: String) throws {
+        _ = try apiURL(endpoint, resource: "chat/completions")
+    }
+
+    static func saveKey(_ key: String, for connection: ModelConnection) throws {
+        let url = try apiURL(connection.endpoint, resource: "chat/completions")
+        let attributes = keyAttributes(for: connection.id, url: url)
+        let secret = Data(key.trimmed.utf8)
+        let status = SecItemAdd(attributes.merging([kSecValueData as String: secret]) { _, new in new } as CFDictionary, nil)
+        if status == errSecDuplicateItem {
+            let update = SecItemUpdate(attributes as CFDictionary, [kSecValueData as String: secret] as CFDictionary)
+            guard update == errSecSuccess else { throw keychainError(update) }
+        } else if status != errSecSuccess {
+            throw keychainError(status)
+        }
+    }
+
+    static func models(for connection: ModelConnection, keyOverride: String = "") async throws -> [String] {
+        let completionURL = try apiURL(connection.endpoint, resource: "chat/completions")
+        let listURL = try apiURL(connection.endpoint, resource: "models")
+        let key = keyOverride.trimmed.isEmpty ? try loadKey(for: connection.id, url: completionURL) : keyOverride.trimmed
+        var request = authorizedRequest(url: listURL, key: key)
+        request.cachePolicy = .reloadIgnoringLocalCacheData
+        let session = makeSession(timeout: 25, resourceTimeout: 40)
+        defer { session.finishTasksAndInvalidate() }
+        let (data, response) = try await session.data(for: request)
+        guard let http = response as? HTTPURLResponse else { throw RelayError("模型列表服务的回执无法读取。") }
+        guard (200..<300).contains(http.statusCode) else {
+            throw RelayError(serviceError(status: http.statusCode, data: data, key: key))
+        }
+        guard let result = try? JSONDecoder().decode(ModelList.self, from: data) else {
+            throw RelayError("服务返回的模型列表格式有误，请检查是否支持 GET /models。")
+        }
+        return modelIDs(result.data.map(\.id))
+    }
+
+    static func run(role: RelayRole, prompt: String, attachments: [RelayInputFile]) async throws -> AgentReply {
+        let model = role.model.trimmed
+        guard !model.isEmpty else { throw RelayError("请在分支设置选择已启用的模型。") }
+        let url = try apiURL(role.endpoint, resource: "chat/completions")
+        let key = try loadKey(for: role.modelConnectionID ?? role.id, url: url)
+
+        var context = [Message]()
+        var remaining = 100_000
+        for message in role.messages.lazy.filter({ $0.handoffCardIDs == nil }).suffix(32).reversed() {
+            guard remaining > 0 else { break }
+            let names = (message.attachments ?? []).map(\.name).joined(separator: "、")
+            let text = names.isEmpty ? message.text : message.text + "\n附件：\(names)"
+            context.append(Message(role: message.isUser ? "user" : "assistant", content: .text(text.capped(remaining))))
+            remaining -= text.count
+        }
+
+        var text = prompt
+        var images: [Message.Content.Part] = []
+        for file in attachments {
+            if file.attachment.isImage {
+                let image = try file.modelImage()
+                images.append(.image("data:\(image.mime);base64,\(image.data.base64EncodedString())"))
+            } else {
+                let contents = try file.text()
+                text += "\n\n[附件：\(file.attachment.name)]\n\(contents)\n[附件结束]"
+            }
+        }
+        let content: Message.Content = images.isEmpty ? .text(text) : .parts([.text(text)] + images)
+        let messages = context.reversed() + [Message(role: "user", content: content)]
+        var request = authorizedRequest(url: url, key: key)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try JSONEncoder().encode(Request(model: model, messages: messages))
+
+        let session = makeSession(timeout: 180, resourceTimeout: 600)
+        defer { session.finishTasksAndInvalidate() }
+
+        let data: Data
+        let response: URLResponse
+        do {
+            (data, response) = try await session.data(for: request)
+        } catch let error as URLError where [.cannotFindHost, .cannotConnectToHost, .notConnectedToInternet].contains(error.code) {
+            throw RelayError("无法连接兼容模型服务，请检查地址和网络。\n\(error.localizedDescription)")
+        } catch {
+            throw PartiallySent(message: "兼容模型连接中断，请核对服务端请求记录。\n\(error.localizedDescription)")
+        }
+
+        guard let http = response as? HTTPURLResponse else {
+            throw PartiallySent(message: "兼容模型服务的回执无法读取，请核对服务端请求记录。")
+        }
+
+        if !(200..<300).contains(http.statusCode) {
+            let message = serviceError(status: http.statusCode, data: data, key: key)
+            if http.statusCode >= 500 { throw PartiallySent(message: message) }
+            throw RelayError(message)
+        }
+        guard let result = try? JSONDecoder().decode(Completion.self, from: data),
+              let reply = result.choices.first?.message.text?.trimmed, !reply.isEmpty
+        else {
+            throw PartiallySent(message: "兼容模型服务已应答，回执里找不到消息正文。请检查响应是否兼容 Chat Completions。")
+        }
+        return AgentReply(text: reply, sessionID: nil)
+    }
+
+    private static func authorizedRequest(url: URL, key: String?) -> URLRequest {
+        var request = URLRequest(url: url)
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        if let key, !key.isEmpty {
+            request.setValue("Bearer " + key, forHTTPHeaderField: "Authorization")
+        }
+        return request
+    }
+
+    private static func makeSession(timeout: TimeInterval, resourceTimeout: TimeInterval) -> URLSession {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.httpShouldSetCookies = false
+        configuration.urlCredentialStorage = nil
+        configuration.timeoutIntervalForRequest = timeout
+        configuration.timeoutIntervalForResource = resourceTimeout
+        return URLSession(configuration: configuration, delegate: NoRedirect(), delegateQueue: nil)
+    }
+
+    private static func serviceError(status: Int, data: Data, key: String?) -> String {
+        let body = try? JSONDecoder().decode(ErrorBody.self, from: data)
+        let detail = body?.error.message.trimmed ?? ""
+        let safeDetail = key.flatMap { $0.isEmpty ? nil : $0 }
+            .map { detail.replacingOccurrences(of: $0, with: "••••") } ?? detail
+        let report = safeDetail.isEmpty ? "" : "\n" + safeDetail.capped(280)
+        return "兼容模型服务返回 HTTP \(status)。" + report
+    }
+
+    private static func apiURL(_ value: String, resource: String) throws -> URL {
+        guard var components = URLComponents(string: value.trimmed),
+              let scheme = components.scheme?.lowercased(),
+              let host = components.host?.lowercased(), !host.isEmpty,
+              components.user == nil, components.password == nil, components.fragment == nil
+        else { throw RelayError("请填写兼容模型服务的 HTTPS 地址，或本机 HTTP 地址。") }
+        let loopback = ["localhost", "127.0.0.1", "::1", "[::1]"].contains(host)
+        guard scheme == "https" || (scheme == "http" && loopback) else {
+            throw RelayError("远程兼容模型需要 HTTPS。本机模型可使用 localhost、127.0.0.1 或 ::1。")
+        }
+        components.scheme = scheme
+        var path = components.percentEncodedPath
+        while path.last == "/" { path.removeLast() }
+        if path.hasSuffix("/chat/completions") {
+            path.removeLast("/chat/completions".count)
+        } else if path.hasSuffix("/models") {
+            path.removeLast("/models".count)
+        } else if path.isEmpty {
+            path = "/v1"
+        }
+        components.percentEncodedPath = path + "/" + resource
+        guard let url = components.url else { throw RelayError("兼容模型服务地址有误。") }
+        return url
+    }
+
+    private static func keyAttributes(for accountID: UUID, url: URL) -> [String: Any] {
+        let endpoint = SHA256.hash(data: Data(url.absoluteString.utf8)).description
+        return [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: keychainService,
+            kSecAttrAccount as String: accountID.uuidString + "@" + endpoint,
+        ]
+    }
+
+    private static func loadKey(for accountID: UUID, url: URL) throws -> String? {
+        var attributes = keyAttributes(for: accountID, url: url)
+        attributes[kSecReturnData as String] = true
+        attributes[kSecMatchLimit as String] = kSecMatchLimitOne
+        var value: CFTypeRef?
+        let status = SecItemCopyMatching(attributes as CFDictionary, &value)
+        if status == errSecItemNotFound { return nil }
+        guard status == errSecSuccess else { throw keychainError(status) }
+        guard let data = value as? Data, let key = String(data: data, encoding: .utf8)
+        else { throw RelayError("钥匙串中的模型密钥无法读取。") }
+        return key
+    }
+
+    private static func keychainError(_ status: OSStatus) -> RelayError {
+        let message = SecCopyErrorMessageString(status, nil) as String? ?? "系统错误 \(status)"
+        return RelayError("模型密钥的钥匙串操作失败。\n\(message)")
+    }
+}

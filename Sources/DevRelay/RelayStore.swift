@@ -1,0 +1,628 @@
+import Foundation
+import Observation
+
+@MainActor @Observable
+final class RelayStore {
+    private(set) var data = RelayData()
+    private(set) var selectedProjectID: UUID?
+    var selectedRoleID: UUID?
+    var errorMessage: String?
+    private var runningRoles: Set<UUID> = []
+    private let dataURL: URL?
+    private(set) var attachmentDrafts: [UUID: [AttachmentDraft]] = [:]
+    private let run: @Sendable (RelayRole, String, String, [RelayInputFile]) async throws -> AgentReply
+    private var storageBlocked = false
+
+    init(
+        dataURL: URL? = nil,
+        run: @escaping @Sendable (RelayRole, String, String, [RelayInputFile]) async throws -> AgentReply = RelayStore.runAgent
+    ) {
+        self.run = run
+        self.dataURL = dataURL ?? (try? LaunchSupport.dataURL())
+        guard let url = self.dataURL else {
+            storageBlocked = true
+            errorMessage = "无法打开 DevRelay 数据目录。"
+            return
+        }
+        guard FileManager.default.fileExists(atPath: url.path) else { return }
+
+        do {
+            data = try JSONDecoder().decode(RelayData.self, from: Data(contentsOf: url))
+            var recovered = data
+            var changed = migrateSettings(in: &recovered)
+            for project in recovered.projects.indices {
+                for card in recovered.projects[project].cards.indices
+                where recovered.projects[project].cards[card].status == .sending {
+                    recovered.projects[project].cards[card].status = .uncertain
+                    recovered.projects[project].cards[card].detail = "应用在收到回执前退出。先核对目标会话，再确认实际发送状态。"
+                    changed = true
+                }
+            }
+            if changed { apply(recovered) }
+            selectedProjectID = data.lastProject ?? data.projects.first?.id
+            selectedRoleID = project?.business?.id
+        } catch {
+            storageBlocked = true
+            errorMessage = "无法读取 DevRelay 数据。\(error.localizedDescription)"
+        }
+    }
+
+    var project: RelayProject? { data.projects.first { $0.id == selectedProjectID } }
+    var role: RelayRole? { selectedRoleID.flatMap { project?.role($0) } }
+    var modelCatalog: ModelCatalog { data.modelCatalog ?? ModelCatalog() }
+
+    func saveConnection(_ connection: ModelConnection, key: String) throws {
+        var connection = connection
+        connection.name = connection.name.trimmed
+        connection.endpoint = connection.endpoint.trimmed
+        guard !connection.name.isEmpty else { throw RelayError("请填写接入名称。") }
+        try CompatibleAdapter.validateEndpoint(connection.endpoint)
+
+        var catalog = modelCatalog
+        if let saved = catalog.connection(connection.id), saved.endpoint != connection.endpoint {
+            throw RelayError("更换 API 地址时请添加一个新接入。")
+        }
+        guard !storageBlocked, dataURL != nil else { throw RelayError("DevRelay 数据当前无法保存。") }
+        connection.discoveredModels = modelIDs(connection.discoveredModels)
+        connection.manualModels = modelIDs(connection.manualModels)
+        connection.enabledModels = modelIDs(connection.enabledModels)
+        if !key.trimmed.isEmpty { try CompatibleAdapter.saveKey(key, for: connection) }
+        catalog.connections.replaceByID(connection)
+        try saveCatalog(catalog)
+    }
+
+    func saveNativeModels(_ names: [String], for provider: Provider) throws {
+        guard provider != .compatible else { return }
+        var catalog = modelCatalog
+        catalog.nativeModels[provider.rawValue] = modelIDs(names)
+        try saveCatalog(catalog)
+    }
+
+    private func saveCatalog(_ catalog: ModelCatalog) throws {
+        var next = data
+        next.modelCatalog = catalog
+        guard apply(next) else {
+            let message = errorMessage ?? "无法保存模型配置。"
+            errorMessage = nil
+            throw RelayError(message)
+        }
+    }
+
+    private func migrateSettings(in recovered: inout RelayData) -> Bool {
+        let needsCatalog = recovered.modelCatalog == nil
+        var catalog = recovered.modelCatalog ?? ModelCatalog()
+        var changed = false
+        for projectIndex in recovered.projects.indices {
+            for roleIndex in recovered.projects[projectIndex].roles.indices {
+                var role = recovered.projects[projectIndex].roles[roleIndex]
+                if role.instructions == role.kind.legacyInstructions {
+                    role.instructions = role.kind.instructions
+                    changed = true
+                }
+                if needsCatalog {
+                    if role.provider == .compatible, !role.endpoint.trimmed.isEmpty {
+                        // Keep the account ID used by the legacy Keychain item.
+                        let names = modelIDs([role.model])
+                        let connection = ModelConnection(
+                            id: role.id, name: "\(recovered.projects[projectIndex].name) · \(role.name)",
+                            endpoint: role.endpoint.trimmed, manualModels: names, enabledModels: names
+                        )
+                        catalog.connections.append(connection)
+                        role.modelConnectionID = connection.id
+                        role.endpoint = ""
+                    } else if role.provider != .compatible, !role.model.trimmed.isEmpty {
+                        let names = catalog.models(for: role.provider) + [role.model]
+                        catalog.nativeModels[role.provider.rawValue] = modelIDs(names)
+                    }
+                }
+                recovered.projects[projectIndex].roles[roleIndex] = role
+            }
+        }
+        if needsCatalog, !recovered.projects.isEmpty {
+            recovered.modelCatalog = catalog
+            changed = true
+        }
+        return changed
+    }
+
+    func selectProject(_ id: UUID) {
+        guard let project = data.projects.first(where: { $0.id == id }) else { return }
+        selectedProjectID = id
+        selectedRoleID = project.business?.id
+        var next = data
+        next.lastProject = id
+        apply(next)
+    }
+
+    func selectRole(_ id: UUID) {
+        guard project?.role(id) != nil else { return }
+        selectedRoleID = id
+    }
+
+    func addProject(name: String, directory: String) {
+        guard let path = validDirectory(directory) else { return }
+        if let existing = data.projects.first(where: { $0.directory == path }) {
+            selectProject(existing.id)
+            return
+        }
+        let name = name.trimmed
+        let project = RelayProject(name: name.isEmpty ? URL(fileURLWithPath: path).lastPathComponent : name, directory: path)
+        var next = data
+        next.projects.append(project)
+        next.lastProject = project.id
+        guard apply(next) else { return }
+        selectedProjectID = project.id
+        selectedRoleID = project.business?.id
+    }
+
+    func saveProject(_ id: UUID, name: String, directory: String) -> Bool {
+        guard let project = data.projects.first(where: { $0.id == id }),
+              let path = validDirectory(directory) else { return false }
+        if path != project.directory, project.roles.contains(where: { isRunning($0.id) }) {
+            errorMessage = "请等项目中的会话执行结束，再更换工作目录。"
+            return false
+        }
+        guard !data.projects.contains(where: { $0.id != id && $0.directory == path }) else {
+            errorMessage = "这个目录已用于另一个项目。"
+            return false
+        }
+        return update(id) {
+            $0.name = name.trimmed.isEmpty ? URL(fileURLWithPath: path).lastPathComponent : name.trimmed
+            $0.directory = path
+        }
+    }
+
+    func addRole(kind: RoleKind, name: String) {
+        guard let project else { return }
+        var role = RelayRole(kind: kind)
+        if !name.trimmed.isEmpty { role.name = name.trimmed }
+        guard !project.roles.contains(where: { $0.name == role.name }) else {
+            errorMessage = "这个项目已有同名对话。"
+            return
+        }
+        if update(project.id, { $0.roles.append(role) }) { selectedRoleID = role.id }
+    }
+
+    func saveRole(_ role: RelayRole) -> Bool {
+        guard let project, let old = project.role(role.id), !isRunning(role.id) else { return false }
+        var next = role
+        next.name = next.name.trimmed
+        let session = next.sessionID?.trimmed
+        next.sessionID = next.provider == .compatible || session?.isEmpty != false ? nil : session
+        if let id = next.sessionID, let uuid = UUID(uuidString: id) {
+            next.sessionID = uuid.uuidString.lowercased()
+        }
+        next.model = next.model.trimmed
+        next.endpoint = ""
+        if next.provider != .compatible { next.modelConnectionID = nil }
+        next.instructions = next.instructions.trimmed
+        if next.instructions.isEmpty { next.instructions = next.kind.instructions }
+        next.archived = old.archived
+        guard !next.name.isEmpty else {
+            errorMessage = "请填写对话名称。"
+            return false
+        }
+        guard !project.roles.contains(where: { $0.id != next.id && $0.name == next.name }) else {
+            errorMessage = "这个项目已有同名对话。"
+            return false
+        }
+
+        if let session = next.sessionID,
+           data.projects.flatMap(\.roles).contains(where: { $0.id != next.id && $0.provider == next.provider && $0.sessionID?.lowercased() == session.lowercased() }) {
+            errorMessage = "这个会话已绑定到另一个对话分支。"
+            return false
+        }
+        if next.provider != old.provider || next.modelConnectionID != old.modelConnectionID || next.model != old.model {
+            do { _ = try resolvedRole(next) } catch {
+                errorMessage = error.localizedDescription
+                return false
+            }
+        }
+
+        let oldKey = conversationKey(old)
+        let newKey = conversationKey(next)
+        var archives = old.conversationArchives ?? [:]
+        next.messages = old.messages
+        if oldKey != newKey {
+            if !old.messages.isEmpty { archives[oldKey] = old.messages }
+            let legacyKey = modelCatalog.connection(next.modelConnectionID)
+                .map { legacyConversationKey(endpoint: $0.endpoint, model: next.model) }
+            next.messages = archives.removeValue(forKey: newKey)
+                ?? legacyKey.flatMap { archives.removeValue(forKey: $0) } ?? []
+        }
+        next.conversationArchives = archives
+        return update(project.id) { project in
+            project.roles.replaceByID(next)
+        }
+    }
+
+    func switchModel(_ selection: ModelSelection, for roleID: UUID) {
+        guard var role = project?.role(roleID), !role.archived, !isRunning(roleID),
+              role.modelSelection != selection else { return }
+        role.modelSelection = selection
+        _ = saveRole(role)
+    }
+
+    func archiveRole(_ id: UUID) {
+        guard let project, let role = project.role(id), role.kind == .requirement || role.kind == .fixer else { return }
+        let unfinished: Set<CardStatus> = [.pending, .sending, .uncertain, .failed]
+        if isRunning(id) || project.cards.contains(where: {
+            ($0.source == id || $0.target == id) && unfinished.contains($0.status)
+        }) {
+            errorMessage = "请先处理这个对话的待确认或未完成交接。"
+            return
+        }
+        var next = role
+        next.archived = true
+        _ = update(project.id) { $0.roles.replaceByID(next) }
+    }
+
+    func restoreRole(_ id: UUID) {
+        guard let project, var role = project.role(id) else { return }
+        role.archived = false
+        _ = update(project.id) { $0.roles.replaceByID(role) }
+    }
+
+    func saveCard(_ card: RelayCard) {
+        guard let project else { return }
+        var next = card
+        next.title = next.title.trimmed
+        next.brief = next.brief.trimmed
+        next.acceptance = next.acceptance.trimmed
+        guard !next.title.isEmpty, !next.brief.isEmpty else {
+            errorMessage = "请填写任务标题和口令。"
+            return
+        }
+        if let saved = project.cards.first(where: { $0.id == card.id }) {
+            guard saved.status == .pending else { return }
+            next.status = saved.status
+            next.kind = saved.kind
+            next.original = saved.original
+            next.created = saved.created
+            next.attachments = saved.attachments
+            if saved.kind != .task {
+                next.source = saved.source
+                next.target = saved.target
+            }
+        } else {
+            next.status = .pending
+            next.original = nil
+            guard next.kind != .result else { return }
+        }
+        do {
+            _ = try recipient(of: next, in: project)
+            _ = update(project.id) { $0.cards.replaceByID(next) }
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    func cancelCard(_ id: UUID) {
+        guard let project, var card = project.cards.first(where: { $0.id == id }),
+              card.status == .pending || card.status == .failed || card.status == .uncertain else { return }
+        card.status = .cancelled
+        _ = update(project.id) { $0.cards.replaceByID(card) }
+    }
+
+    func resolveUncertainCard(_ id: UUID, delivered: Bool) {
+        guard let project, var card = project.cards.first(where: { $0.id == id }),
+              card.status == .uncertain || card.status == .failed else { return }
+        card.status = delivered ? .sent : .pending
+        card.detail = nil
+        _ = update(project.id) { project in
+            project.cards.replaceByID(card)
+            if delivered { markOriginal(card, in: &project) }
+        }
+    }
+
+    func confirmCard(_ id: UUID) {
+        guard let project, var card = project.cards.first(where: { $0.id == id }), card.status == .pending else { return }
+        do {
+            let target = try recipient(of: card, in: project)
+            guard !isRunning(target.id) else { throw RelayError("接收角色正在处理另一条消息。") }
+            let resolved = try resolvedRole(target)
+            let message = RelayProtocol.delivery(card, project: project, nickname: target.name)
+            let files = try inputFiles(for: card.attachments ?? [])
+            card.status = .sending
+            card.detail = nil
+            guard update(project.id, { $0.cards.replaceByID(card) }) else { return }
+            startTurn(project: project, role: resolved, message: message, files: files, cardID: id)
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    func addAttachment(to roleID: UUID, load: () throws -> AttachmentDraft) throws {
+        var drafts = attachmentDrafts[roleID] ?? []
+        guard drafts.count < AttachmentDraft.maximumCount else { throw RelayError("每条消息最多添加 8 个附件。") }
+        let draft = try load()
+        guard drafts.reduce(draft.data.count, { $0 + $1.data.count }) <= AttachmentDraft.maximumTotalSize else {
+            throw RelayError("每条消息的附件合计最多 40 MB。")
+        }
+        drafts.append(draft)
+        attachmentDrafts[roleID] = drafts
+    }
+
+    func removeAttachment(_ id: UUID, from roleID: UUID) {
+        attachmentDrafts[roleID]?.removeAll { $0.id == id }
+    }
+
+    func attachmentURL(_ attachment: RelayAttachment) -> URL? {
+        guard let root = dataURL?.deletingLastPathComponent(), !attachment.name.isEmpty,
+              attachment.name != ".", attachment.name != "..", !attachment.name.contains("/") else { return nil }
+        return RelayInputFile.url(for: attachment, in: root.appending(path: "Attachments", directoryHint: .isDirectory))
+    }
+
+    private func inputFiles(for attachments: [RelayAttachment]) throws -> [RelayInputFile] {
+        try attachments.map { attachment in
+            guard let url = attachmentURL(attachment), FileManager.default.isReadableFile(atPath: url.path) else {
+                throw RelayError("找不到附件「\(attachment.name)」。")
+            }
+            return RelayInputFile(attachment: attachment, url: url)
+        }
+    }
+
+    private func saveAttachments(_ drafts: [AttachmentDraft]) throws -> [RelayInputFile] {
+        var created: [URL] = []
+        do {
+            for draft in drafts {
+                guard let url = attachmentURL(draft.attachment) else { throw RelayError("附件目录无法使用。") }
+                if FileManager.default.fileExists(atPath: url.path) { continue }
+                let folder = url.deletingLastPathComponent()
+                try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true,
+                                                        attributes: [.posixPermissions: 0o700])
+                created.append(folder)
+                try draft.data.write(to: url, options: .atomic)
+            }
+            return try inputFiles(for: drafts.map(\.attachment))
+        } catch {
+            for folder in created { try? FileManager.default.removeItem(at: folder) }
+            throw error
+        }
+    }
+
+    @discardableResult
+    func send(_ message: String, from roleID: UUID? = nil, onDelivery: ((Bool) -> Void)? = nil) -> Bool {
+        guard let project, let role, roleID == nil || roleID == role.id,
+              !role.archived, !isRunning(role.id) else { return false }
+        let message = message.trimmed
+        let drafts = attachmentDrafts[role.id] ?? []
+        guard !message.isEmpty || !drafts.isEmpty else { return false }
+        let attachments = drafts.isEmpty ? nil : drafts.map(\.attachment)
+        let recipients = ConversationMentions.eligible(in: project, excluding: role.id)
+        let handoff = ConversationMentions.handoff(in: message, recipients: recipients)
+
+        do {
+            if !handoff.targetIDs.isEmpty {
+                guard !handoff.brief.isEmpty || !drafts.isEmpty else {
+                    throw RelayError("请补充要交给所提及会话的内容。")
+                }
+                let brief = handoff.brief.isEmpty ? "请查看附件。" : handoff.brief
+                let title = handoff.brief.split(whereSeparator: \.isNewline).first.map(String.init)
+                    ?? drafts.first?.attachment.name ?? brief
+                let cards = handoff.targetIDs.map { target in
+                    RelayCard(source: role.id, target: target, title: title.trimmed.capped(64),
+                              brief: brief, attachments: attachments)
+                }
+                let entry = RelayMessage(isUser: true, text: message, handoffCardIDs: cards.map(\.id),
+                                         attachments: attachments)
+                _ = try saveAttachments(drafts)
+                guard update(project.id, { project in
+                    var source = role
+                    source.messages.append(entry)
+                    project.roles.replaceByID(source)
+                    project.cards.append(contentsOf: cards)
+                }) else { return false }
+                attachmentDrafts[role.id] = nil
+                onDelivery?(true)
+                return true
+            }
+
+            let resolved = try resolvedRole(role)
+            let files = try saveAttachments(drafts)
+            startTurn(project: project, role: resolved, message: message, files: files, cardID: nil) { success in
+                if success {
+                    let sent = Set(drafts.map(\.id))
+                    self.attachmentDrafts[role.id]?.removeAll { sent.contains($0.id) }
+                }
+                onDelivery?(success)
+            }
+            return true
+        } catch {
+            errorMessage = error.localizedDescription
+            return false
+        }
+    }
+
+    func isRunning(_ roleID: UUID) -> Bool { runningRoles.contains(roleID) }
+
+    func sessions(for role: RelayRole) async throws -> [SessionChoice] {
+        guard let project else { return [] }
+        let directory = project.directory
+        return try await Task.detached(priority: .userInitiated) {
+            switch role.provider {
+            case .codex: try CodexAdapter.sessions(directory: directory)
+            case .claude: try ClaudeAdapter.sessions(directory: directory)
+            case .compatible: []
+            }
+        }.value
+    }
+
+    func history(for role: RelayRole) async throws -> [RelayMessage] {
+        guard let project, let sessionID = role.sessionID else { return role.messages }
+        let directory = project.directory
+        let native = try await Task.detached(priority: .userInitiated) {
+            switch role.provider {
+            case .codex: try CodexAdapter.history(sessionID: sessionID, directory: directory)
+            case .claude: try ClaudeAdapter.history(sessionID: sessionID, directory: directory)
+            case .compatible: role.messages
+            }
+        }.value
+        return native.isEmpty ? role.messages : native
+    }
+
+    private func startTurn(project: RelayProject, role: RelayRole, message: String, files: [RelayInputFile],
+                           cardID: UUID?, onDelivery: ((Bool) -> Void)? = nil) {
+        let request = message.isEmpty ? "请查看附件。" : message
+        let prompt = RelayProtocol.prompt(for: role, project: project, message: request,
+                                         attachmentNotes: role.provider == .compatible ? "" : RelayInputFile.instructions(for: files))
+        let attachments = files.isEmpty ? nil : files.map(\.attachment)
+        let directory = project.directory
+        runningRoles.insert(role.id)
+        Task { [self] in
+            defer { runningRoles.remove(role.id) }
+            do {
+                let reply = try await run(role, directory, prompt, files)
+                let saved = finish(projectID: project.id, roleID: role.id, message: request,
+                                   attachments: attachments, reply: reply, cardID: cardID)
+                onDelivery?(saved)
+            } catch {
+                let ambiguous = error as? PartiallySent
+                _ = update(project.id) { current in
+                    if let binding = ambiguous?.sessionID, var bound = current.role(role.id) {
+                        bound.sessionID = binding
+                        current.roles.replaceByID(bound)
+                    }
+                    if let cardID, var card = current.cards.first(where: { $0.id == cardID }) {
+                        card.status = ambiguous == nil ? .failed : .uncertain
+                        card.detail = error.localizedDescription
+                        current.cards.replaceByID(card)
+                    }
+                }
+                if cardID == nil { errorMessage = error.localizedDescription }
+                onDelivery?(false)
+            }
+        }
+    }
+
+    private nonisolated static func runAgent(role: RelayRole, directory: String, prompt: String,
+                                             files: [RelayInputFile]) async throws -> AgentReply {
+        try await Task.detached(priority: .userInitiated) {
+            switch role.provider {
+            case .codex: try CodexAdapter.run(role: role, directory: directory, prompt: prompt, attachments: files)
+            case .claude: try ClaudeAdapter.run(role: role, directory: directory, prompt: prompt, attachments: files)
+            case .compatible: try await CompatibleAdapter.run(role: role, prompt: prompt, attachments: files)
+            }
+        }.value
+    }
+
+    private func finish(projectID: UUID, roleID: UUID, message: String, attachments: [RelayAttachment]?,
+                        reply: AgentReply, cardID: UUID?) -> Bool {
+        update(projectID) { project in
+            guard var role = project.role(roleID) else { return }
+            let (text, proposals) = RelayProtocol.decode(reply.text, from: role, in: project)
+            if let sessionID = reply.sessionID { role.sessionID = sessionID }
+            role.messages.append(RelayMessage(isUser: true, text: message, attachments: attachments))
+            role.messages.append(RelayMessage(isUser: false, text: text))
+            project.roles.replaceByID(role)
+            project.cards.append(contentsOf: proposals)
+            guard let cardID, var card = project.cards.first(where: { $0.id == cardID }) else { return }
+            card.status = card.kind == .requirements ? .returned : .sent
+            card.detail = text
+            project.cards.replaceByID(card)
+            markOriginal(card, in: &project)
+            if card.kind == .task, let source = project.role(card.source), !source.archived {
+                project.cards.append(RelayCard(
+                    source: card.target, target: card.source, title: "回传 · " + card.title, brief: text,
+                    kind: .result, original: card.id
+                ))
+            }
+        }
+    }
+
+    private func markOriginal(_ card: RelayCard, in project: inout RelayProject) {
+        if let origin = card.original, var original = project.cards.first(where: { $0.id == origin }) {
+            original.status = .returned
+            project.cards.replaceByID(original)
+        }
+    }
+
+    private func recipient(of card: RelayCard, in project: RelayProject) throws -> RelayRole {
+        guard let source = project.role(card.source), let target = project.role(card.target),
+              source.id != target.id, !source.archived, !target.archived else {
+            throw RelayError("请选择两个可用且不同的对话作为来源和接收方。")
+        }
+        if card.kind == .requirements && (source.kind != .requirement || target.kind != .business) {
+            throw RelayError("子需求交接须由子需求对话发给主业务。")
+        }
+        return target
+    }
+
+    private func conversationKey(_ role: RelayRole) -> String {
+        if role.provider == .compatible {
+            if let id = role.modelConnectionID { return "compatible:" + id.uuidString + "|" + role.model }
+            return legacyConversationKey(endpoint: role.endpoint, model: role.model)
+        }
+        return role.provider.rawValue + ":" + (role.sessionID ?? "")
+    }
+
+    private func legacyConversationKey(endpoint: String, model: String) -> String {
+        "compatible:" + endpoint + "|" + model
+    }
+
+    private func resolvedRole(_ role: RelayRole) throws -> RelayRole {
+        if role.provider != .compatible {
+            guard role.model.isEmpty || modelCatalog.models(for: role.provider).contains(role.model) else {
+                throw RelayError("当前模型已从模型配置移除，请在分支设置重新选择。")
+            }
+            return role
+        }
+
+        guard let connection = modelCatalog.connection(role.modelConnectionID), !role.model.isEmpty else {
+            throw RelayError("请在分支设置选择一个已启用的自配模型。")
+        }
+        guard connection.enabledModels.contains(role.model) else {
+            throw RelayError("当前模型已停用，请在模型配置重新启用，或在分支设置更换模型。")
+        }
+        var resolved = role
+        resolved.endpoint = connection.endpoint
+        return resolved
+    }
+
+    private func validDirectory(_ path: String) -> String? {
+        let url = URL(fileURLWithPath: (path.trimmed as NSString).expandingTildeInPath).resolvingSymlinksInPath()
+        var directory: ObjCBool = false
+        guard !path.trimmed.isEmpty, FileManager.default.fileExists(atPath: url.path, isDirectory: &directory),
+              directory.boolValue else {
+            errorMessage = "请选择有效的工作目录。"
+            return nil
+        }
+        return url.path
+    }
+
+    @discardableResult
+    private func update(_ id: UUID, _ mutate: (inout RelayProject) -> Void) -> Bool {
+        var next = data
+        guard let index = next.projects.firstIndex(where: { $0.id == id }) else { return false }
+        mutate(&next.projects[index])
+        return apply(next)
+    }
+
+    @discardableResult
+    private func apply(_ next: RelayData) -> Bool {
+        guard let dataURL, !storageBlocked else {
+            errorMessage = "DevRelay 数据当前无法保存。"
+            return false
+        }
+        do {
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+            try encoder.encode(next).write(to: dataURL, options: .atomic)
+            data = next
+            return true
+        } catch {
+            errorMessage = "保存 DevRelay 数据失败。\(error.localizedDescription)"
+            return false
+        }
+    }
+}
+
+private extension Array where Element: Identifiable {
+    mutating func replaceByID(_ item: Element) {
+        if let index = firstIndex(where: { $0.id == item.id }) {
+            self[index] = item
+        } else {
+            append(item)
+        }
+    }
+}

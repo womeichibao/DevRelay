@@ -1,0 +1,1125 @@
+import AppKit
+import SwiftUI
+import UniformTypeIdentifiers
+
+private enum WorkspaceSheet: Identifiable {
+    case project
+    case projectSettings(RelayProject)
+    case role
+    case models
+    case settings(RelayRole)
+    case draft(RelayCard)
+    case review(UUID)
+
+    var id: String {
+        switch self {
+        case .project: "project"
+        case .projectSettings(let project): "project-\(project.id)"
+        case .role: "role"
+        case .models: "models"
+        case .settings(let role): "settings-\(role.id)"
+        case .draft(let card): "draft-\(card.id)"
+        case .review(let id): "review-\(id)"
+        }
+    }
+}
+
+struct WorkspaceView: View {
+    let store: RelayStore
+    @State private var sheet: WorkspaceSheet?
+    @State private var showArchive = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        HStack(spacing: 0) {
+            sidebar.frame(width: 224)
+            Divider()
+            if let project = store.project {
+                ZStack {
+                    if let role = store.role {
+                        ConversationView(
+                            store: store,
+                            project: project,
+                            role: role,
+                            settings: { sheet = .settings(role) },
+                            draft: { newDraft(source: role) },
+                            openCard: { sheet = .review($0) }
+                        )
+                        .id(role.id)
+                        .transition(reduceMotion ? .identity : .relayRise)
+                    } else {
+                        ContentUnavailableView("选择一个对话分支", systemImage: "sidebar.left")
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.24), value: store.selectedRoleID)
+                Divider()
+                HandoffPane(project: project, openCard: { sheet = .review($0) }, newCard: {
+                    if let role = store.role ?? project.business, !role.archived { newDraft(source: role) }
+                }, canCreate: store.role.map { !$0.archived } ?? (project.business != nil))
+                .frame(width: 302)
+            } else {
+                emptyWorkspace
+            }
+        }
+        .foregroundStyle(RelayPalette.ink)
+        .sheet(item: $sheet) { action in
+            switch action {
+            case .project:
+                ProjectSettingsSheet(store: store)
+            case .projectSettings(let project):
+                ProjectSettingsSheet(store: store, project: project)
+            case .role:
+                CreateRoleSheet(store: store)
+            case .models:
+                ModelSettingsSheet(store: store)
+            case .settings(let role):
+                if let project = store.project {
+                    RoleSettingsSheet(store: store, project: project, role: role)
+                }
+            case .draft(let card):
+                if let project = store.project {
+                    CardDraftSheet(store: store, project: project, card: card)
+                }
+            case .review(let id):
+                CardReviewSheet(store: store, cardID: id)
+            }
+        }
+        .alert("操作未完成", isPresented: Binding(
+            get: { store.errorMessage != nil },
+            set: { if !$0 { store.errorMessage = nil } }
+        )) {
+            Button("好", role: .cancel) { store.errorMessage = nil }
+        } message: {
+            Text(store.errorMessage ?? "")
+        }
+    }
+
+    private var sidebar: some View {
+        VStack(alignment: .leading, spacing: 24) {
+            HStack(spacing: 10) {
+                Image(systemName: "point.topleft.down.to.point.bottomright.curvepath")
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(RelayPalette.paper)
+                    .frame(width: 33, height: 33)
+                    .background(RelayPalette.ink, in: RoundedRectangle(cornerRadius: 11))
+                    .accessibilityHidden(true)
+                Text("DevRelay")
+                    .font(.system(size: 20, weight: .semibold))
+                    .tracking(-0.5)
+            }
+
+            VStack(alignment: .leading, spacing: 7) {
+                sidebarSection("项目", action: "添加项目") { sheet = .project }
+                if !store.data.projects.isEmpty {
+                    Menu {
+                        ForEach(store.data.projects) { project in
+                            Button { store.selectProject(project.id) } label: {
+                                if store.project?.id == project.id {
+                                    Label(project.name, systemImage: "checkmark")
+                                } else {
+                                    Text(project.name)
+                                }
+                            }
+                        }
+                        if let project = store.project {
+                            Divider()
+                            Button { sheet = .projectSettings(project) } label: {
+                                Label("项目设置…", systemImage: "gearshape")
+                            }
+                        }
+                    } label: {
+                        HStack(spacing: 8) {
+                            Image(systemName: "folder").foregroundStyle(RelayPalette.muted)
+                            Text(store.project?.name ?? "选择项目").lineLimit(1)
+                            Spacer(minLength: 0)
+                        }
+                        .font(.system(size: 13, weight: .medium))
+                        .padding(.vertical, 5)
+                    }
+                    .menuStyle(.borderlessButton)
+                    .menuIndicator(.visible)
+                    .padding(.horizontal, 11)
+                    .padding(.vertical, 5)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .relayGlass(in: RoundedRectangle(cornerRadius: 13), interactive: true)
+                    .help(store.project?.directory ?? "选择项目")
+                }
+            }
+
+            if let project = store.project {
+                VStack(alignment: .leading, spacing: 9) {
+                    sidebarSection("对话分支", action: "新建对话分支") { sheet = .role }
+                    ScrollView {
+                        LazyVStack(alignment: .leading, spacing: 4) {
+                            ForEach(project.roles.filter { !$0.archived }) { roleButton($0) }
+                            if project.roles.contains(where: \.archived) {
+                                DisclosureGroup("已归档", isExpanded: $showArchive) {
+                                    ForEach(project.roles.filter(\.archived)) { roleButton($0) }
+                                }
+                                .font(.system(size: 12, weight: .medium))
+                                .padding(.top, 14)
+                                .padding(.horizontal, 4)
+                            }
+                        }
+                        .padding(.vertical, 2)
+                    }
+                    .scrollIndicators(.never)
+                }
+            }
+            Spacer(minLength: 0)
+            Divider()
+            Button { sheet = .models } label: {
+                Label("模型配置", systemImage: "slider.horizontal.3")
+                    .font(.system(size: 13, weight: .medium))
+                    .padding(.vertical, 8)
+                    .padding(.horizontal, 9)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(RelayRowStyle())
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 20)
+        .frame(maxHeight: .infinity, alignment: .topLeading)
+        .background(RelayPalette.sidebar)
+    }
+
+    private func sidebarSection(_ title: String, action: String, perform: @escaping () -> Void) -> some View {
+        HStack {
+            SidebarHeading(title)
+            Spacer()
+            Button(action: perform) {
+                Image(systemName: "plus")
+                    .font(.system(size: 11, weight: .semibold))
+                    .frame(width: 22, height: 22)
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(RelayPalette.muted)
+            .relayGlass(in: Circle(), interactive: true)
+            .help(action)
+            .accessibilityLabel(action)
+        }
+        .padding(.horizontal, 4)
+    }
+
+    private func roleButton(_ role: RelayRole) -> some View {
+        let selected = store.selectedRoleID == role.id
+        let running = store.isRunning(role.id)
+        return Button { store.selectRole(role.id) } label: {
+            HStack(spacing: 10) {
+                RelayRoleAvatar(kind: role.kind, size: 35, presence: running ? .working : .still, reactsToHover: true)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(role.name)
+                        .font(.system(size: 13, weight: selected ? .semibold : .medium))
+                        .foregroundStyle(RelayPalette.ink)
+                        .lineLimit(1)
+                    Text(role.model.isEmpty ? role.provider.title : role.model)
+                        .font(.system(size: 11))
+                        .foregroundStyle(RelayPalette.muted)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(7)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .buttonStyle(RelayRowStyle(selected: selected))
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .accessibilityValue(running ? "执行中" : "")
+    }
+
+    private var emptyWorkspace: some View {
+        VStack(alignment: .leading, spacing: 20) {
+            WelcomeBotRow()
+            VStack(alignment: .leading, spacing: 9) {
+                Text("从项目开始")
+                    .font(.system(size: 42, weight: .semibold))
+                    .tracking(-1.8)
+                    .accessibilityAddTraits(.isHeader)
+                Text("绑定主业务、开发和测试会话，在一个工作台确认每次交接。")
+                    .font(.system(size: 15))
+                    .foregroundStyle(RelayPalette.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Button { sheet = .project } label: {
+                Label("添加项目", systemImage: "plus")
+            }
+            .relayAction(prominent: true)
+            .controlSize(.large)
+        }
+        .padding(.horizontal, 62)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
+    }
+
+    private func newDraft(source: RelayRole) {
+        guard let project = store.project else { return }
+        let kind: CardKind = source.kind == .requirement ? .requirements : .task
+        let recipients = project.roles.filter { !$0.archived && $0.id != source.id }
+        let target = kind == .requirements
+            ? recipients.first { $0.kind == .business }
+            : recipients.first { $0.kind == .business } ?? recipients.first
+        guard let target else {
+            store.errorMessage = "请先添加一个接收分支。"
+            return
+        }
+        sheet = .draft(RelayCard(source: source.id, target: target.id, title: "", brief: "", kind: kind))
+    }
+}
+
+private struct RelayRowStyle: ButtonStyle {
+    @State private var hovering = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    var selected = false
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .background(
+                selected || hovering || configuration.isPressed ? RelayPalette.rowHighlight : .clear,
+                in: RoundedRectangle(cornerRadius: 13)
+            )
+            .overlay {
+                if selected {
+                    RoundedRectangle(cornerRadius: 13).strokeBorder(RelayPalette.line).allowsHitTesting(false)
+                }
+            }
+            .contentShape(RoundedRectangle(cornerRadius: 13))
+            .opacity(configuration.isPressed ? 0.76 : 1)
+            .onHover { hovering = $0 }
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: hovering)
+    }
+}
+
+struct SidebarHeading: View {
+    var title: String
+
+    init(_ title: String) { self.title = title }
+
+    var body: some View {
+        Text(title)
+            .font(.system(size: 11, weight: .semibold))
+            .foregroundStyle(RelayPalette.muted)
+            .accessibilityAddTraits(.isHeader)
+    }
+}
+
+private struct ConversationView: View {
+    let store: RelayStore
+    let project: RelayProject
+    let role: RelayRole
+    let settings: () -> Void
+    let draft: () -> Void
+    let openCard: (UUID) -> Void
+
+    @State private var prompt = ""
+    @State private var sendingAttachments = false
+    @State private var editorDragTarget = false
+    @State private var attachmentLoads = 0
+    @State private var composerDragTarget = false
+    @State private var cursor: NSRange? = NSRange(location: 0, length: 0)
+    @State private var focusRequest = 0
+    @State private var mentionIndex = 0
+    @State private var hideSuggestions = false
+    @State private var remote: [RelayMessage] = []
+    @State private var loadedConversation: ConversationIdentity?
+    @State private var historyError: String?
+    @State private var refreshing = false
+    @State private var historyReload = 0
+    @State private var confirmArchive = false
+
+    private struct ConversationIdentity: Hashable {
+        let session: String?
+        let provider: String
+        let workspace: String
+    }
+
+    private struct HistoryKey: Hashable {
+        let identity: ConversationIdentity
+        let count: Int
+        let running: Bool
+        let reload: Int
+    }
+
+    private var conversationIdentity: ConversationIdentity {
+        ConversationIdentity(
+            session: role.sessionID, provider: role.provider.rawValue, workspace: project.directory
+        )
+    }
+
+    private var historyKey: HistoryKey {
+        HistoryKey(
+            identity: conversationIdentity, count: role.messages.lazy.filter { $0.handoffCardIDs == nil }.count,
+            running: store.isRunning(role.id), reload: historyReload
+        )
+    }
+
+    private var messages: [RelayMessage] {
+        guard loadedConversation == conversationIdentity, !remote.isEmpty else { return role.messages }
+        let local = role.messages
+        let displayedRemote = remote.map { messageText($0).trimmed }
+        var insertions: [Int: [RelayMessage]] = [:]
+        var attached: [Int: [RelayAttachment]] = [:]
+        var remoteEnd = remote.count
+        var localTail: Int?
+        for index in local.indices.reversed() {
+            if local[index].handoffCardIDs != nil {
+                insertions[remoteEnd, default: []].append(local[index])
+            } else if index + 1 < local.count, local[index].isUser, !local[index + 1].isUser,
+                      let match = remote.indices.prefix(remoteEnd).last(where: { candidate in
+                          guard remote[candidate].isUser, displayedRemote[candidate] == local[index].text.trimmed
+                          else { return false }
+                          return local[index].attachments != nil
+                              || (candidate + 1 < remoteEnd && !remote[candidate + 1].isUser
+                                  && displayedRemote[candidate + 1] == local[index + 1].text.trimmed)
+                      }) {
+                if localTail == nil { localTail = index + 2 }
+                attached[match] = local[index].attachments
+                remoteEnd = match
+            }
+        }
+        var transcript = remote.indices.flatMap { index in
+            var message = remote[index]
+            if let attachments = attached[index] { message.attachments = attachments }
+            return Array((insertions[index] ?? []).reversed()) + [message]
+        }
+        if let localTail {
+            transcript.append(contentsOf: local.suffix(from: localTail))
+        } else {
+            transcript.append(contentsOf: (insertions[remote.count] ?? []).reversed())
+        }
+        return transcript
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            header
+            Divider()
+            if role.archived {
+                HStack {
+                    Label("对话已归档", systemImage: "archivebox")
+                    Spacer()
+                    Button("恢复分支") { store.restoreRole(role.id) }
+                        .buttonStyle(.bordered)
+                }
+                .font(.system(size: 12))
+                .padding(.horizontal, 24)
+                .padding(.vertical, 10)
+                .background(RelayPalette.pane)
+            }
+            conversation
+            if !role.archived { composer }
+        }
+        .task(id: historyKey) { await loadHistory() }
+        .confirmationDialog("归档此对话分支？", isPresented: $confirmArchive) {
+            Button("归档分支") { store.archiveRole(role.id) }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("你仍可查看对话与任务记录，也可以恢复分支。")
+        }
+    }
+
+    private var header: some View {
+        let running = store.isRunning(role.id)
+        let presence: RelayRoleAvatar.Presence = role.archived ? .still : running ? .working : .present
+        return HStack(spacing: 11) {
+            RelayRoleAvatar(kind: role.kind, size: 43, presence: presence, reactsToHover: !role.archived)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(role.name)
+                    .font(.system(size: 21, weight: .semibold))
+                    .tracking(-0.5)
+                    .lineLimit(1)
+                    .accessibilityAddTraits(.isHeader)
+                HStack(spacing: 5) {
+                    Text(role.model.isEmpty ? role.provider.title : role.model)
+                        .lineLimit(1)
+                        .help(role.provider.title)
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 7, weight: .semibold))
+                        .accessibilityHidden(true)
+                    Text(project.directory)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .help(project.directory)
+                }
+                .foregroundStyle(RelayPalette.muted)
+                .font(.system(size: 11, weight: .medium))
+            }
+            Spacer(minLength: 6)
+
+            if role.kind == .requirement, !role.archived {
+                Menu {
+                    Button("生成子需求交接") { prepareHandoff() }
+                        .disabled(store.isRunning(role.id))
+                    Button("手动创建交接", action: draft)
+                    Button("归档子需求") { confirmArchive = true }
+                        .disabled(store.isRunning(role.id))
+                } label: {
+                    Label("子需求操作", systemImage: "ellipsis")
+                        .labelStyle(.iconOnly)
+                }
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .frame(width: 30, height: 30)
+                .relayGlass(in: Circle(), interactive: true)
+                .help("子需求操作")
+                .accessibilityLabel("子需求操作")
+            }
+
+            if role.sessionID != nil && role.provider != .compatible {
+                Button { historyReload += 1 } label: {
+                    Label("刷新会话", systemImage: "arrow.clockwise").labelStyle(.iconOnly)
+                }
+                .relayAction()
+                .disabled(refreshing || store.isRunning(role.id))
+                .help("刷新会话")
+            }
+            Button(action: settings) {
+                Label("分支设置", systemImage: "slider.horizontal.3").labelStyle(.iconOnly)
+            }
+            .relayAction()
+            .help("分支设置")
+        }
+        .controlSize(.regular)
+        .padding(.horizontal, 18)
+        .frame(height: 72)
+    }
+
+    private var conversation: some View {
+        ScrollViewReader { proxy in
+            ScrollView {
+                LazyVStack(spacing: 20) {
+                    if messages.isEmpty && !store.isRunning(role.id) && !refreshing {
+                        conversationIntro
+                    }
+                    ForEach(messages) { message in
+                        if let ids = message.handoffCardIDs {
+                            handoffMessage(message, cardIDs: ids)
+                        } else if message.isUser {
+                            userMessage(message)
+                        } else {
+                            let reply = messageText(message)
+                            HStack(alignment: .top, spacing: 10) {
+                                RelayRoleAvatar(kind: role.kind, size: 31)
+                                VStack(alignment: .leading, spacing: 5) {
+                                    Text(role.name)
+                                        .font(.system(size: 11, weight: .semibold))
+                                        .foregroundStyle(RelayPalette.muted)
+                                    MarkdownMessageView(source: reply)
+                                        .equatable()
+                                    CopyReplyButton(source: reply)
+                                }
+                                .padding(.top, 2)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                            }
+                        }
+                    }
+                    if store.isRunning(role.id) || refreshing {
+                        HStack(spacing: 10) {
+                            if store.isRunning(role.id) {
+                                RelayRoleAvatar(kind: role.kind, size: 31, presence: .working)
+                            } else {
+                                ProgressView().controlSize(.small).frame(width: 31)
+                            }
+                            Text(store.isRunning(role.id) ? "执行中" : "读取会话历史")
+                                .font(.system(size: 12))
+                                .foregroundStyle(RelayPalette.muted)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    if let historyError {
+                        Text(historyError)
+                            .font(.system(size: 12))
+                            .foregroundStyle(RelayPalette.warning)
+                            .textSelection(.enabled)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    Color.clear.frame(height: 1).id("end-of-conversation")
+                }
+                .frame(maxWidth: 680)
+                .padding(.horizontal, 22)
+                .padding(.vertical, 22)
+                .frame(maxWidth: .infinity)
+            }
+            .onChange(of: messages.count) { _, _ in
+                proxy.scrollTo("end-of-conversation", anchor: .bottom)
+            }
+            .onChange(of: store.isRunning(role.id)) { _, running in
+                if running { proxy.scrollTo("end-of-conversation", anchor: .bottom) }
+            }
+        }
+    }
+
+    private func userMessage(_ message: RelayMessage) -> some View {
+        let text = messageText(message)
+        return VStack(alignment: .leading, spacing: 7) {
+            if !text.isEmpty {
+                MarkdownMessageView(source: text, inverted: true)
+                    .equatable()
+            }
+            SentAttachmentStrip(attachments: message.attachments ?? [], store: store)
+        }
+        .padding(.horizontal, 15)
+        .padding(.vertical, 10)
+        .background(RelayPalette.ink, in: RoundedRectangle(cornerRadius: 17))
+        .frame(maxWidth: 470, alignment: .trailing)
+        .frame(maxWidth: .infinity, alignment: .trailing)
+    }
+
+    private func handoffMessage(_ message: RelayMessage, cardIDs: [UUID]) -> some View {
+        VStack(alignment: .leading, spacing: 7) {
+            MarkdownMessageView(source: message.text)
+                .equatable()
+            SentAttachmentStrip(attachments: message.attachments ?? [], store: store)
+            ForEach(cardIDs, id: \.self) { id in
+                if let card = project.cards.first(where: { $0.id == id }),
+                   let target = project.role(card.target) {
+                    Button { openCard(id) } label: {
+                        Label("@\(target.name) · \(card.status.title)", systemImage: "arrow.up.right")
+                            .font(.system(size: 11, weight: .medium))
+                    }
+                    .buttonStyle(.borderless)
+                    .foregroundStyle(RelayPalette.accent)
+                }
+            }
+        }
+        .padding(.horizontal, 15)
+        .padding(.vertical, 10)
+        .background(RelayPalette.accentWash, in: RoundedRectangle(cornerRadius: 17))
+        .frame(maxWidth: 470, alignment: .trailing)
+        .frame(maxWidth: .infinity, alignment: .trailing)
+    }
+
+    private var conversationIntro: some View {
+        VStack(spacing: 12) {
+            RelayRoleAvatar(kind: role.kind, size: 88, reactsToHover: !role.archived)
+                .padding(.bottom, 3)
+            Text(role.sessionID == nil ? "与\(role.name)开始对话" : "会话暂无可显示消息")
+                .font(.system(size: 29, weight: .semibold))
+                .tracking(-0.8)
+                .accessibilityAddTraits(.isHeader)
+            if role.sessionID == nil && role.provider != .compatible && !role.archived {
+                Text("连接已有会话，或直接发出第一条消息。")
+                    .font(.system(size: 13))
+                    .foregroundStyle(RelayPalette.muted)
+                Button("绑定已有会话", action: settings)
+                    .relayAction()
+                    .padding(.top, 3)
+            }
+        }
+        .multilineTextAlignment(.center)
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 46)
+    }
+
+    private var composer: some View {
+        let handoff = ConversationMentions.handoff(in: prompt, recipients: mentionRecipients)
+        let preparesCards = !handoff.targetIDs.isEmpty
+        return VStack(alignment: .leading, spacing: 5) {
+            if let query = activeMention, !sendingAttachments {
+                mentionSuggestions(query)
+                    .padding([.horizontal, .top], 10)
+            }
+            if !attachmentDrafts.isEmpty {
+                DraftAttachmentStrip(drafts: attachmentDrafts) { store.removeAttachment($0, from: role.id) }
+                    .disabled(sendingAttachments)
+                    .padding(.horizontal, 11)
+                    .padding(.top, 9)
+            }
+            ZStack(alignment: .topLeading) {
+                if prompt.isEmpty {
+                    Text("发给\(role.name)…")
+                        .font(.system(size: 14))
+                        .foregroundStyle(RelayPalette.muted)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
+                ComposerTextView(
+                    text: $prompt, selection: $cursor, placeholder: "发给\(role.name)",
+                    focusRequest: focusRequest, onCommand: mentionCommand, onSubmit: sendPrompt,
+                    acceptsEdits: !sendingAttachments, onFiles: addFiles, onImage: addImage,
+                    onDragTarget: { editorDragTarget = $0 }
+                )
+                .frame(height: 56)
+            }
+            .padding(.horizontal, 13)
+            .padding(.top, 11)
+            HStack(spacing: 8) {
+                Button(action: chooseAttachments) {
+                    Label("添加附件", systemImage: "paperclip").labelStyle(.iconOnly)
+                }
+                .relayAction()
+                .disabled(sendingAttachments || attachmentDrafts.count >= AttachmentDraft.maximumCount)
+                .help("添加文件，也可以拖入文件或用 ⌘V 粘贴截图")
+                Button(action: beginMention) {
+                    Label("提及会话", systemImage: "at").labelStyle(.iconOnly)
+                }
+                .relayAction()
+                .disabled(mentionRecipients.isEmpty || sendingAttachments)
+                .help("提及当前项目的会话")
+                if role.kind == .requirement {
+                    Button("子需求交接", action: prepareHandoff)
+                        .buttonStyle(.borderless)
+                        .disabled(store.isRunning(role.id))
+                }
+                Spacer(minLength: 2)
+                if attachmentLoads > 0 {
+                    ProgressView()
+                        .controlSize(.small)
+                        .accessibilityLabel("正在添加附件")
+                        .help("正在读取附件")
+                }
+                quickModelMenu
+                Button(action: sendPrompt) {
+                    Label(preparesCards ? "生成交接" : "发送", systemImage: preparesCards ? "arrow.up.right" : "arrow.up")
+                        .fixedSize()
+                }
+                .relayAction(prominent: true)
+                .keyboardShortcut(.return, modifiers: .command)
+                .disabled(store.isRunning(role.id) || attachmentLoads > 0 || (attachmentDrafts.isEmpty
+                    && (prompt.trimmed.isEmpty || (preparesCards && handoff.brief.isEmpty))))
+                .help(preparesCards ? "为提及的会话生成待确认交接（⌘↩）" : "发送消息（⌘↩）")
+            }
+            .padding([.horizontal, .bottom], 10)
+        }
+        .relayGlass(in: RoundedRectangle(cornerRadius: 21))
+        .overlay {
+            let isDropTarget = editorDragTarget || composerDragTarget
+            RoundedRectangle(cornerRadius: 21)
+                .strokeBorder(isDropTarget ? RelayPalette.accent : RelayPalette.line, lineWidth: isDropTarget ? 2 : 1)
+                .allowsHitTesting(false)
+        }
+        .onDrop(of: [.fileURL], isTargeted: $composerDragTarget, perform: acceptFiles)
+        .frame(maxWidth: 680)
+        .padding(.horizontal, 18)
+        .padding(.bottom, 18)
+        .onAppear { focusRequest += 1 }
+        .onChange(of: prompt) { _, _ in resetSuggestions() }
+        .onChange(of: cursor) { _, _ in resetSuggestions() }
+    }
+
+    private var quickModelMenu: some View {
+        let choices = store.modelCatalog.choices(for: role.provider)
+        let current = role.modelSelection
+        return Menu {
+            ForEach(choices) { choice in
+                Button {
+                    store.switchModel(choice.selection, for: role.id)
+                } label: {
+                    if choice.selection == current {
+                        Label(choice.title, systemImage: "checkmark")
+                    } else {
+                        Text(choice.title)
+                    }
+                }
+            }
+            if !choices.isEmpty { Divider() }
+            Button("分支设置…", action: settings)
+        } label: {
+            HStack(spacing: 5) {
+                Text(role.model.isEmpty ? (role.provider == .compatible ? "选择模型" : role.provider.title) : role.model)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                Image(systemName: "chevron.down").font(.system(size: 8, weight: .semibold))
+            }
+            .font(.system(size: 12, weight: .medium))
+            .padding(.horizontal, 7)
+            .padding(.vertical, 4)
+            .frame(maxWidth: 146)
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize(horizontal: true, vertical: false)
+        .disabled(store.isRunning(role.id))
+        .help("切换当前分支的模型")
+        .accessibilityLabel("切换模型")
+        .accessibilityValue(role.model.isEmpty ? "提供方默认" : role.model)
+    }
+
+    private var mentionRecipients: [RelayRole] {
+        ConversationMentions.eligible(in: project, excluding: role.id)
+    }
+
+    private var activeMention: ConversationMentions.Query? {
+        guard !hideSuggestions,
+              let query = ConversationMentions.query(in: prompt, at: cursor, recipients: mentionRecipients),
+              !query.recipients.isEmpty else { return nil }
+        return query
+    }
+
+    private func mentionSuggestions(_ query: ConversationMentions.Query) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text("提及会话后生成待确认交接")
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(RelayPalette.muted)
+                .padding(.horizontal, 8)
+                .padding(.top, 5)
+            ScrollViewReader { proxy in
+                ScrollView {
+                    VStack(spacing: 2) {
+                        ForEach(Array(query.recipients.enumerated()), id: \.element.id) { index, target in
+                            Button { chooseMention(target, range: query.range) } label: {
+                                HStack(spacing: 7) {
+                                    RelayRoleAvatar(kind: target.kind, size: 22)
+                                    Text(target.name).lineLimit(1)
+                                    Spacer()
+                                }
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 3)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(RelayRowStyle(selected: index == mentionIndex))
+                            .accessibilityLabel("提及\(target.name)")
+                            .id(index)
+                        }
+                    }
+                }
+                .frame(height: CGFloat(min(query.recipients.count, 5) * 30))
+                .onChange(of: mentionIndex) { _, index in
+                    proxy.scrollTo(index)
+                }
+            }
+        }
+        .padding(5)
+        .background(RelayPalette.pane, in: RoundedRectangle(cornerRadius: 11))
+    }
+
+    private func mentionCommand(_ command: Selector) -> Bool {
+        guard let query = activeMention else { return false }
+        let total = query.recipients.count
+        switch command {
+        case #selector(NSResponder.moveDown(_:)):
+            mentionIndex = (mentionIndex + 1) % total
+        case #selector(NSResponder.moveUp(_:)):
+            mentionIndex = (mentionIndex + total - 1) % total
+        case #selector(NSResponder.insertNewline(_:)), #selector(NSResponder.insertTab(_:)):
+            chooseMention(query.recipients[min(mentionIndex, total - 1)], range: query.range)
+        case #selector(NSResponder.cancelOperation(_:)):
+            hideSuggestions = true
+        default: return false
+        }
+        return true
+    }
+
+    private func resetSuggestions() {
+        hideSuggestions = false
+        mentionIndex = 0
+    }
+
+    private func beginMention() {
+        let selection = cursor ?? NSRange(location: prompt.utf16.count, length: 0)
+        guard let range = Range(selection, in: prompt) else { return }
+        let prefix = prompt[..<range.lowerBound].last.map { $0.isWhitespace ? "" : " " } ?? ""
+        replaceInput(range, with: prefix + "@")
+    }
+
+    private func chooseMention(_ target: RelayRole, range: NSRange) {
+        guard let selection = Range(range, in: prompt) else { return }
+        let suffix = prompt[selection.upperBound...].first?.isWhitespace == true ? "" : " "
+        replaceInput(selection, with: "@" + target.name + suffix)
+        if suffix.isEmpty, let cursor { self.cursor = NSRange(location: cursor.location + 1, length: 0) }
+    }
+
+    private func replaceInput(_ range: Range<String.Index>, with text: String) {
+        let location = NSRange(range, in: prompt).location + text.utf16.count
+        prompt.replaceSubrange(range, with: text)
+        cursor = NSRange(location: location, length: 0)
+        focusRequest += 1
+    }
+
+    private var attachmentDrafts: [AttachmentDraft] { store.attachmentDrafts[role.id] ?? [] }
+
+    private func chooseAttachments() {
+        let panel = NSOpenPanel()
+        panel.message = "选择要发送给「\(role.name)」的文件"
+        panel.allowsMultipleSelection = true
+        panel.canChooseDirectories = false
+        guard panel.runModal() == .OK else { return }
+        addFiles(panel.urls)
+    }
+
+    private func acceptFiles(_ providers: [NSItemProvider]) -> Bool {
+        guard !sendingAttachments, !providers.isEmpty else { return false }
+        let accepted = providers.prefix(AttachmentDraft.maximumCount)
+        attachmentLoads += accepted.count
+        for provider in accepted {
+            _ = provider.loadObject(ofClass: URL.self) { url, _ in
+                Task { @MainActor in
+                    attachmentLoads -= 1
+                    if let url, url.isFileURL {
+                        addFiles([url])
+                    } else {
+                        store.errorMessage = "无法读取拖入的文件。"
+                    }
+                }
+            }
+        }
+        if providers.count > accepted.count { store.errorMessage = "每条消息最多添加 8 个附件。" }
+        return true
+    }
+
+    private func addFiles(_ urls: [URL]) {
+        guard !sendingAttachments else { return }
+        let available = AttachmentDraft.maximumCount - attachmentDrafts.count
+        let selected = urls.prefix(available)
+        if selected.count < urls.count { store.errorMessage = "每条消息最多添加 8 个附件。" }
+        guard !selected.isEmpty else { return }
+
+        attachmentLoads += 1
+        Task {
+            defer { attachmentLoads -= 1 }
+            var failures: [String] = []
+            for url in selected {
+                do {
+                    let draft = try await Task.detached(priority: .userInitiated) { try AttachmentDraft(file: url) }.value
+                    try store.addAttachment(to: role.id) { draft }
+                } catch {
+                    failures.append(error.localizedDescription)
+                }
+            }
+            if !failures.isEmpty { store.errorMessage = failures.joined(separator: "\n") }
+            if store.selectedRoleID == role.id { focusRequest += 1 }
+        }
+    }
+
+    private func addImage(_ data: Data, type: UTType) {
+        guard !sendingAttachments else { return }
+        let name = "剪贴板图片." + (type.preferredFilenameExtension ?? "png")
+        do { try store.addAttachment(to: role.id) { try AttachmentDraft(name: name, data: data) } }
+        catch { store.errorMessage = error.localizedDescription }
+    }
+
+    private func sendPrompt() {
+        guard !sendingAttachments, attachmentLoads == 0 else { return }
+        if attachmentDrafts.isEmpty {
+            if store.send(prompt, from: role.id) { clearPrompt() }
+        } else {
+            sendingAttachments = true
+            if !store.send(prompt, from: role.id, onDelivery: { success in
+                sendingAttachments = false
+                if success { clearPrompt() }
+            }) { sendingAttachments = false }
+        }
+    }
+
+    private func clearPrompt() {
+        prompt = ""
+        cursor = NSRange(location: 0, length: 0)
+    }
+
+    private func prepareHandoff() {
+        prompt = "请整理本分支已确认的需求，生成一张发给主业务的子需求合并任务卡。写入子 PRD 路径、关键决策、验收条件与需核对的事项。"
+        cursor = NSRange(location: prompt.utf16.count, length: 0)
+        focusRequest += 1
+    }
+
+    private func messageText(_ message: RelayMessage) -> String {
+        if message.isUser, message.text.hasPrefix("[DevRelay 角色]"),
+           let request = message.text.range(of: "\n[本轮请求]\n") {
+            return String(message.text[request.upperBound...])
+        }
+        if !message.isUser { return RelayProtocol.decode(message.text, from: role, in: project).0 }
+        return message.text
+    }
+
+    private func loadHistory() async {
+        guard role.sessionID != nil, role.provider != .compatible else {
+            remote = []
+            loadedConversation = nil
+            historyError = nil
+            refreshing = false
+            return
+        }
+        guard !store.isRunning(role.id) else { return }
+        refreshing = true
+        historyError = nil
+        do {
+            let history = try await store.history(for: role)
+            guard !Task.isCancelled else { return }
+            remote = history
+            loadedConversation = conversationIdentity
+        } catch {
+            guard !Task.isCancelled else { return }
+            historyError = error.localizedDescription
+        }
+        if !Task.isCancelled { refreshing = false }
+    }
+}
+
+struct CardRoute: View {
+    let source: String
+    let target: String
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Text(source).lineLimit(1)
+            Image(systemName: "arrow.right")
+                .font(.system(size: 9, weight: .semibold))
+                .foregroundStyle(RelayPalette.accent)
+                .accessibilityHidden(true)
+            Text(target).lineLimit(1)
+        }
+        .font(.system(size: 11, weight: .medium))
+        .foregroundStyle(RelayPalette.muted)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(source)发给\(target)")
+    }
+}
+
+struct StatusText: View {
+    let status: CardStatus
+
+    var body: some View {
+        Label(status.title, systemImage: icon)
+            .font(.system(size: 10, weight: .semibold))
+            .foregroundStyle(color)
+            .lineLimit(1)
+    }
+
+    private var icon: String {
+        switch status {
+        case .pending: "circle.dashed"
+        case .sending: "hourglass"
+        case .sent, .returned: "checkmark.circle"
+        case .uncertain, .failed: "exclamationmark.circle"
+        case .cancelled: "minus.circle"
+        }
+    }
+
+    private var color: Color {
+        switch status {
+        case .pending: RelayPalette.accent
+        case .sending, .cancelled: RelayPalette.muted
+        case .returned, .sent: RelayPalette.sent
+        case .failed, .uncertain: RelayPalette.warning
+        }
+    }
+}
+
+private struct HandoffPane: View {
+    let project: RelayProject
+    let openCard: (UUID) -> Void
+    let newCard: () -> Void
+    let canCreate: Bool
+    @State private var showingHistory = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var awaiting: [RelayCard] {
+        project.cards.filter { [.pending, .sending, .uncertain, .failed].contains($0.status) }
+            .sorted { $0.created > $1.created }
+    }
+
+    private var history: [RelayCard] {
+        project.cards.filter { [.sent, .returned, .cancelled].contains($0.status) }
+            .sorted { $0.created > $1.created }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack {
+                Text("交接")
+                    .font(.system(size: 21, weight: .semibold))
+                    .tracking(-0.5)
+                    .accessibilityAddTraits(.isHeader)
+                Spacer()
+                Button(action: newCard) {
+                    Label("建卡", systemImage: "plus")
+                }
+                .relayAction()
+                .disabled(!canCreate)
+            }
+            .padding(.horizontal, 18)
+            .frame(height: 72)
+
+            RelaySegmentedControl(
+                first: RelaySegment(title: "待处理", count: awaiting.count),
+                second: RelaySegment(title: "记录", count: history.count),
+                showsSecond: $showingHistory
+            )
+            .padding(.horizontal, 16)
+
+            let visible = showingHistory ? history : awaiting
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 9) {
+                    if visible.isEmpty {
+                        VStack(spacing: 7) {
+                            Image(systemName: showingHistory ? "tray" : "checkmark.circle")
+                                .font(.system(size: 22, weight: .light))
+                                .accessibilityHidden(true)
+                            Text(showingHistory ? "暂无交接记录" : "暂无待处理交接")
+                                .font(.system(size: 12, weight: .medium))
+                        }
+                        .foregroundStyle(RelayPalette.muted)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 36)
+                        .transition(reduceMotion ? .identity : .relayRise)
+                    }
+                    ForEach(visible) { card in
+                        cardRow(card)
+                            .transition(reduceMotion ? .identity : .relayRise)
+                    }
+                }
+                .padding([.horizontal, .bottom], 16)
+                .padding(.top, 12)
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.24), value: visible.map(\.id))
+            }
+        }
+        .frame(maxHeight: .infinity, alignment: .topLeading)
+        .background(RelayPalette.paper)
+    }
+
+    private func cardRow(_ card: RelayCard) -> some View {
+        let needsApproval = card.status == .pending
+        return Button { openCard(card.id) } label: {
+            VStack(alignment: .leading, spacing: 9) {
+                HStack(spacing: 6) {
+                    Label(card.kind.title, systemImage: symbol(for: card.kind))
+                        .font(.system(size: 10, weight: .medium))
+                        .foregroundStyle(RelayPalette.muted)
+                    Spacer(minLength: 0)
+                    StatusText(status: card.status)
+                }
+                Text(card.title)
+                    .font(.system(size: 14, weight: .semibold))
+                    .lineLimit(2)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                CardRoute(
+                    source: project.role(card.source)?.name ?? "来源分支",
+                    target: project.role(card.target)?.name ?? "接收分支"
+                )
+                if needsApproval {
+                    Label("审核口令", systemImage: "arrow.up.right")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(RelayPalette.accent)
+                        .padding(.top, 2)
+                }
+            }
+            .multilineTextAlignment(.leading)
+            .padding(13)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(needsApproval ? RelayPalette.accentWash.opacity(0.6) : RelayPalette.pane,
+                        in: RoundedRectangle(cornerRadius: 15))
+        }
+        .buttonStyle(RelayRowStyle())
+        .overlay {
+            RoundedRectangle(cornerRadius: 15)
+                .strokeBorder(needsApproval ? RelayPalette.accent.opacity(0.25) : RelayPalette.line)
+                .allowsHitTesting(false)
+        }
+        .accessibilityElement(children: .combine)
+        .help(needsApproval ? "查看口令并确认发送" : "查看交接详情")
+    }
+
+    private func symbol(for kind: CardKind) -> String {
+        switch kind {
+        case .task: "arrow.up.right"
+        case .result: "arrow.turn.down.left"
+        case .requirements: "arrow.triangle.branch"
+        }
+    }
+}
+
+private extension AnyTransition {
+    static var relayRise: Self {
+        .asymmetric(insertion: .offset(y: 16).combined(with: .opacity), removal: .opacity)
+    }
+}
