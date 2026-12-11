@@ -99,6 +99,10 @@ struct RelayProject: Codable, Identifiable, Sendable {
         cards.count { $0.target == roleID && $0.status == .pending }
     }
 
+    /// 全项目未读消息数，用于项目菜单角标：切项目之前就知道哪个项目有
+    /// 新消息等着看，不用一个个点进去；正在看的分支读数已记满，贡献为 0。
+    var unreadCount: Int { roles.reduce(0) { $0 + $1.unreadCount } }
+
     /// 待处理交接：按创建时间升序，最老的在最上面。审批是先来先办的队列，
     /// 最老的卡沉底最容易超期被漏掉；记录则按最新优先。
     func awaitingCards() -> [RelayCard] {
