@@ -35,8 +35,11 @@ struct QuickSwitchItem: Identifiable, Sendable {
 }
 
 enum QuickSwitch {
-    /// 按名字、项目名或模型名过滤（忽略大小写）；空查询返回全部，
-    /// 未归档的在前、归档的沉底，同组内按名字排。
+    /// 按名字、项目名或模型名过滤（忽略大小写）；空查询返回全部。
+    /// 顺序按项目分组：多个项目时先按项目排，段内未归档的在前、归档的
+    /// 沉底，同组内按名字排；面板按这个顺序分段显示，键盘上下键走的
+    /// 也是这个顺序，和屏幕上看到的一致。项目顺序取输入里第一次出现
+    /// 的顺序，面板按 store.data.projects 的顺序拼，输入就是这个顺序。
     static func filter(_ items: [QuickSwitchItem], query: String) -> [QuickSwitchItem] {
         let needle = query.trimmed.lowercased()
         let filtered: [QuickSwitchItem]
@@ -47,9 +50,32 @@ enum QuickSwitch {
                 "\($0.name) \($0.project) \($0.model)".lowercased().contains(needle)
             }
         }
+        var projectOrder: [UUID: Int] = [:]
+        for (offset, item) in items.enumerated() where projectOrder[item.projectID] == nil {
+            projectOrder[item.projectID] = offset
+        }
         return filtered.sorted {
+            let leftProject = projectOrder[$0.projectID] ?? Int.max
+            let rightProject = projectOrder[$1.projectID] ?? Int.max
+            if leftProject != rightProject { return leftProject < rightProject }
             if $0.archived != $1.archived { return !$0.archived }
             return $0.name.localizedStandardCompare($1.name) == .orderedAscending
+        }
+    }
+
+    /// 按项目分段：面板里每个项目一段，段名写项目名；段按项目在输入里
+    /// 第一次出现的顺序排，段内保持 filter 的顺序。同名项目靠 projectID
+    /// 分段，不会并成一段。
+    static func grouped(_ items: [QuickSwitchItem]) -> [(projectID: UUID, project: String, items: [QuickSwitchItem])] {
+        var order: [UUID] = []
+        var byProject: [UUID: [QuickSwitchItem]] = [:]
+        for item in items {
+            if byProject[item.projectID] == nil { order.append(item.projectID) }
+            byProject[item.projectID, default: []].append(item)
+        }
+        return order.compactMap { id in
+            guard let group = byProject[id], let first = group.first else { return nil }
+            return (projectID: id, project: first.project, items: group)
         }
     }
 }
