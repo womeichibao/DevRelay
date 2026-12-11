@@ -45,6 +45,11 @@ final class RelayStore {
     /// 全局搜索跳过去的那张交接卡：等搜索面板关掉，工作台再把卡片详情页
     /// 弹出来；直接在搜索面板还开着时弹，SwiftUI 一次只能开一张面板。
     var pendingCardJump: UUID? = nil
+    /// 打开分支时第一条未读消息的 id（只记内存）：对话视图在它上面画一条
+    /// “N 条未读”分隔线；点开没有未读的分支时清掉，换分支时重新算。
+    var unreadDividerID: UUID? = nil
+    /// 分隔线上写的未读条数，和 unreadDividerID 一起记。
+    var unreadDividerCount = 0
 
     /// 全局搜索跳到某张卡：先切到接收分支，记下要打开的卡，再关掉搜索面板；
     /// 面板关掉后工作台看到 pendingCardJump 就弹卡片详情。
@@ -196,6 +201,12 @@ final class RelayStore {
         selectedProjectID = id
         // 切项目回到这个项目上次看的分支，没记过就看主业务。
         selectedRoleID = project.lastRole.flatMap { project.role($0) }?.id ?? project.business?.id
+        // 切项目也回到未读处：上次看的分支有未读时，跳到第一条没看过的消息；
+        // 主业务这次不跳，它在下面会被直接记成已读。
+        if let targetID = selectedRoleID, targetID != project.business?.id,
+           let target = project.role(targetID) {
+            markUnreadJump(for: target)
+        }
         // 点开项目就记一次最近使用：项目菜单顶部直接点，不用再翻。
         RecentProjects.save(RecentProjects.record(RecentProjects.load(), id: id))
         var next = data
@@ -235,6 +246,10 @@ final class RelayStore {
 
     func selectRole(_ id: UUID) {
         guard let project, let role = project.role(id) else { return }
+        // 点开前先记下未读位置：第一条未读的 id 交给对话视图去滚、去画分隔线；
+        // 没有未读时清掉旧的分隔线。注意要在下面把已读数记满之前算，点开分支
+        // 本身就会把 readCount 写到当前消息数，算晚了就永远没有未读了。
+        markUnreadJump(for: role)
         selectedRoleID = id
         // 点开分支就记一次最近使用：⌘K 面板顶部直接点，不用再敲字找。
         RecentRoles.save(RecentRoles.record(RecentRoles.load(), id: id))
@@ -245,6 +260,24 @@ final class RelayStore {
         _ = update(project.id) { current in
             current.lastRole = id
             current.roles.replaceByID(next)
+        }
+    }
+
+    /// 点开分支前记下未读位置：第一条未读的 id 交给对话视图（已有的
+    /// jumpToMessageID 机制去滚），分隔线 id 和条数也一起记下来画线；
+    /// 没有未读时清掉旧的分隔线，免得上一个分支的线留在新对话里。
+    private func markUnreadJump(for role: RelayRole) {
+        if let first = UnreadJump.firstUnread(in: role.messages, readCount: role.readCount) {
+            jumpToMessageID = first.id
+            unreadDividerID = first.id
+            unreadDividerCount = first.count
+        } else {
+            // 没有未读：旧的跳转目标和分隔线一起清掉，免得上一个分支的未读
+            // 位置留在新对话里；jumpToMessage 这种先选分支再设目标的调用点
+            // 都是在 selectRole 之后才设 jumpToMessageID，不受影响。
+            jumpToMessageID = nil
+            unreadDividerID = nil
+            unreadDividerCount = 0
         }
     }
 
@@ -313,6 +346,27 @@ final class RelayStore {
             return
         }
         if update(project.id, { $0.roles.append(role) }) { selectedRoleID = role.id }
+    }
+
+    /// 复制分支（Slack / Linear 的复制思路）：再开一条同配置的开发分支并行干活时，
+    /// 不用重新填提供方、模型和提示词；副本是全新对话，不带旧消息、会话绑定和
+    /// 耗时统计，名字自动加“副本”后缀避免和原分支同名；主业务只有一个，不复制。
+    @discardableResult
+    func duplicateRole(_ id: UUID) -> Bool {
+        guard let project, let role = project.role(id), role.kind != .business else { return false }
+        var copy = RelayRole(kind: role.kind)
+        copy.name = RoleNaming.copyName(for: role.name, existing: project.roles.map(\.name))
+        copy.instructions = role.instructions
+        copy.allowTestWorkspaceWrites = role.allowTestWorkspaceWrites
+        copy.provider = role.provider
+        copy.model = role.model
+        copy.modelConnectionID = role.modelConnectionID
+        copy.note = role.note
+        if update(project.id, { $0.roles.append(copy) }) {
+            selectedRoleID = copy.id
+            return true
+        }
+        return false
     }
 
     func saveRole(_ role: RelayRole) -> Bool {

@@ -1311,7 +1311,8 @@ struct AttachmentsSheet: View {
                     .lineLimit(1)
                     .truncationMode(.middle)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                Text(entry.snippet)
+                // 摘要后面跟大小：找文件时一眼看出是几百 KB 还是快 20 MB。
+                Text(entry.snippet + (entry.attachment.size.map { " · \(AttachmentSize.string(bytes: $0))" } ?? ""))
                     .font(.system(size: 11))
                     .foregroundStyle(RelayPalette.muted)
                     .lineLimit(1)

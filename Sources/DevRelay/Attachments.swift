@@ -7,13 +7,17 @@ struct RelayAttachment: Codable, Identifiable, Equatable, Sendable {
     var id = UUID()
     let name: String
     let isImage: Bool
+    /// 文件大小（字节）：发文件时一眼看出是几百 KB 还是快 20 MB，快到上限时
+    /// 心里有数；旧数据没有大小时为 nil，不显示，不编造。
+    let size: Int?
 
     /// id 是后加的默认值字段：手写解码，旧数据缺 id 时补一个新的，不整份读坏。
     /// 加了 init(from:) 后合成的 memberwise 初始化就没了，这里把它补回来。
-    init(id: UUID = UUID(), name: String, isImage: Bool) {
+    init(id: UUID = UUID(), name: String, isImage: Bool, size: Int? = nil) {
         self.id = id
         self.name = name
         self.isImage = isImage
+        self.size = size
     }
 
     init(from decoder: Decoder) throws {
@@ -21,6 +25,7 @@ struct RelayAttachment: Codable, Identifiable, Equatable, Sendable {
         id = try c.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
         name = try c.decode(String.self, forKey: .name)
         isImage = try c.decode(Bool.self, forKey: .isImage)
+        size = try c.decodeIfPresent(Int.self, forKey: .size)
     }
 }
 
@@ -56,7 +61,8 @@ struct AttachmentDraft: Identifiable, Sendable {
             throw RelayError("附件文件名无效。")
         }
         let source = CGImageSourceCreateWithData(data as CFData, nil)
-        attachment = RelayAttachment(name: name, isImage: source.map { CGImageSourceGetCount($0) > 0 } ?? false)
+        attachment = RelayAttachment(name: name, isImage: source.map { CGImageSourceGetCount($0) > 0 } ?? false,
+                                     size: data.count)
         self.data = data
     }
 }
