@@ -31,6 +31,10 @@ final class RelayStore {
     private var lastPrompt: [UUID: String] = [:]
     /// ⌘K 快速切换面板是否打开：由应用菜单的快捷键和侧边栏按钮共同控制。
     var showQuickSwitcher = false
+    /// 新建项目表单是否打开：由应用“文件”菜单的 ⇧⌘N 控制，工作台看到就弹表单。
+    var showNewProject = false
+    /// 新建分支表单是否打开：由应用“对话”菜单的 ⌘N 控制，工作台看到就弹表单。
+    var showNewRole = false
     /// 快捷键一览是否打开：由应用的“帮助”菜单控制。
     var showShortcuts = false
     /// 诊断日志是否打开：由应用的“帮助”菜单控制。
@@ -440,7 +444,10 @@ final class RelayStore {
     }
 
     func archiveRole(_ id: UUID) {
-        guard let project, let role = project.role(id), role.kind == .requirement || role.kind == .fixer else { return }
+        // 归档分支（Slack / Linear 的归档思路）：做完的分支先收起来，不用删掉
+        // 历史；主业务是项目的结构支柱，不能归档。正在执行或还有未完成交接
+        // 时不能归档，先把卡处理完。
+        guard let project, let role = project.role(id), role.kind != .business else { return }
         let unfinished: Set<CardStatus> = [.pending, .sending, .uncertain, .failed]
         if isRunning(id) || project.cards.contains(where: {
             ($0.source == id || $0.target == id) && unfinished.contains($0.status)

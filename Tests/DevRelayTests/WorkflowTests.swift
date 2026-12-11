@@ -7,6 +7,8 @@ struct WorkflowTests {
         let tests = Self()
         try await tests.routesApprovedTaskAndResult()
         try await tests.sendsRequirementToBusinessAndArchivesIt()
+        try tests.archiveRoleWorksForDeveloperAndBlocksBusiness()
+        try tests.gitBranchReadsHeadAndWorktreePointer()
         try await tests.requiresExplicitReviewAfterAnUncertainSend()
         try await tests.recoversUnfinishedCardWithoutSendingAgain()
         try await tests.usesTheEnabledModelCatalog()
@@ -135,7 +137,7 @@ struct WorkflowTests {
         try tests.attachmentSizeFormatsBytes()
         try tests.attachmentSizeDecodesFromOldData()
         try tests.attachmentDraftRecordsSize()
-        print("工作流、模型、项目设置、附件与 Markdown 130 项检查通过。")
+        print("工作流、模型、项目设置、附件与 Markdown 132 项检查通过。")
     }
 
     func routesApprovedTaskAndResult() async throws {
@@ -210,6 +212,55 @@ struct WorkflowTests {
         store.archiveRole(requirement.id)
         try check(store.role?.archived == true)
         try check(store.project?.cards.first?.detail == "已合并 PRD。")
+    }
+
+    func gitBranchReadsHeadAndWorktreePointer() throws {
+        // 项目 Git 分支：只读 .git/HEAD，不调 git 命令；worktree 的 .git 是
+        // 个写着 gitdir 的文本文件，要跟过去再读；HEAD 已分离时取短哈希；
+        // 不是仓库、内容读不懂时返回 nil、不显示。
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        try check(GitBranch.current(in: directory.path) == nil)
+        let dotGit = directory.appending(path: ".git")
+        try FileManager.default.createDirectory(at: dotGit, withIntermediateDirectories: true)
+        try "ref: refs/heads/feature/login\n".write(to: dotGit.appending(path: "HEAD"), atomically: true, encoding: .utf8)
+        try check(GitBranch.current(in: directory.path) == "feature/login")
+        try "abcdef1234567890abcdef1234567890abcdef12\n".write(to: dotGit.appending(path: "HEAD"), atomically: true, encoding: .utf8)
+        try check(GitBranch.current(in: directory.path) == "abcdef1")
+        try "hello\n".write(to: dotGit.appending(path: "HEAD"), atomically: true, encoding: .utf8)
+        try check(GitBranch.current(in: directory.path) == nil)
+        // worktree：.git 文件指到另一个目录的 gitdir。
+        try FileManager.default.removeItem(at: dotGit)
+        let gitDir = directory.appending(path: "real-git")
+        try FileManager.default.createDirectory(at: gitDir, withIntermediateDirectories: true)
+        try "ref: refs/heads/dev\n".write(to: gitDir.appending(path: "HEAD"), atomically: true, encoding: .utf8)
+        try "gitdir: \(gitDir.path)\n".write(to: dotGit, atomically: true, encoding: .utf8)
+        try check(GitBranch.current(in: directory.path) == "dev")
+    }
+
+    func archiveRoleWorksForDeveloperAndBlocksBusiness() throws {
+        // 归档分支不只限子需求/改 Bug：做完的开发分支也能收进“已归档”，
+        // 不用删掉历史；主业务不能归档；还有待确认卡时归档被拦住并报错。
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let storage = directory.appending(path: "local.json")
+        let store = RelayStore(dataURL: storage) { _, _, _, _, _ in AgentReply(text: "已核对。") }
+        store.addProject(name: "样本项目", directory: directory.path)
+        let business = try require(store.project?.business)
+        let developer = try require(store.project?.roles.first { $0.kind == .developer })
+        store.saveCard(RelayCard(source: business.id, target: developer.id, title: "落地登录", brief: "实现登录表单"))
+        store.archiveRole(developer.id)
+        try check(store.project?.role(developer.id)?.archived == false)
+        try check(store.errorMessage?.contains("待确认") == true)
+        store.errorMessage = nil
+        let card = try require(store.project?.cards.first)
+        store.cancelCard(card.id)
+        store.archiveRole(developer.id)
+        try check(store.project?.role(developer.id)?.archived == true)
+        store.restoreRole(developer.id)
+        try check(store.project?.role(developer.id)?.archived == false)
+        store.archiveRole(business.id)
+        try check(store.project?.business?.archived == false)
     }
 
     func requiresExplicitReviewAfterAnUncertainSend() async throws {
@@ -1901,6 +1952,8 @@ struct WorkflowTests {
         try check(items.contains { $0.keys == "⌘K" && $0.action.contains("切换") })
         try check(items.contains { $0.keys == "⌘." && $0.action.contains("停止") })
         try check(items.contains { $0.keys == "⌘⇧T" && $0.action.contains("待确认") })
+        try check(items.contains { $0.keys == "⌘N" && $0.action.contains("新建对话分支") })
+        try check(items.contains { $0.keys == "⇧⌘N" && $0.action.contains("新建项目") })
     }
 
     func projectAdjacentIndexWrapsAround() throws {

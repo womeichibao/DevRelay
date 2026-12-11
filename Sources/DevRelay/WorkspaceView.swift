@@ -37,11 +37,19 @@ struct WorkspaceView: View {
     @State private var confirmDeleteRole: UUID?
     // 复制工作目录路径后的“已复制”提示：两秒后恢复，避免一直停在已复制上。
     @State private var copiedDirectory = false
+    // 当前项目目录的 Git 分支：切项目或改目录时重新读 .git/HEAD，不是仓库就不显示。
+    @State private var gitBranch: String?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    var body: some View {
+    // body 链太长编译器类型推断超时（第十七轮新增的 onChange 后报
+    // unable to type-check in reasonable time）：把主内容抽成单独的
+    // workspaceContent，body 只留 sheet / onChange / alert 一层。
+    private var workspaceContent: some View {
         HStack(spacing: 0) {
             sidebar.frame(width: 224)
+                .task(id: store.project?.directory) {
+                    gitBranch = store.project.flatMap { GitBranch.current(in: $0.directory) }
+                }
             Divider()
             if let project = store.project {
                 ZStack {
@@ -82,6 +90,10 @@ struct WorkspaceView: View {
         // 应用不在前台时也不会漏掉要审的卡；总数变了就跟着更新。
         .onAppear { updateDockBadge() }
         .onChange(of: totalPending) { _, _ in updateDockBadge() }
+    }
+
+    var body: some View {
+        workspaceContent
         .sheet(item: $sheet) { action in
             switch action {
             case .project:
@@ -139,6 +151,18 @@ struct WorkspaceView: View {
             set: { store.showPendingOverview = $0 }
         )) {
             PendingOverviewSheet(store: store)
+        }
+        // 菜单里的“新建项目 / 新建分支”（⇧⌘N / ⌘N）：菜单在 App 层，表单在
+        // 工作台层，store 的标志位接一下，打开表单后清掉。
+        .onChange(of: store.showNewProject) { _, shown in
+            guard shown else { return }
+            store.showNewProject = false
+            sheet = .project
+        }
+        .onChange(of: store.showNewRole) { _, shown in
+            guard shown else { return }
+            store.showNewRole = false
+            sheet = .role
         }
         // 全局搜索跳到交接卡：搜索面板关掉后，再把卡片详情页弹出来；
         // 面板还开着时直接弹会被 SwiftUI 拦掉，所以等它关掉再弹。
@@ -242,6 +266,23 @@ struct WorkspaceView: View {
                             .foregroundStyle(RelayPalette.muted)
                             .lineLimit(1)
                             .padding(.horizontal, 11)
+                    }
+                    // 当前 Git 分支（VS Code / Xcode 状态栏的思路）：项目常指着一个
+                    // Git worktree，侧边栏直接写分支名，切项目就知道现在在哪个分支上；
+                    // 不是 Git 仓库时不显示。
+                    if let branch = gitBranch {
+                        HStack(spacing: 5) {
+                            Image(systemName: "arrow.triangle.branch")
+                                .font(.system(size: 10, weight: .semibold))
+                                .foregroundStyle(RelayPalette.muted)
+                                .accessibilityHidden(true)
+                            Text(branch)
+                                .font(.system(size: 11))
+                                .foregroundStyle(RelayPalette.muted)
+                                .lineLimit(1)
+                        }
+                        .padding(.horizontal, 11)
+                        .accessibilityLabel("当前 Git 分支 \(branch)")
                     }
                 }
             }
@@ -402,11 +443,26 @@ struct WorkspaceView: View {
 
     /// 项目菜单里的一行：当前项目打勾；最近区和全部列表共用。
     private func projectMenuButton(_ project: RelayProject) -> some View {
-        Button { store.selectProject(project.id) } label: {
-            if store.project?.id == project.id {
-                Label(project.name, systemImage: "checkmark")
-            } else {
-                Text(project.name)
+        // 每个项目待确认几张，菜单里直接写出来（侧边栏总览角标的思路）：
+        // 切项目之前就知道哪个项目有卡等着审，不用一个个点进去看。
+        let pending = PendingOverview.totalPending(in: [project])
+        return Button { store.selectProject(project.id) } label: {
+            HStack {
+                if store.project?.id == project.id {
+                    Label(project.name, systemImage: "checkmark")
+                } else {
+                    Text(project.name)
+                }
+                Spacer(minLength: 8)
+                if pending > 0 {
+                    Text("\(pending)")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(RelayPalette.paper)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(RelayPalette.accent, in: Capsule())
+                        .accessibilityLabel("\(pending) 张待确认交接")
+                }
             }
         }
     }
@@ -559,6 +615,12 @@ struct WorkspaceView: View {
         .buttonStyle(RelayRowStyle(selected: selected))
         .contextMenu {
             Button(role.pinned ? "取消置顶" : "置顶分支") { store.togglePin(role.id) }
+            // 归档分支：做完的开发/测试分支先收进“已归档”，不用删掉历史；
+            // 主业务不能归档，已归档的分支在这里不重复出现（对话头有“恢复分支”）。
+            if role.kind != .business && !role.archived {
+                Button("归档分支") { store.archiveRole(role.id) }
+                    .disabled(store.isRunning(role.id))
+            }
             // 复制分支：再开一条同配置的分支并行干活，不用重新填提供方、模型和提示词。
             if role.kind != .business {
                 Button("复制分支") { store.duplicateRole(role.id) }
