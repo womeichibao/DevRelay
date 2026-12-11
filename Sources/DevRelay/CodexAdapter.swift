@@ -1,0 +1,323 @@
+import Darwin
+import Foundation
+
+private typealias CodexObject = [String: Any]
+
+private struct CodexRejection: LocalizedError {
+    let method: String
+    let message: String
+
+    var errorDescription: String? { "Codex \(method) 失败。\(message)" }
+}
+
+private final class CodexConnection {
+    private let transport: any CodexTransport
+    private var nextID = 1
+
+    init(_ transport: any CodexTransport) throws {
+        self.transport = transport
+        _ = try request("initialize", [
+            "clientInfo": ["name": "devrelay", "version": "0.1.0"],
+            "capabilities": ["experimentalApi": true],
+        ], seconds: 5)
+        try send(["method": "initialized"], deadline: .now() + .seconds(5))
+    }
+
+    func request(
+        _ method: String,
+        _ params: CodexObject,
+        seconds: Int = 30,
+        onEvent: (CodexObject) -> Void = { _ in }
+    ) throws -> CodexObject {
+        let id = nextID
+        nextID += 1
+        let deadline = DispatchTime.now() + .seconds(seconds)
+        try send(["id": id, "method": method, "params": params], deadline: deadline)
+        while true {
+            let message = try nextMessage(deadline: deadline)
+            if message["method"] != nil {
+                onEvent(message)
+                continue
+            }
+            guard message["id"] as? Int == id else { continue }
+            if let error = message["error"] as? CodexObject {
+                throw CodexRejection(method: method, message: error["message"] as? String ?? "服务端拒绝了请求。")
+            }
+            guard let result = message["result"] as? CodexObject else {
+                throw RelayError("Codex 的 \(method) 响应缺少结果。")
+            }
+            return result
+        }
+    }
+
+    func nextMessage(deadline: DispatchTime) throws -> CodexObject {
+        let raw = try transport.receive(deadline: deadline)
+        guard let message = try JSONSerialization.jsonObject(with: raw) as? CodexObject else {
+            throw RelayError("Codex App Server 响应格式有误。")
+        }
+        if message["method"] != nil, let id = message["id"] {
+            try send([
+                "id": id, "error": ["code": -32601, "message": "DevRelay does not handle interactive requests."],
+            ], deadline: deadline)
+        }
+        return message
+    }
+
+    private func send(_ message: CodexObject, deadline: DispatchTime) throws {
+        try transport.send(JSONSerialization.data(withJSONObject: message), deadline: deadline)
+    }
+}
+
+enum CodexAdapter {
+    static func sessions(directory: String?) throws -> [SessionChoice] {
+        let connection = try connect(directory: directory)
+        var params: CodexObject = [
+            "limit": 80, "archived": false, "modelProviders": [],
+            "sourceKinds": ["cli", "vscode", "exec", "appServer"],
+        ]
+        if let directory {
+            let resolved = canonical(directory)
+            params["cwd"] = directory == resolved ? [resolved] : [directory, resolved]
+        }
+        let result = try connection.request("thread/list", params)
+        guard let rows = result["data"] as? [CodexObject] else {
+            throw RelayError("Codex 会话列表缺少数据。")
+        }
+        return rows.compactMap { session in
+            guard let id = session["id"] as? String, let cwd = session["cwd"] as? String else { return nil }
+            let name = (session["name"] as? String)?.trimmed
+            let preview = (session["preview"] as? String)?.trimmed
+            let suppliedTitle = [name, preview].compactMap { $0 }.first { !$0.isEmpty }
+            return SessionChoice(id: id, title: (suppliedTitle ?? "Codex 对话").capped(90), directory: cwd)
+        }
+    }
+
+    static func history(sessionID: String, directory: String) throws -> [RelayMessage] {
+        let connection = try connect(directory: directory)
+        let identity = try connection.request("thread/read", ["threadId": sessionID, "includeTurns": false])
+        _ = try boundThread(identity, id: sessionID, directory: canonical(directory))
+
+        let response = try connection.request("thread/turns/list", [
+            "threadId": sessionID, "limit": 35, "sortDirection": "desc", "itemsView": "full",
+        ])
+        guard let turns = response["data"] as? [CodexObject] else {
+            throw RelayError("Codex 会话历史缺少轮次数据。")
+        }
+        return turns.reversed().flatMap { turn in
+            (turn["items"] as? [CodexObject] ?? []).compactMap { item in
+                switch item["type"] as? String {
+                case "userMessage":
+                    let text = (item["content"] as? [CodexObject] ?? [])
+                        .filter { $0["type"] as? String == "text" }
+                        .compactMap { $0["text"] as? String }
+                        .joined(separator: "\n")
+                    return text.trimmed.isEmpty ? nil : RelayMessage(isUser: true, text: text)
+                case "agentMessage":
+                    guard let text = item["text"] as? String, !text.trimmed.isEmpty else { return nil }
+                    return RelayMessage(isUser: false, text: text)
+                default:
+                    return nil
+                }
+            }
+        }
+    }
+
+    static func run(role: RelayRole, directory: String, prompt: String, attachments: [RelayInputFile]) throws -> AgentReply {
+        let directory = canonical(directory)
+        var isDirectory: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: directory, isDirectory: &isDirectory), isDirectory.boolValue else {
+            throw RelayError("项目工作目录不存在，请在项目设置更新目录。")
+        }
+        var input: [CodexObject] = [["type": "text", "text": prompt, "text_elements": []]]
+        for file in attachments where file.attachment.isImage {
+            let image = try file.modelImage()
+            var path = file.url
+            if !image.isOriginal {
+                path = file.url.deletingLastPathComponent()
+                    .appending(path: ".rendered-\(file.attachment.id).\(image.fileExtension)")
+                try image.data.write(to: path, options: .atomic)
+            }
+            input.append(["type": "localImage", "path": path.path])
+        }
+
+        let connection = try connect(directory: directory)
+        let readOnly = role.kind == .tester && role.allowTestWorkspaceWrites != true
+        var options: CodexObject = ["cwd": directory, "sandbox": readOnly ? "read-only" : "workspace-write", "approvalPolicy": "never"]
+        let model = role.model.trimmed
+        if !model.isEmpty { options["model"] = model }
+
+        let threadResult: CodexObject
+        if let existingID = role.sessionID {
+            let read = try connection.request("thread/read", ["threadId": existingID, "includeTurns": false])
+            try validateExisting(read, id: existingID, directory: directory)
+            options["threadId"] = existingID
+            options["excludeTurns"] = true
+            threadResult = try connection.request("thread/resume", options)
+            try validateExisting(threadResult, id: existingID, directory: directory)
+        } else {
+            options["ephemeral"] = false
+            threadResult = try connection.request("thread/start", options)
+        }
+        guard let thread = threadResult["thread"] as? CodexObject,
+              let threadID = thread["id"] as? String, !threadID.isEmpty
+        else { throw RelayError("Codex App Server 没有返回会话 ID。") }
+        if thread["canAcceptDirectInput"] as? Bool == false {
+            throw RelayError("此 Codex 会话目前无法接收派单。")
+        }
+
+        var sandbox: CodexObject = ["type": readOnly ? "readOnly" : "workspaceWrite", "networkAccess": false]
+        if !readOnly { sandbox["writableRoots"] = [directory] }
+        var params: CodexObject = [
+            "threadId": threadID,
+            "cwd": directory,
+            "input": input,
+            "sandboxPolicy": sandbox,
+            "approvalPolicy": "never",
+        ]
+        if !model.isEmpty { params["model"] = model }
+
+        var earlyEvents: [CodexObject] = []
+        let started: CodexObject
+        do {
+            started = try connection.request("turn/start", params) { event in
+                if let details = event["params"] as? CodexObject,
+                   details["threadId"] as? String == threadID,
+                   let method = event["method"] as? String,
+                   method == "turn/completed" || method == "item/completed"
+                { earlyEvents.append(event) }
+            }
+        } catch let rejection as CodexRejection {
+            throw RelayError(rejection.localizedDescription)
+        } catch {
+            throw PartiallySent(message: "未收到 Codex 的轮次回执。请在会话历史中核对。\(error.localizedDescription)", sessionID: threadID)
+        }
+
+        guard let turn = started["turn"] as? CodexObject, let turnID = turn["id"] as? String else {
+            throw PartiallySent(message: "Codex 轮次已接收，回执缺少轮次 ID。请在会话历史中核对。", sessionID: threadID)
+        }
+        var delivery = CodexDelivery(threadID: threadID, turnID: turnID)
+        for event in earlyEvents { delivery.consume(event) }
+        if let status = turn["status"] as? String, status != "inProgress" {
+            delivery.completed = turn
+        }
+
+        do {
+            let deadline = DispatchTime.now() + .seconds(30 * 60)
+            while delivery.completed == nil {
+                delivery.consume(try connection.nextMessage(deadline: deadline))
+            }
+        } catch {
+            throw PartiallySent(message: "Codex 已接收任务，暂未取得执行结果。请在会话历史中核对。\(error.localizedDescription)", sessionID: threadID)
+        }
+
+        guard let finished = delivery.completed, finished["status"] as? String == "completed" else {
+            let detail = (delivery.completed?["error"] as? CodexObject)?["message"] as? String
+            throw PartiallySent(message: detail.map { "Codex 轮次未完成。\($0)" } ?? "Codex 轮次已中止。请在会话历史中核对。", sessionID: threadID)
+        }
+
+        var text = delivery.result(items: finished["items"] as? [CodexObject] ?? [])
+        if text.isEmpty, let page = try? connection.request("thread/turns/list", [
+            "threadId": threadID, "limit": 10, "sortDirection": "desc", "itemsView": "full",
+        ]), let turns = page["data"] as? [CodexObject],
+           let persisted = turns.first(where: { $0["id"] as? String == turnID })
+        {
+            text = delivery.result(items: persisted["items"] as? [CodexObject] ?? [])
+        }
+        guard !text.isEmpty else {
+            throw PartiallySent(message: "Codex 轮次已完成，未返回可交接的文本结果。请在会话历史中核对。", sessionID: threadID)
+        }
+        return AgentReply(text: text, sessionID: threadID)
+    }
+
+    private static func connect(directory: String?) throws -> CodexConnection {
+        let environment = ProcessInfo.processInfo.environment
+        if let configured = environment["DEVRELAY_CODEX_SOCKET"], !configured.isEmpty {
+            return try connectSocket(path: configured)
+        }
+        let codexHome = environment["CODEX_HOME"]
+            ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".codex").path
+        let daemon = URL(fileURLWithPath: codexHome)
+            .appendingPathComponent("app-server-control/app-server-control.sock").path
+        if FileManager.default.fileExists(atPath: daemon),
+           let connection = try? connectSocket(path: daemon)
+        {
+            return connection
+        }
+        let command = try LaunchSupport.command(.codex)
+        let workingDirectory = directory.flatMap { path -> String? in
+            var isDirectory: ObjCBool = false
+            return FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory) && isDirectory.boolValue
+                ? path : nil
+        }
+        return try CodexConnection(CodexPipeTransport(command: command, directory: workingDirectory))
+    }
+
+    private static func connectSocket(path: String) throws -> CodexConnection {
+        try CodexConnection(CodexSocketTransport(path: path, deadline: .now() + .seconds(3)))
+    }
+
+    private static func canonical(_ path: String) -> String {
+        guard let resolved = realpath(path, nil) else {
+            return URL(fileURLWithPath: path, isDirectory: true).standardizedFileURL.path
+        }
+        defer { free(resolved) }
+        return String(cString: resolved)
+    }
+
+    private static func boundThread(_ response: CodexObject, id: String, directory: String) throws -> CodexObject {
+        guard let thread = response["thread"] as? CodexObject, thread["id"] as? String == id else {
+            throw RelayError("Codex 返回的会话 ID 与绑定不一致。")
+        }
+        guard let cwd = thread["cwd"] as? String, canonical(cwd) == directory else {
+            let cwd = thread["cwd"] as? String ?? "未知"
+            throw RelayError("Codex 会话属于其他目录。请在分支设置重新绑定当前项目下的会话。原会话目录：\(cwd)")
+        }
+        return thread
+    }
+
+    private static func validateExisting(_ response: CodexObject, id: String, directory: String) throws {
+        let thread = try boundThread(response, id: id, directory: directory)
+        if (thread["status"] as? CodexObject)?["type"] as? String == "active" {
+            throw RelayError("Codex 会话正在执行其他轮次。请等当前轮次完成后再发送。")
+        }
+    }
+}
+
+private struct CodexDelivery {
+    let threadID: String
+    let turnID: String
+    var completed: CodexObject?
+    private var items: [CodexObject] = []
+
+    init(threadID: String, turnID: String) {
+        self.threadID = threadID
+        self.turnID = turnID
+    }
+
+    mutating func consume(_ event: CodexObject) {
+        guard let params = event["params"] as? CodexObject, params["threadId"] as? String == threadID else { return }
+        switch event["method"] as? String {
+        case "item/completed" where params["turnId"] as? String == turnID:
+            if let item = params["item"] as? CodexObject, item["type"] as? String == "agentMessage" { items.append(item) }
+        case "turn/completed":
+            if let turn = params["turn"] as? CodexObject, turn["id"] as? String == turnID { completed = turn }
+        default:
+            break
+        }
+    }
+
+    func result(items finalItems: [CodexObject]) -> String {
+        var messages: [CodexObject] = []
+        var seen: Set<String> = []
+        for item in finalItems + items where item["type"] as? String == "agentMessage" {
+            if let id = item["id"] as? String, !seen.insert(id).inserted { continue }
+            messages.append(item)
+        }
+        let finalMessages = messages.filter {
+            let phase = $0["phase"] as? String
+            return phase == "final_answer" || phase == "finalAnswer"
+        }
+        let selected = finalMessages.isEmpty ? messages.filter { $0["phase"] as? String != "commentary" } : finalMessages
+        return selected.compactMap { ($0["text"] as? String)?.trimmed }.filter { !$0.isEmpty }.joined(separator: "\n\n")
+    }
+}

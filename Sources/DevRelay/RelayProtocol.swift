@@ -1,0 +1,98 @@
+import Foundation
+
+private struct TaskProposal: Decodable {
+    var target: String
+    var title: String
+    var brief: String
+    var acceptance: String?
+}
+
+enum RelayProtocol {
+    static func prompt(for role: RelayRole, project: RelayProject, message: String, attachmentNotes: String = "") -> String {
+        let recipients = project.roles.filter { !$0.archived && $0.id != role.id }
+        let directory = role.provider == .compatible ? "" : "\n工作目录：\(project.directory)"
+        let roleList = recipients.map { "- \($0.id.uuidString)：\($0.name)" }.joined(separator: "\n")
+        let taskRules: String
+        if role.kind == .business || role.kind == .requirement {
+            taskRules = """
+            只有当下面的请求明确要求交接，且已有足够信息时，才生成待审批任务卡。
+            将 JSON 数组放在回复末尾的 <relay_tasks> 和 </relay_tasks> 之间，每项含 target、title、brief、acceptance，直接填写合法 JSON。
+            target 使用下面列表中的 UUID。任务卡由用户审核后发送。brief 写成接收方可直接执行的完整口令。
+            \(role.kind == .requirement ? "子需求的正式交接目标为主业务，交付内容须包含子 PRD 路径或完整需求内容。" : "")
+            可用接收方
+            \(roleList)
+            """
+        } else {
+            taskRules = "执行结束后输出可交接的结果小结，包含实际结果、执行过的验证和仍需处理的事项。"
+        }
+        return """
+        [DevRelay 角色]
+        项目：\(project.name)
+        当前角色：\(role.name)\(directory)
+        角色指令
+        \(role.instructions)
+
+        工作区约定
+        \(RolePrompts.workspace)
+
+        \(taskRules)\(attachmentNotes)
+
+        [本轮请求]
+        \(message)
+        """
+    }
+
+    static func delivery(_ card: RelayCard, project: RelayProject, nickname: String) -> String {
+        let source = project.role(card.source)?.name ?? "项目成员"
+        let heading = switch card.kind {
+        case .task: "已确认的任务"
+        case .result: "已确认的任务回传"
+        case .requirements: "已确认的子需求交接"
+        }
+        let expectation = card.acceptance.isEmpty ? "" : "\n\n验收条件\n\(card.acceptance)"
+        let instruction = switch card.kind {
+        case .task: "请按任务执行并返回结果小结。"
+        case .result: "请核对结果。需要继续派单时生成新的待审批任务卡。"
+        case .requirements: "请核对子 PRD 与主 PRD，合并已确认内容并说明合并结果及待决事项。"
+        }
+        return """
+        \(heading)
+        来源：\(source)
+        接收：\(nickname)
+        主题：\(card.title)
+
+        \(card.brief)\(expectation)
+
+        \(instruction)
+        """
+    }
+
+    static func decode(_ reply: String, from source: RelayRole, in project: RelayProject) -> (String, [RelayCard]) {
+        guard source.kind == .business || source.kind == .requirement,
+              let start = reply.range(of: "<relay_tasks>", options: .backwards),
+              let end = reply.range(of: "</relay_tasks>", range: start.upperBound..<reply.endIndex),
+              reply[end.upperBound...].trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              let proposals = try? JSONDecoder().decode(
+                  [TaskProposal].self, from: Data(reply[start.upperBound..<end.lowerBound].utf8)
+              ), !proposals.isEmpty, proposals.count <= 8
+        else { return (reply, []) }
+
+        var cards: [RelayCard] = []
+        for proposal in proposals {
+            guard let destination = UUID(uuidString: proposal.target),
+                  destination != source.id,
+                  let role = project.role(destination), !role.archived,
+                  source.kind != .requirement || role.kind == .business,
+                  !proposal.title.trimmed.isEmpty, !proposal.brief.trimmed.isEmpty
+            else { return (reply, []) }
+            cards.append(RelayCard(
+                source: source.id, target: destination,
+                title: proposal.title.trimmed, brief: proposal.brief.trimmed,
+                acceptance: proposal.acceptance?.trimmed ?? "",
+                kind: source.kind == .requirement ? .requirements : .task
+            ))
+        }
+        let body = reply[..<start.lowerBound].trimmingCharacters(in: .whitespacesAndNewlines)
+        return (body.isEmpty ? "已生成 \(cards.count) 张待确认任务卡。" : body, cards)
+    }
+}

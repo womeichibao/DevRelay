@@ -1,0 +1,487 @@
+import Foundation
+
+@main
+@MainActor
+struct WorkflowTests {
+    static func main() async throws {
+        let tests = Self()
+        try await tests.routesApprovedTaskAndResult()
+        try await tests.sendsRequirementToBusinessAndArchivesIt()
+        try await tests.requiresExplicitReviewAfterAnUncertainSend()
+        try await tests.recoversUnfinishedCardWithoutSendingAgain()
+        try await tests.usesTheEnabledModelCatalog()
+        try tests.migratesExistingModelsAndRolePrompts()
+        try await tests.mentionsCreateCardsBeforeSending()
+        try await tests.usesTheProjectDirectoryAndQuickModel()
+        try await tests.sendsAttachmentFromItsLocalSnapshot()
+        try await tests.attachesFilesToAMentionUntilApproval()
+        try tests.rendersMarkdownFromConversationHistory()
+        print("工作流、模型、项目设置、附件与 Markdown 11 项检查通过。")
+    }
+
+    func routesApprovedTaskAndResult() async throws {
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let storage = directory.appending(path: "local.json")
+        let calls = Calls()
+        let store = RelayStore(dataURL: storage) { role, _, prompt, _ in
+            await calls.record(role.kind, prompt)
+            if role.kind == .business && prompt.contains("分派开发") {
+                let id = try require(prompt.split(separator: "\n")
+                    .first { $0.hasSuffix("：开发") }?.split(separator: " ").last?.split(separator: "：").first)
+                return AgentReply(text: """
+                    开发任务已拟好。
+                    <relay_tasks>
+                    [{"target":"\(id)","title":"落地登录","brief":"实现登录表单","acceptance":"支持键盘提交"}]
+                    </relay_tasks>
+                    """)
+            }
+            return AgentReply(text: role.kind == .developer ? "已实现，交互检查通过。" : "已核对。")
+        }
+
+        store.addProject(name: "样本项目", directory: directory.path)
+        store.send("分派开发")
+        try await waitForTurns(store)
+        let task = try require(store.project?.cards.first)
+        try check(task.status == .pending)
+        try check(await calls.kinds == [.business])
+
+        store.confirmCard(task.id)
+        store.confirmCard(task.id)
+        try await waitForTurns(store)
+        try check(store.project?.cards.first?.status == .sent)
+        let result = try require(store.project?.cards.last)
+        try check(result.kind == .result)
+        try check(result.status == .pending)
+        try check(result.brief == "已实现，交互检查通过。")
+        try check(await calls.kinds == [.business, .developer])
+
+        store.confirmCard(result.id)
+        try await waitForTurns(store)
+        try check(store.project?.cards.first?.status == .returned)
+        try check(store.project?.cards.last?.status == .sent)
+        try check(await calls.kinds == [.business, .developer, .business])
+
+        let reopened = RelayStore(dataURL: storage)
+        try check(reopened.project?.cards.first?.status == .returned)
+    }
+
+    func sendsRequirementToBusinessAndArchivesIt() async throws {
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let calls = Calls()
+        let store = RelayStore(dataURL: directory.appending(path: "local.json")) { role, _, prompt, _ in
+            await calls.record(role.kind, prompt)
+            return AgentReply(text: "已合并 PRD。")
+        }
+        store.addProject(name: "样本项目", directory: directory.path)
+        store.addRole(kind: .requirement, name: "登录改造")
+        let requirement = try require(store.role)
+        let business = try require(store.project?.business)
+        let developer = try require(store.project?.roles.first { $0.kind == .developer })
+        store.saveCard(RelayCard(source: requirement.id, target: developer.id, title: "合并需求", brief: "docs/login.md", kind: .requirements))
+        try check(store.project?.cards.isEmpty == true)
+        store.saveCard(RelayCard(source: requirement.id, target: business.id, title: "合并需求", brief: "docs/login.md", kind: .requirements))
+        let card = try require(store.project?.cards.first)
+        try check(await calls.kinds.isEmpty)
+        store.confirmCard(card.id)
+        try await waitForTurns(store)
+        try check(store.project?.cards.first?.status == .returned)
+        try check(await calls.kinds == [.business])
+        store.archiveRole(requirement.id)
+        try check(store.role?.archived == true)
+        try check(store.project?.cards.first?.detail == "已合并 PRD。")
+    }
+
+    func requiresExplicitReviewAfterAnUncertainSend() async throws {
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let calls = Calls()
+        let store = RelayStore(dataURL: directory.appending(path: "local.json")) { role, _, prompt, _ in
+            await calls.record(role.kind, prompt)
+            throw PartiallySent(message: "连接在确认前中断", sessionID: "native-session")
+        }
+        store.addProject(name: "样本项目", directory: directory.path)
+        let project = try require(store.project)
+        let source = try require(project.business)
+        let developer = try require(project.roles.first { $0.kind == .developer })
+        store.saveCard(RelayCard(source: source.id, target: developer.id, title: "开发", brief: "执行开发任务"))
+        let card = try require(store.project?.cards.first)
+        store.confirmCard(card.id)
+        try await waitForTurns(store)
+        try check(store.project?.cards.first?.status == .uncertain)
+        try check(store.project?.role(developer.id)?.sessionID == "native-session")
+        store.confirmCard(card.id)
+        try check(await calls.kinds == [.developer])
+        store.resolveUncertainCard(card.id, delivered: false)
+        try check(store.project?.cards.first?.status == .pending)
+        try check(await calls.kinds == [.developer])
+    }
+
+    func recoversUnfinishedCardWithoutSendingAgain() async throws {
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let storage = directory.appending(path: "local.json")
+        var project = RelayProject(name: "样本项目", directory: directory.path)
+        let business = try require(project.business)
+        let developer = try require(project.roles.first { $0.kind == .developer })
+        let card = RelayCard(source: business.id, target: developer.id, title: "开发", brief: "执行开发任务", status: .sending)
+        project.cards = [card]
+        try JSONEncoder().encode(RelayData(projects: [project], lastProject: project.id)).write(to: storage)
+
+        let calls = Calls()
+        let reopened = RelayStore(dataURL: storage) { role, _, prompt, _ in
+            await calls.record(role.kind, prompt)
+            return AgentReply(text: "测试不应发送。")
+        }
+        try check(reopened.project?.cards.first?.status == .uncertain)
+        reopened.confirmCard(card.id)
+        try check(await calls.kinds.isEmpty)
+    }
+
+    func usesTheEnabledModelCatalog() async throws {
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let storage = directory.appending(path: "local.json")
+        let calls = ModelCalls()
+        let store = RelayStore(dataURL: storage) { role, _, prompt, _ in
+            await calls.record(role, prompt: prompt)
+            return AgentReply(text: "收到。")
+        }
+        var connection = ModelConnection(
+            name: "测试网关", endpoint: "http://127.0.0.1:8081/v1",
+            discoveredModels: ["model-a", "model-b", "model-c"], enabledModels: ["model-a", "model-b"]
+        )
+        try store.saveConnection(connection, key: "")
+        store.addProject(name: "样本项目", directory: directory.path)
+        var business = try require(store.role)
+        var developer = try require(store.project?.roles.first { $0.kind == .developer })
+        for var role in [business, developer] {
+            role.provider = .compatible
+            role.modelConnectionID = connection.id
+            role.model = role.kind == .business ? "model-a" : "model-b"
+            try check(store.saveRole(role))
+        }
+        business = try require(store.project?.role(business.id))
+        developer = try require(store.project?.role(developer.id))
+        store.send("梳理本期需求")
+        try await waitForTurns(store)
+        let request = try require(await calls.requests.first)
+        try check(request.role.model == "model-a")
+        try check(request.role.endpoint == connection.endpoint)
+        try check(request.role.modelConnectionID == connection.id)
+        try check(request.prompt.contains("只修改主 PRD 和业务文档"))
+        try check(request.prompt.contains(".devrelay/"))
+        try check(store.role?.endpoint.isEmpty == true)
+
+        let card = RelayCard(source: business.id, target: developer.id, title: "实现", brief: "实施已确认任务")
+        store.saveCard(card)
+        connection.enabledModels = ["model-a"]
+        try store.saveConnection(connection, key: "")
+        store.confirmCard(card.id)
+        try check(store.project?.cards.first?.status == .pending)
+        try check(store.errorMessage?.contains("已停用") == true)
+        try check(await calls.requests.count == 1)
+        store.errorMessage = nil
+        connection.enabledModels.append("model-b")
+        try store.saveConnection(connection, key: "")
+        store.confirmCard(card.id)
+        try await waitForTurns(store)
+        let delivery = try require(await calls.requests.last)
+        try check(delivery.role.model == "model-b")
+        try check(delivery.role.modelConnectionID == connection.id)
+        try check(delivery.prompt.contains("维护开发文档"))
+
+        let reopened = RelayStore(dataURL: storage)
+        try check(reopened.modelCatalog.connection(connection.id)?.enabledModels == ["model-a", "model-b"])
+        try check(reopened.project?.role(business.id)?.messages.count == 2)
+        try check(reopened.project?.role(developer.id)?.messages.count == 2)
+    }
+
+    func migratesExistingModelsAndRolePrompts() throws {
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let storage = directory.appending(path: "local.json")
+        var project = RelayProject(name: "旧项目", directory: directory.path)
+        var business = try require(project.business)
+        business.instructions = RoleKind.business.legacyInstructions
+        business.provider = .compatible
+        business.endpoint = "http://localhost:8080/v1"
+        business.model = "legacy-model"
+        business.messages = [RelayMessage(isUser: true, text: "保留当前对话")]
+        business.conversationArchives = ["compatible:\(business.endpoint)|older-model": [
+            RelayMessage(isUser: false, text: "保留旧对话")
+        ]]
+        var developer = try require(project.roles.first { $0.kind == .developer })
+        developer.instructions = "项目自定义开发规范"
+        developer.model = "native-model"
+        project.roles = [business, developer]
+        try JSONEncoder().encode(RelayData(projects: [project], lastProject: project.id)).write(to: storage)
+
+        let store = RelayStore(dataURL: storage)
+        let migrated = try require(store.project?.business)
+        var connection = try require(store.modelCatalog.connection(migrated.modelConnectionID))
+        try check(connection.id == business.id)
+        try check(connection.endpoint == business.endpoint)
+        try check(connection.enabledModels == ["legacy-model"])
+        try check(migrated.instructions == RoleKind.business.instructions)
+        try check(migrated.messages.first?.text == "保留当前对话")
+        try check(store.project?.role(developer.id)?.instructions == developer.instructions)
+        try check(store.modelCatalog.models(for: .codex) == ["native-model"])
+
+        connection.enabledModels.append("older-model")
+        try store.saveConnection(connection, key: "")
+        var role = migrated
+        role.model = "older-model"
+        try check(store.saveRole(role))
+        try check(store.role?.messages.first?.text == "保留旧对话")
+        role.model = "legacy-model"
+        try check(store.saveRole(role))
+        try check(store.role?.messages.first?.text == "保留当前对话")
+    }
+
+    func mentionsCreateCardsBeforeSending() async throws {
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let storage = directory.appending(path: "local.json")
+        let calls = Calls()
+        let store = RelayStore(dataURL: storage) { role, _, prompt, _ in
+            await calls.record(role.kind, prompt)
+            return AgentReply(text: "已核对。")
+        }
+        store.addProject(name: "示例", directory: directory.path)
+        let source = try require(store.role)
+        store.addRole(kind: .fixer, name: "改 Bug")
+        store.selectRole(source.id)
+        let project = try require(store.project)
+        let recipients = ConversationMentions.eligible(in: project, excluding: source.id)
+        let partial = "🧪请 @改 B"
+        let query = try require(ConversationMentions.query(
+            in: partial, at: NSRange(location: partial.utf16.count, length: 0), recipients: recipients
+        ))
+        try check(query.recipients.map(\.name) == ["改 Bug"])
+        try check(query.range.location == "🧪请 ".utf16.count)
+        try check(ConversationMentions.handoff(in: "team@开发.example", recipients: recipients).targetIDs.isEmpty)
+        try check(!store.send("@开发"))
+        try check(store.project?.cards.isEmpty == true)
+        store.errorMessage = nil
+
+        try check(store.send("@改 Bug @测试 @测试：核对退款规则"))
+        let cards = try require(store.project?.cards)
+        try check(cards.count == 2)
+        try check(cards.allSatisfy { $0.source == source.id && $0.status == .pending && $0.brief == "核对退款规则" })
+        try check(store.role?.messages.last?.handoffCardIDs == cards.map(\.id))
+        try check(await calls.kinds.isEmpty)
+
+        try store.saveNativeModels(["native-model"], for: .codex)
+        store.switchModel(ModelSelection(model: "native-model"), for: source.id)
+        try check(store.role?.messages.last?.handoffCardIDs == cards.map(\.id))
+        let reopened = RelayStore(dataURL: storage) { role, _, prompt, _ in
+            await calls.record(role.kind, prompt)
+            return AgentReply(text: "已核对。")
+        }
+        reopened.confirmCard(cards[0].id)
+        try await waitForTurns(reopened)
+        try check(await calls.kinds == [.fixer])
+        try check(reopened.project?.cards.first?.status == .sent)
+    }
+
+    func usesTheProjectDirectoryAndQuickModel() async throws {
+        let directory = try fixture()
+        let nextDirectory = directory.appending(path: "next")
+        try FileManager.default.createDirectory(at: nextDirectory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let file = directory.appending(path: "local.json")
+        let initial = RelayStore(dataURL: file)
+        initial.addProject(name: "项目", directory: directory.path)
+        let project = try require(initial.project)
+        var legacy = try require(JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any])
+        var projects = try require(legacy["projects"] as? [[String: Any]])
+        var roles = try require(projects[0]["roles"] as? [[String: Any]])
+        roles[0]["workspace"] = "/legacy/role-only-directory"
+        projects[0]["roles"] = roles
+        legacy["projects"] = projects
+        try JSONSerialization.data(withJSONObject: legacy).write(to: file)
+
+        let calls = ModelCalls()
+        let store = RelayStore(dataURL: file) { role, cwd, prompt, _ in
+            await calls.record(role, directory: cwd, prompt: prompt)
+            return AgentReply(text: "已核对。")
+        }
+        let source = try require(store.role)
+        try store.saveNativeModels(["second-model"], for: .codex)
+        store.switchModel(ModelSelection(model: "second-model"), for: source.id)
+        try check(store.role?.model == "second-model")
+        try check(store.send("核对原目录"))
+        try await waitForTurns(store)
+        try check(await calls.requests.first?.directory == project.directory)
+        try check(store.saveProject(project.id, name: project.name, directory: nextDirectory.path))
+        try check(store.send("核对新目录"))
+        try await waitForTurns(store)
+        let request = try require(await calls.requests.last)
+        try check(request.directory == nextDirectory.resolvingSymlinksInPath().path)
+        try check(request.role.model == "second-model")
+        try check(request.prompt.contains("工作目录：\(request.directory)"))
+        try check(store.role?.messages.count == 4)
+    }
+
+    func sendsAttachmentFromItsLocalSnapshot() async throws {
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let file = directory.appending(path: "workspace.json")
+        let original = directory.appending(path: "退款规则.txt")
+        try Data("结账后十分钟内可取消".utf8).write(to: original)
+        let calls = AttachmentCalls()
+        let store = RelayStore(dataURL: file) { _, _, prompt, files in
+            try await calls.record(prompt, files: files)
+            if await calls.requests.count == 1 { throw RelayError("接入暂时失败。") }
+            return AgentReply(text: "已读取退款规则。")
+        }
+        store.addProject(name: "附件样本", directory: directory.path)
+        let role = try require(store.role)
+        try store.addAttachment(to: role.id) { try AttachmentDraft(file: original) }
+        try FileManager.default.removeItem(at: original)
+        try check(store.send(""))
+        try await waitForTurns(store)
+        try check(store.attachmentDrafts[role.id]?.count == 1)
+        try check(store.role?.messages.isEmpty == true)
+
+        try check(store.send(""))
+        try await waitForTurns(store)
+        let request = try require(await calls.requests.last)
+        try check(request.prompt.contains("请查看附件。") && request.prompt.contains("退款规则.txt"))
+        try check(request.contents == ["结账后十分钟内可取消"])
+        try check(store.attachmentDrafts[role.id]?.isEmpty == true)
+
+        let reopened = RelayStore(dataURL: file)
+        let attachment = try require(reopened.role?.messages.first?.attachments?.first)
+        let saved = try require(reopened.attachmentURL(attachment))
+        try check(try String(contentsOf: saved, encoding: .utf8) == request.contents.first)
+    }
+
+    func attachesFilesToAMentionUntilApproval() async throws {
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let file = directory.appending(path: "workspace.json")
+        let store = RelayStore(dataURL: file) { _, _, _, _ in
+            throw RelayError("确认前不应发送。")
+        }
+        store.addProject(name: "交接附件样本", directory: directory.path)
+        let role = try require(store.role)
+        try store.addAttachment(to: role.id) { try AttachmentDraft(name: "验收.md", data: Data("验收条件".utf8)) }
+        try check(store.send("@开发 @测试"))
+        let cards = try require(store.project?.cards)
+        try check(cards.count == 2 && cards.allSatisfy { $0.status == .pending && $0.attachments?.count == 1 })
+        try check(store.role?.messages.last?.attachments?.first?.name == "验收.md")
+
+        let calls = AttachmentCalls()
+        let reopened = RelayStore(dataURL: file) { _, _, prompt, files in
+            try await calls.record(prompt, files: files)
+            return AgentReply(text: "附件确认有效。")
+        }
+        try check(await calls.requests.isEmpty)
+        reopened.confirmCard(cards[0].id)
+        try await waitForTurns(reopened)
+        try check(await calls.requests.first?.contents == ["验收条件"])
+        try check(reopened.project?.role(cards[0].target)?.messages.first?.attachments?.first?.name == "验收.md")
+        try check(reopened.project?.cards.dropFirst().first?.status == .pending)
+    }
+
+    func rendersMarkdownFromConversationHistory() throws {
+        let source = """
+        # 验收记录
+
+        第一行
+        第二行含 **重点** 和 [参考](https://example.com)。
+
+        3. 运行测试
+           - [x] 登录
+           - [ ] 退款
+
+        > 查看运行记录
+
+        ```swift
+        print("完成")
+        ```
+
+        | 分支 | 结果 |
+        | :--- | ---: |
+        | 测试 | `42` |
+        """
+        let message = RelayMessage(isUser: false, text: source)
+        let saved = try JSONEncoder().encode(message)
+        let restored = try JSONDecoder().decode(RelayMessage.self, from: saved)
+        let blocks = MessageMarkdown.parse(restored.text)
+        try check(blocks.count == 6)
+        try check(blocks[0].kind == .header(level: 1) && String(blocks[0].text.characters) == "验收记录")
+        try check(String(blocks[1].text.characters).hasPrefix("第一行\n第二行"))
+        try check(blocks[1].text.runs.contains { $0.inlinePresentationIntent?.contains(.stronglyEmphasized) == true })
+        try check(blocks[1].text.runs.contains { $0.link?.host == "example.com" })
+        let firstItem = try require(blocks[2].children.first)
+        try check(firstItem.kind == .listItem(ordinal: 3))
+        try check(firstItem.children.last?.children.map(\.taskCompleted) == [true, false])
+        try check(blocks[3].kind == .blockQuote)
+        try check(blocks[4].kind == .codeBlock(languageHint: "swift"))
+        try check(String(blocks[4].text.characters) == "print(\"完成\")\n")
+        try check(blocks[5].children.map { $0.children.count } == [2, 2])
+        try check(MessageMarkdown.webLink(URL(string: "file:///tmp/附件")!) == nil)
+    }
+
+    private func fixture() throws -> URL {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "devrelay-test-" + UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        return folder
+    }
+
+    private func waitForTurns(_ store: RelayStore) async throws {
+        for _ in 0..<200 {
+            if store.project?.roles.contains(where: { store.isRunning($0.id) }) == false { return }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        throw RelayError("等待测试轮次完成超时。")
+    }
+}
+
+private actor AttachmentCalls {
+    struct Request: Sendable {
+        let prompt: String
+        let contents: [String]
+    }
+
+    private(set) var requests: [Request] = []
+
+    func record(_ prompt: String, files: [RelayInputFile]) throws {
+        requests.append(Request(prompt: prompt, contents: try files.map { try $0.text() }))
+    }
+}
+
+private actor ModelCalls {
+    struct Request: Sendable {
+        let role: RelayRole
+        let directory: String
+        let prompt: String
+    }
+
+    private(set) var requests: [Request] = []
+
+    func record(_ role: RelayRole, directory: String = "", prompt: String) {
+        requests.append(Request(role: role, directory: directory, prompt: prompt))
+    }
+}
+
+private actor Calls {
+    private(set) var kinds: [RoleKind] = []
+
+    func record(_ kind: RoleKind, _ prompt: String) {
+        if !prompt.isEmpty { kinds.append(kind) }
+    }
+}
+
+private func require<T>(_ value: T?, line: Int = #line) throws -> T {
+    guard let value else { throw RelayError("第 \(line) 行缺少预期数据。") }
+    return value
+}
+
+private func check(_ condition: Bool, line: Int = #line) throws {
+    guard condition else { throw RelayError("第 \(line) 行检查失败。") }
+}

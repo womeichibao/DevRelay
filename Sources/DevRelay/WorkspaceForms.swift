@@ -1,0 +1,803 @@
+import SwiftUI
+import UniformTypeIdentifiers
+
+struct DialogFrame<Content: View, Actions: View>: View {
+    let title: String
+    let symbol: String
+    let width: CGFloat
+    @ViewBuilder let content: () -> Content
+    @ViewBuilder let actions: () -> Actions
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 14) {
+                Image(systemName: symbol)
+                    .font(.system(size: 17, weight: .semibold))
+                    .foregroundStyle(RelayPalette.accent)
+                    .frame(width: 43, height: 43)
+                    .relayGlass(in: RoundedRectangle(cornerRadius: 14))
+                    .accessibilityHidden(true)
+                Text(title)
+                    .font(.system(size: 25, weight: .semibold))
+                    .tracking(-0.65)
+                    .accessibilityAddTraits(.isHeader)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 24)
+            .padding(.vertical, 19)
+            .background {
+                LinearGradient(
+                    colors: [RelayPalette.accent.opacity(0.10), .clear],
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
+                )
+            }
+            Rectangle()
+                .fill(RelayPalette.line)
+                .frame(height: 1)
+            content()
+            Rectangle()
+                .fill(RelayPalette.line)
+                .frame(height: 1)
+            HStack(spacing: 9, content: actions)
+                .frame(maxWidth: .infinity, alignment: .trailing)
+                .padding(.horizontal, 24)
+                .padding(.vertical, 14)
+                .background(RelayPalette.paper.opacity(0.48))
+        }
+        .frame(width: width)
+        .foregroundStyle(RelayPalette.ink)
+        .background(RelayPalette.pane)
+        .tint(RelayPalette.accent)
+    }
+}
+
+extension View {
+    func relayInput() -> some View {
+        modifier(RelayInputChrome())
+    }
+}
+
+private struct RelayInputChrome: ViewModifier {
+    @FocusState private var focused: Bool
+
+    func body(content: Content) -> some View {
+        content
+            .textFieldStyle(.plain)
+            .font(.system(size: 13))
+            .focused($focused)
+            .padding(.horizontal, 11)
+            .padding(.vertical, 9)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(RelayPalette.paper.opacity(0.62), in: RoundedRectangle(cornerRadius: 9))
+            .overlay {
+                RoundedRectangle(cornerRadius: 9)
+                    .strokeBorder(focused ? RelayPalette.accent : RelayPalette.line)
+                    .allowsHitTesting(false)
+            }
+    }
+}
+
+struct FormLabel: View {
+    let title: String
+
+    init(_ title: String) { self.title = title }
+
+    var body: some View {
+        Text(title)
+            .font(.system(size: 12, weight: .semibold))
+            .foregroundStyle(RelayPalette.muted)
+            .accessibilityAddTraits(.isHeader)
+    }
+}
+
+struct ProjectSettingsSheet: View {
+    let store: RelayStore
+    let project: RelayProject?
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var name: String
+    @State private var directory: String
+    @State private var choosingFolder = false
+    @State private var error: String?
+
+    init(store: RelayStore, project: RelayProject? = nil) {
+        self.store = store
+        self.project = project
+        _name = State(initialValue: project?.name ?? "")
+        _directory = State(initialValue: project?.directory ?? "")
+    }
+
+    var body: some View {
+        DialogFrame(title: project == nil ? "添加项目" : "项目设置", symbol: "folder", width: 490) {
+            VStack(alignment: .leading, spacing: 14) {
+                FormLabel("工作目录")
+                HStack {
+                    TextField("输入目录路径或选择文件夹", text: $directory)
+                        .relayInput()
+                        .accessibilityLabel("工作目录")
+                    Button("选择…") { choosingFolder = true }
+                        .relayAction()
+                }
+                if project != nil {
+                    Text("项目中的会话共用此目录。更换后，可在分支设置绑定新目录下的已有会话。")
+                        .font(.caption)
+                        .foregroundStyle(RelayPalette.muted)
+                }
+
+                FormLabel("项目名称")
+                TextField("留空时使用目录名称", text: $name)
+                    .relayInput()
+                    .accessibilityLabel("项目名称")
+                if let error { Text(error).font(.caption).foregroundStyle(RelayPalette.warning) }
+            }
+            .padding(24)
+        } actions: {
+            Button("取消") { dismiss() }.relayAction().keyboardShortcut(.cancelAction)
+            Button(project == nil ? "添加" : "保存") {
+                let fullDirectory = (directory.trimmed as NSString).expandingTildeInPath
+                if let project {
+                    _ = store.saveProject(project.id, name: name, directory: fullDirectory)
+                } else {
+                    store.addProject(name: name, directory: fullDirectory)
+                }
+                if let storeError = store.errorMessage {
+                    error = storeError
+                    store.errorMessage = nil
+                } else {
+                    dismiss()
+                }
+            }
+            .relayAction(prominent: true)
+            .keyboardShortcut(.defaultAction)
+            .disabled(directory.trimmed.isEmpty)
+        }
+        .fileImporter(isPresented: $choosingFolder, allowedContentTypes: [.folder]) { result in
+            do {
+                let url = try result.get()
+                directory = url.path
+                if name.trimmed.isEmpty { name = url.lastPathComponent }
+            } catch {
+                self.error = error.localizedDescription
+            }
+        }
+    }
+}
+
+struct CreateRoleSheet: View {
+    let store: RelayStore
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var kind: RoleKind = .requirement
+    @State private var name = ""
+    @State private var error: String?
+
+    var body: some View {
+        DialogFrame(title: "新建对话分支", symbol: "arrow.triangle.branch", width: 455) {
+            VStack(alignment: .leading, spacing: 14) {
+                Picker("角色", selection: $kind) {
+                    ForEach(RoleKind.allCases.filter { $0 != .business }) { kind in
+                        Label(kind.title, systemImage: kind.symbol).tag(kind)
+                    }
+                }
+                VStack(alignment: .leading, spacing: 6) {
+                    FormLabel("分支名称")
+                    TextField(kind == .requirement ? "例如：会员到期提醒" : kind.title, text: $name)
+                        .relayInput()
+                        .accessibilityLabel("分支名称")
+                }
+                if kind == .requirement {
+                    Text("子需求可把合并口令交接给主业务，完成后归档对话。")
+                        .font(.system(size: 12))
+                        .foregroundStyle(RelayPalette.muted)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                if let error { Text(error).font(.caption).foregroundStyle(RelayPalette.warning) }
+            }
+            .padding(24)
+        } actions: {
+            Button("取消") { dismiss() }.relayAction().keyboardShortcut(.cancelAction)
+            Button("创建") {
+                let resolvedName = name.trimmed.isEmpty ? kind.title : name.trimmed
+                store.addRole(kind: kind, name: resolvedName)
+                if let storeError = store.errorMessage {
+                    error = storeError
+                    store.errorMessage = nil
+                } else {
+                    dismiss()
+                }
+            }
+            .relayAction(prominent: true)
+            .keyboardShortcut(.defaultAction)
+            .disabled(kind == .requirement && name.trimmed.isEmpty)
+        }
+    }
+}
+
+struct RoleSettingsSheet: View {
+    let store: RelayStore
+    let project: RelayProject
+    @State private var role: RelayRole
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var showSessions = false
+    @State private var showModelSettings = false
+    @State private var error: String?
+
+    init(store: RelayStore, project: RelayProject, role: RelayRole) {
+        self.store = store
+        self.project = project
+        _role = State(initialValue: role)
+    }
+
+    var body: some View {
+        DialogFrame(title: "分支设置", symbol: "slider.horizontal.3", width: 600) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 17) {
+                    VStack(alignment: .leading, spacing: 7) {
+                        FormLabel("分支名称")
+                        TextField("名称", text: $role.name)
+                            .relayInput()
+                            .accessibilityLabel("分支名称")
+                    }
+
+                    VStack(alignment: .leading, spacing: 7) {
+                        FormLabel("项目工作目录")
+                        Text(project.directory)
+                            .font(.system(size: 12, design: .monospaced))
+                            .textSelection(.enabled)
+                    }
+
+                    Picker("会话提供方", selection: $role.provider) {
+                        ForEach(Provider.allCases) { provider in
+                            Text(provider.title).tag(provider)
+                        }
+                    }
+                    .onChange(of: role.provider) { _, _ in
+                        role.sessionID = nil
+                        role.modelConnectionID = nil
+                        role.model = ""
+                    }
+
+                    if role.provider != .compatible {
+                        sessionSettings
+                    }
+                    modelSettings
+
+                    if role.provider == .codex && role.kind == .tester {
+                        Toggle("允许测试写入工作目录", isOn: Binding(
+                            get: { role.allowTestWorkspaceWrites ?? false },
+                            set: { role.allowTestWorkspaceWrites = $0 }
+                        ))
+                        .toggleStyle(.switch)
+                    }
+
+                    VStack(alignment: .leading, spacing: 7) {
+                        HStack {
+                            FormLabel("角色提示词")
+                            Spacer()
+                            Button("恢复默认") { role.instructions = role.kind.instructions }
+                                .buttonStyle(.borderless)
+                                .disabled(role.instructions == role.kind.instructions)
+                        }
+                        RelayTextArea(text: $role.instructions, title: "角色提示词", minimumHeight: 160)
+                    }
+                    if let error { Text(error).font(.caption).foregroundStyle(RelayPalette.warning) }
+                }
+                .padding(24)
+            }
+            .frame(maxHeight: 500)
+        } actions: {
+            Button("取消") { dismiss() }.relayAction().keyboardShortcut(.cancelAction)
+            Button("保存") {
+                if store.saveRole(role) {
+                    dismiss()
+                } else {
+                    error = store.errorMessage ?? "无法保存分支设置。"
+                    store.errorMessage = nil
+                }
+            }
+            .relayAction(prominent: true)
+            .keyboardShortcut(.defaultAction)
+            .disabled(role.name.trimmed.isEmpty)
+        }
+        .sheet(isPresented: $showSessions) {
+            SessionPickerSheet(store: store, role: role) { choice in
+                role.sessionID = choice.id
+            }
+        }
+        .sheet(isPresented: $showModelSettings) {
+            ModelSettingsSheet(store: store, provider: role.provider)
+        }
+    }
+
+    private var sessionSettings: some View {
+        VStack(alignment: .leading, spacing: 7) {
+            FormLabel("已有会话")
+            HStack {
+                TextField("会话 ID（留空会创建新会话）", text: Binding(
+                    get: { role.sessionID ?? "" },
+                    set: { role.sessionID = $0.trimmed.isEmpty ? nil : $0.trimmed }
+                ))
+                .fontDesign(.monospaced)
+                .relayInput()
+                .accessibilityLabel("会话 ID")
+                Button("选择会话…") { showSessions = true }
+                    .relayAction()
+            }
+        }
+    }
+
+    private var modelSettings: some View {
+        let choices = store.modelCatalog.choices(for: role.provider)
+        let current = role.modelSelection
+        return VStack(alignment: .leading, spacing: 7) {
+            HStack(spacing: 10) {
+                Picker("模型", selection: $role.modelSelection) {
+                    if !choices.contains(where: { $0.selection == current }) {
+                        Text(role.model.isEmpty ? "选择已启用的模型" : "\(role.model)（已停用）").tag(current)
+                    }
+                    ForEach(choices) { choice in
+                        Text(choice.title).tag(choice.selection)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                Button("模型配置…") { showModelSettings = true }.relayAction()
+            }
+            if choices.isEmpty {
+                Text("在模型配置添加 API 接入，勾选要在分支使用的模型。")
+                    .font(.caption)
+                    .foregroundStyle(RelayPalette.muted)
+            }
+        }
+    }
+}
+
+private struct SessionPickerSheet: View {
+    let store: RelayStore
+    let role: RelayRole
+    let onChoose: (SessionChoice) -> Void
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var sessions: [SessionChoice] = []
+    @State private var selected: String?
+    @State private var loading = true
+    @State private var error: String?
+
+    var body: some View {
+        DialogFrame(title: "选择\(role.provider.title)会话", symbol: "bubble.left.and.bubble.right", width: 560) {
+            VStack(alignment: .leading, spacing: 8) {
+                if loading {
+                    ProgressView("读取会话…")
+                        .controlSize(.small)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else if let error {
+                    Text(error)
+                        .font(.system(size: 13))
+                        .foregroundStyle(RelayPalette.warning)
+                        .textSelection(.enabled)
+                        .multilineTextAlignment(.center)
+                        .padding(22)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else if sessions.isEmpty {
+                    ContentUnavailableView("找不到会话", systemImage: "bubble.left.and.text.bubble.right",
+                                           description: Text("这里只列出当前项目工作目录下的会话。"))
+                } else {
+                    List(selection: $selected) {
+                        ForEach(sessions) { session in
+                            HStack(spacing: 12) {
+                                Image(systemName: "text.bubble")
+                                    .font(.system(size: 13))
+                                    .foregroundStyle(RelayPalette.muted)
+                                    .accessibilityHidden(true)
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text(session.title.isEmpty ? session.id : session.title)
+                                        .font(.system(size: 13, weight: .medium))
+                                        .lineLimit(2)
+                                    Text(session.directory.isEmpty ? session.id : session.directory)
+                                        .font(.system(size: 11, design: .monospaced))
+                                        .foregroundStyle(.secondary)
+                                        .lineLimit(1)
+                                        .truncationMode(.middle)
+                                }
+                            }
+                            .padding(.vertical, 5)
+                            .tag(session.id)
+                        }
+                    }
+                    .scrollContentBackground(.hidden)
+                    .padding(.horizontal, 8)
+                }
+            }
+            .frame(height: 320)
+        } actions: {
+            Button("取消") { dismiss() }.relayAction().keyboardShortcut(.cancelAction)
+            Button("使用选中的会话") {
+                guard let session = sessions.first(where: { $0.id == selected }) else { return }
+                onChoose(session)
+                dismiss()
+            }
+            .relayAction(prominent: true)
+            .keyboardShortcut(.defaultAction)
+            .disabled(selected == nil || loading)
+        }
+        .task {
+            loading = true
+            selected = nil
+            error = nil
+            do {
+                let choices = try await store.sessions(for: role)
+                guard !Task.isCancelled else { return }
+                sessions = choices
+            } catch {
+                guard !Task.isCancelled else { return }
+                self.error = error.localizedDescription
+            }
+            if !Task.isCancelled { loading = false }
+        }
+    }
+}
+
+struct CardDraftSheet: View {
+    let store: RelayStore
+    let project: RelayProject
+    @State private var card: RelayCard
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var error: String?
+
+    init(store: RelayStore, project: RelayProject, card: RelayCard) {
+        self.store = store
+        self.project = project
+        _card = State(initialValue: card)
+    }
+
+    var body: some View {
+        DialogFrame(title: "新建\(card.kind.title)", symbol: "square.and.pencil", width: 620) {
+            VStack(alignment: .leading, spacing: 10) {
+                CardFields(project: project, card: $card)
+                if let error { Text(error).font(.caption).foregroundStyle(RelayPalette.warning) }
+            }
+            .padding(24)
+        } actions: {
+            Button("取消") { dismiss() }.relayAction().keyboardShortcut(.cancelAction)
+            Button("保存待确认") {
+                store.saveCard(card)
+                if let storeError = store.errorMessage {
+                    error = storeError
+                    store.errorMessage = nil
+                } else {
+                    dismiss()
+                }
+            }
+            .relayAction(prominent: true)
+            .keyboardShortcut(.defaultAction)
+            .disabled(card.title.trimmed.isEmpty || card.brief.trimmed.isEmpty)
+        }
+    }
+}
+
+private struct CardFields: View {
+    let project: RelayProject
+    @Binding var card: RelayCard
+
+    private var recipients: [RelayRole] {
+        project.roles.filter { role in
+            !role.archived && role.id != card.source && (card.kind != .requirements || role.kind == .business)
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                CardRoute(
+                    source: project.role(card.source)?.name ?? "来源分支",
+                    target: project.role(card.target)?.name ?? "接收分支"
+                )
+                Spacer()
+                if card.kind == .task {
+                    Picker("接收分支", selection: $card.target) {
+                        ForEach(recipients) { role in Text(role.name).tag(role.id) }
+                    }
+                    .fixedSize()
+                }
+            }
+            VStack(alignment: .leading, spacing: 6) {
+                FormLabel("标题")
+                TextField("任务标题", text: $card.title)
+                    .relayInput()
+                    .accessibilityLabel("任务标题")
+            }
+            VStack(alignment: .leading, spacing: 6) {
+                FormLabel("口令")
+                RelayTextArea(text: $card.brief, title: "任务口令", minimumHeight: 125)
+            }
+            VStack(alignment: .leading, spacing: 6) {
+                FormLabel("验收条件（可选）")
+                RelayTextArea(text: $card.acceptance, title: "验收条件", minimumHeight: 55)
+            }
+        }
+    }
+}
+
+struct CardReviewSheet: View {
+    let store: RelayStore
+    let cardID: UUID
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var editing: RelayCard?
+    @State private var confirmation: ReviewConfirmation?
+    @State private var error: String?
+
+    private enum ReviewConfirmation {
+        case cancel
+        case recover(delivered: Bool)
+
+        var title: String {
+            switch self {
+            case .cancel: "撤销这张卡片？"
+            case .recover: "确认核对结果"
+            }
+        }
+
+        var message: String {
+            switch self {
+            case .cancel: "撤销后会保留记录。"
+            case .recover(delivered: true): "将这张卡记录为已送达。"
+            case .recover(delivered: false): "请先在原会话中核对。重新发送需要再次审核。"
+            }
+        }
+    }
+
+    var body: some View {
+        if let project = store.project, let card = project.cards.first(where: { $0.id == cardID }) {
+            DialogFrame(
+                title: editing == nil ? "\(card.kind.title)详情" : "编辑任务卡",
+                symbol: editing == nil ? "arrow.up.right.square" : "square.and.pencil",
+                width: 660
+            ) {
+                if let editing {
+                    VStack(alignment: .leading, spacing: 10) {
+                        CardFields(project: project, card: Binding(
+                            get: { self.editing ?? editing },
+                            set: { self.editing = $0 }
+                        ))
+                        if let error { Text(error).font(.caption).foregroundStyle(RelayPalette.warning) }
+                    }
+                    .padding(24)
+                } else {
+                    preview(card: card, in: project)
+                }
+            } actions: {
+                buttons(card: card, in: project)
+            }
+            .confirmationDialog(
+                confirmation?.title ?? "",
+                isPresented: Binding(
+                    get: { confirmation != nil },
+                    set: { if !$0 { confirmation = nil } }
+                ),
+                presenting: confirmation
+            ) { action in
+                switch action {
+                case .cancel:
+                    Button("撤销卡片", role: .destructive) {
+                        store.cancelCard(cardID)
+                        dismiss()
+                    }
+                case .recover(let delivered):
+                    Button(delivered ? "记为已送达" : "移回待确认") {
+                        store.resolveUncertainCard(cardID, delivered: delivered)
+                    }
+                }
+                Button("返回", role: .cancel) {}
+            } message: { action in
+                Text(action.message)
+            }
+        } else {
+            ContentUnavailableView("找不到这张卡片", systemImage: "tray")
+                .frame(width: 520, height: 250)
+        }
+    }
+
+    private func preview(card: RelayCard, in project: RelayProject) -> some View {
+        let recipient = project.role(card.target)
+        let targetName = recipient?.name ?? "接收分支"
+        let needsReview = card.status == .failed || card.status == .uncertain
+        let statusColor = switch card.status {
+        case .cancelled: RelayPalette.muted
+        case .failed, .uncertain: RelayPalette.warning
+        case .sent, .returned: RelayPalette.sent
+        case .pending, .sending: RelayPalette.accent
+        }
+
+        return VStack(alignment: .leading, spacing: 15) {
+            HStack(alignment: .top, spacing: 14) {
+                Text(card.title)
+                    .font(.system(size: 21, weight: .semibold))
+                    .tracking(-0.35)
+                    .lineLimit(2)
+                    .help(card.title)
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                Label {
+                    Text(card.status.title)
+                        .font(.system(size: 11, weight: .semibold))
+                } icon: {
+                    Circle().fill(statusColor).frame(width: 5, height: 5)
+                }
+                .fixedSize()
+                .foregroundStyle(statusColor)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .background(statusColor.opacity(0.12), in: Capsule())
+            }
+
+            HStack(spacing: 12) {
+                routeEndpoint("来源", role: project.role(card.source), fallback: "来源分支")
+                Image(systemName: "arrow.right")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(RelayPalette.accent)
+                    .accessibilityHidden(true)
+                routeEndpoint("接收", role: recipient, fallback: targetName)
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 11)
+            .background(RelayPalette.slip.opacity(0.74), in: RoundedRectangle(cornerRadius: 12))
+            .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(RelayPalette.line) }
+
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 7) {
+                    Image(systemName: "text.alignleft")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(RelayPalette.accent)
+                        .accessibilityHidden(true)
+                    FormLabel("发送口令")
+                    Spacer(minLength: 4)
+                    if recipient != nil {
+                        Text(project.directory)
+                            .font(.system(size: 10, design: .monospaced))
+                            .foregroundStyle(RelayPalette.muted)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                            .help(project.directory)
+                    }
+                }
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text(RelayProtocol.delivery(card, project: project, nickname: targetName))
+                            .font(.system(size: 13))
+                            .lineSpacing(4)
+                        if let attachments = card.attachments, !attachments.isEmpty {
+                            FormLabel("附件")
+                            SentAttachmentStrip(attachments: attachments, store: store)
+                        }
+                        if let detail = card.detail {
+                            Rectangle()
+                                .fill(RelayPalette.line)
+                                .frame(height: 1)
+                                .padding(.top, 6)
+                            FormLabel(needsReview ? "执行状态" : "会话回执")
+                            Text(detail)
+                                .font(.system(size: 13))
+                                .lineSpacing(4)
+                                .foregroundStyle(needsReview ? RelayPalette.warning : RelayPalette.muted)
+                        }
+                    }
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(15)
+                }
+                .frame(height: 240)
+                .background(RelayPalette.paper.opacity(0.75), in: RoundedRectangle(cornerRadius: 12))
+                .overlay {
+                    RoundedRectangle(cornerRadius: 12)
+                        .strokeBorder(RelayPalette.line)
+                        .allowsHitTesting(false)
+                }
+            }
+            if let error { Text(error).font(.caption).foregroundStyle(RelayPalette.warning) }
+        }
+        .padding(24)
+    }
+
+    private func routeEndpoint(_ title: String, role: RelayRole?, fallback: String) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(title)
+                .font(.system(size: 10, weight: .semibold))
+                .foregroundStyle(RelayPalette.muted)
+            HStack(spacing: 7) {
+                Image(systemName: role?.kind.symbol ?? "bubble.left")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(RelayPalette.accent)
+                    .accessibilityHidden(true)
+                Text(role?.name ?? fallback)
+                    .font(.system(size: 13, weight: .semibold))
+                    .lineLimit(1)
+                if let role {
+                    Text(role.provider.title)
+                        .font(.system(size: 10))
+                        .foregroundStyle(RelayPalette.muted)
+                        .lineLimit(1)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .combine)
+    }
+
+    @ViewBuilder
+    private func buttons(card: RelayCard, in project: RelayProject) -> some View {
+        if let editing {
+            Button("放弃编辑") { self.editing = nil }.relayAction().keyboardShortcut(.cancelAction)
+            Button("保存修改") {
+                store.saveCard(editing)
+                if let storeError = store.errorMessage {
+                    error = storeError
+                    store.errorMessage = nil
+                } else {
+                    self.editing = nil
+                }
+            }
+            .relayAction(prominent: true)
+            .keyboardShortcut(.defaultAction)
+            .disabled(editing.title.trimmed.isEmpty || editing.brief.trimmed.isEmpty)
+        } else {
+            Button("关闭") { dismiss() }.relayAction().keyboardShortcut(.cancelAction)
+            if card.status == .pending {
+                Button("撤销卡片", role: .destructive) { confirmation = .cancel }
+                    .relayAction()
+                Button("编辑") { editing = card }.relayAction()
+                Button {
+                    store.confirmCard(cardID)
+                    if let storeError = store.errorMessage {
+                        error = storeError
+                        store.errorMessage = nil
+                    } else {
+                        dismiss()
+                    }
+                } label: {
+                    Label("确认发送", systemImage: "arrow.up.right")
+                }
+                .relayAction(prominent: true)
+                .disabled(project.role(card.target)?.archived != false || store.isRunning(card.target))
+                .help("把口令发给当前接收分支")
+            }
+            if card.status == .uncertain || card.status == .failed {
+                Button("撤销卡片", role: .destructive) { confirmation = .cancel }
+                    .relayAction()
+                Button("记为已送达") {
+                    confirmation = .recover(delivered: true)
+                }
+                .relayAction()
+                Button("移回待确认") {
+                    confirmation = .recover(delivered: false)
+                }
+                .relayAction()
+            }
+        }
+    }
+}
+
+struct RelayTextArea: View {
+    @Binding var text: String
+    let title: String
+    let minimumHeight: CGFloat
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        TextEditor(text: $text)
+            .font(.system(size: 13))
+            .scrollContentBackground(.hidden)
+            .focused($focused)
+            .padding(7)
+            .frame(height: minimumHeight)
+            .background(RelayPalette.paper.opacity(0.62), in: RoundedRectangle(cornerRadius: 9))
+            .overlay {
+                RoundedRectangle(cornerRadius: 9)
+                    .strokeBorder(focused ? RelayPalette.accent : RelayPalette.line)
+                    .allowsHitTesting(false)
+            }
+            .accessibilityLabel(title)
+    }
+}
