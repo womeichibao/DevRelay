@@ -8,12 +8,15 @@ private struct TaskProposal: Decodable {
 }
 
 enum RelayProtocol {
-    static func prompt(for role: RelayRole, project: RelayProject, message: String, attachmentNotes: String = "") -> String {
+    static func prompt(for role: RelayRole, project: RelayProject, message: String, attachmentNotes: String = "",
+                       handoffTargets: [RelayRole] = []) -> String {
         let recipients = project.roles.filter { !$0.archived && $0.id != role.id }
         let directory = role.provider == .compatible ? "" : "\n工作目录：\(project.directory)"
         let roleList = recipients.map { "- \($0.id.uuidString)：\($0.name)" }.joined(separator: "\n")
         let taskRules: String
-        if role.kind == .business || role.kind == .requirement {
+        // 主业务/子需求本来就能生成任务卡；其他角色在 @提及交接时也要先理解请求再用
+        // <relay_tasks> 生成待确认卡，所以有交接意向时同样给任务卡规则。
+        if role.kind == .business || role.kind == .requirement || !handoffTargets.isEmpty {
             taskRules = """
             只有当下面的请求明确要求交接，且已有足够信息时，才生成待审批任务卡。
             将 JSON 数组放在回复末尾的 <relay_tasks> 和 </relay_tasks> 之间，每项含 target、title、brief、acceptance，直接填写合法 JSON。
@@ -78,8 +81,9 @@ enum RelayProtocol {
         """
     }
 
-    static func decode(_ reply: String, from source: RelayRole, in project: RelayProject) -> (String, [RelayCard]) {
-        guard source.kind == .business || source.kind == .requirement,
+    static func decode(_ reply: String, from source: RelayRole, in project: RelayProject,
+                       handoffTargets: [RelayRole] = []) -> (String, [RelayCard]) {
+        guard source.kind == .business || source.kind == .requirement || !handoffTargets.isEmpty,
               let start = reply.range(of: "<relay_tasks>", options: .backwards),
               let end = reply.range(of: "</relay_tasks>", range: start.upperBound..<reply.endIndex),
               reply[end.upperBound...].trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,

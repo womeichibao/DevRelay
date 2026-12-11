@@ -10,14 +10,19 @@ final class RelayStore {
     private var runningRoles: Set<UUID> = []
     // 正在执行中的会话的活动阶段，如“AI 正在思考…”，轮次结束即清空，活动随回复存进消息里。
     private(set) var turnActivity: [UUID: [String]] = [:]
+    // 正在执行中的会话已流出的部分回复文本，轮次结束或中止时清空；中止后已流出的部分会存进消息里。
+    private(set) var streamingText: [UUID: String] = [:]
+    private var runningTasks: [UUID: Task<Void, Never>] = [:]
+    private var cancelTokens: [UUID: TurnCancellation] = [:]
     private let dataURL: URL?
     private(set) var attachmentDrafts: [UUID: [AttachmentDraft]] = [:]
-    private let run: @Sendable (RelayRole, String, String, [RelayInputFile]) async throws -> AgentReply
+    private let run: @Sendable (RelayRole, String, String, [RelayInputFile], TurnContext) async throws -> AgentReply
     private var storageBlocked = false
 
     init(
         dataURL: URL? = nil,
-        run: @escaping @Sendable (RelayRole, String, String, [RelayInputFile]) async throws -> AgentReply = RelayStore.runAgent
+        run: @escaping @Sendable (RelayRole, String, String, [RelayInputFile], TurnContext) async throws -> AgentReply
+            = RelayStore.runAgent
     ) {
         self.run = run
         self.dataURL = dataURL ?? (try? LaunchSupport.dataURL())
@@ -397,43 +402,19 @@ final class RelayStore {
         do {
             if !handoff.targetIDs.isEmpty {
                 let targets = handoff.targetIDs.compactMap { project.role($0) }
-                if role.kind == .business || role.kind == .requirement {
-                    // 主业务/子需求的 @提及不直接按原文建卡：先把消息发给当前 AI，
-                    // 由它理解请求（例如到 PRD 里查“第一阶段”指什么）再生成待确认卡。
-                    let resolved = try resolvedRole(role)
-                    let files = try saveAttachments(drafts)
-                    startTurn(project: project, role: resolved, message: message, files: files, cardID: nil,
-                              onDelivery: { success in
-                                  if success {
-                                      let sent = Set(drafts.map(\.id))
-                                      self.attachmentDrafts[role.id]?.removeAll { sent.contains($0.id) }
-                                  }
-                                  onDelivery?(success)
-                              },
-                              handoffTargets: targets, handoffAttachments: attachments)
-                    return true
-                }
-                guard !handoff.brief.isEmpty || !drafts.isEmpty else {
-                    throw RelayError("请补充要交给所提及会话的内容。")
-                }
-                let brief = handoff.brief.isEmpty ? "请查看附件。" : handoff.brief
-                let title = handoff.brief.split(whereSeparator: \.isNewline).first.map(String.init)
-                    ?? drafts.first?.attachment.name ?? brief
-                let cards = handoff.targetIDs.map { target in
-                    RelayCard(source: role.id, target: target, title: title.trimmed.capped(64),
-                              brief: brief, attachments: attachments)
-                }
-                let entry = RelayMessage(isUser: true, text: message, handoffCardIDs: cards.map(\.id),
-                                         attachments: attachments)
-                _ = try saveAttachments(drafts)
-                guard update(project.id, { project in
-                    var source = role
-                    source.messages.append(entry)
-                    project.roles.replaceByID(source)
-                    project.cards.append(contentsOf: cards)
-                }) else { return false }
-                attachmentDrafts[role.id] = nil
-                onDelivery?(true)
+                // 所有角色的 @提及都不直接按原文建卡：先把消息发给当前 AI，
+                // 由它理解请求（例如到 PRD 里查“第一阶段”指什么）再生成待确认卡。
+                let resolved = try resolvedRole(role)
+                let files = try saveAttachments(drafts)
+                startTurn(project: project, role: resolved, message: message, files: files, cardID: nil,
+                          onDelivery: { success in
+                              if success {
+                                  let sent = Set(drafts.map(\.id))
+                                  self.attachmentDrafts[role.id]?.removeAll { sent.contains($0.id) }
+                              }
+                              onDelivery?(success)
+                          },
+                          handoffTargets: targets, handoffAttachments: attachments)
                 return true
             }
 
@@ -454,6 +435,18 @@ final class RelayStore {
     }
 
     func isRunning(_ roleID: UUID) -> Bool { runningRoles.contains(roleID) }
+
+    /// 中止一个对话分支正在执行的轮次：通知适配器停下（如结束子进程、关闭连接），
+    /// 并取消等待的任务。已流出的部分回复会保留进对话，用户消息也保留，之后可继续发送。
+    func cancelTurn(for roleID: UUID) {
+        cancelTokens[roleID]?.cancel()
+        runningTasks[roleID]?.cancel()
+    }
+
+    private func applyProgress(_ progress: AgentProgress, for roleID: UUID) {
+        streamingText[roleID] = progress.text
+        if !progress.activity.isEmpty { turnActivity[roleID] = progress.activity }
+    }
 
     func sessions(for role: RelayRole) async throws -> [SessionChoice] {
         guard let project else { return [] }
@@ -485,30 +478,58 @@ final class RelayStore {
                            handoffTargets: [RelayRole] = [], handoffAttachments: [RelayAttachment]? = nil) {
         let request = message.isEmpty ? "请查看附件。" : message
         var prompt = RelayProtocol.prompt(for: role, project: project, message: request,
-                                         attachmentNotes: role.provider == .compatible ? "" : RelayInputFile.instructions(for: files))
+                                         attachmentNotes: role.provider == .compatible ? "" : RelayInputFile.instructions(for: files),
+                                         handoffTargets: handoffTargets)
         if !handoffTargets.isEmpty { prompt += RelayProtocol.handoffIntent(targets: handoffTargets) }
         let attachments = files.isEmpty ? nil : files.map(\.attachment)
         let directory = project.directory
         runningRoles.insert(role.id)
         turnActivity[role.id] = ["AI 正在思考…"]
+        streamingText[role.id] = ""
+        let token = TurnCancellation()
+        cancelTokens[role.id] = token
+        // 流式进度从适配器的执行线程回调过来，用 Task 跳回主线程再写状态。
+        let progress: @Sendable (AgentProgress) -> Void = { [weak self] update in
+            Task { @MainActor in self?.applyProgress(update, for: role.id) }
+        }
+        let context = TurnContext(progress: progress, cancellation: token)
         // 用户消息立即写入对话，不等 AI 回复；失败时也保留，finish() 不再重复追加。
         _ = update(project.id) { current in
             guard var bound = current.role(role.id) else { return }
             bound.messages.append(RelayMessage(isUser: true, text: request, attachments: attachments))
             current.roles.replaceByID(bound)
         }
-        Task { [self] in
+        let task = Task { [self] in
             defer {
                 runningRoles.remove(role.id)
                 turnActivity[role.id] = nil
+                streamingText[role.id] = nil
+                runningTasks[role.id] = nil
+                cancelTokens[role.id] = nil
             }
             do {
-                let reply = try await run(role, directory, prompt, files)
+                let reply = try await run(role, directory, prompt, files, context)
                 let saved = finish(projectID: project.id, roleID: role.id, message: request,
                                    attachments: attachments, reply: reply, cardID: cardID,
-                                   handoffAttachments: handoffAttachments)
+                                   handoffTargets: handoffTargets, handoffAttachments: handoffAttachments)
                 onDelivery?(saved)
             } catch {
+                if token.isCancelled || error is CancellationError {
+                    // 已中止：保留已流出的部分回复文本和用户消息，不记为失败，恢复为可继续发送。
+                    let partial = streamingText[role.id]?.trimmed ?? ""
+                    let activity = turnActivity[role.id]
+                    if !partial.isEmpty {
+                        _ = update(project.id) { current in
+                            guard var bound = current.role(role.id) else { return }
+                            bound.messages.append(RelayMessage(
+                                isUser: false, text: partial,
+                                activity: activity?.isEmpty == false ? activity : nil))
+                            current.roles.replaceByID(bound)
+                        }
+                    }
+                    onDelivery?(false)
+                    return
+                }
                 let ambiguous = error as? PartiallySent
                 _ = update(project.id) { current in
                     if let binding = ambiguous?.sessionID, var bound = current.role(role.id) {
@@ -525,24 +546,27 @@ final class RelayStore {
                 onDelivery?(false)
             }
         }
+        runningTasks[role.id] = task
     }
 
     private nonisolated static func runAgent(role: RelayRole, directory: String, prompt: String,
-                                             files: [RelayInputFile]) async throws -> AgentReply {
+                                             files: [RelayInputFile], context: TurnContext) async throws -> AgentReply {
         try await Task.detached(priority: .userInitiated) {
             switch role.provider {
-            case .codex: try CodexAdapter.run(role: role, directory: directory, prompt: prompt, attachments: files)
-            case .claude: try ClaudeAdapter.run(role: role, directory: directory, prompt: prompt, attachments: files)
-            case .compatible: try await CompatibleAdapter.run(role: role, prompt: prompt, attachments: files)
+            case .codex: try CodexAdapter.run(role: role, directory: directory, prompt: prompt, attachments: files, context: context)
+            case .claude: try ClaudeAdapter.run(role: role, directory: directory, prompt: prompt, attachments: files, context: context)
+            case .compatible: try await CompatibleAdapter.run(role: role, prompt: prompt, attachments: files, context: context)
             }
         }.value
     }
 
     private func finish(projectID: UUID, roleID: UUID, message: String, attachments: [RelayAttachment]?,
-                        reply: AgentReply, cardID: UUID?, handoffAttachments: [RelayAttachment]? = nil) -> Bool {
+                        reply: AgentReply, cardID: UUID?,
+                        handoffTargets: [RelayRole] = [], handoffAttachments: [RelayAttachment]? = nil) -> Bool {
         update(projectID) { project in
             guard var role = project.role(roleID) else { return }
-            let (text, proposals) = RelayProtocol.decode(reply.text, from: role, in: project)
+            let (text, proposals) = RelayProtocol.decode(reply.text, from: role, in: project,
+                                                         handoffTargets: handoffTargets)
             if let sessionID = reply.sessionID { role.sessionID = sessionID }
             // 用户消息已在 startTurn() 时写入，这里只追加 AI 回复及其活动摘要。
             role.messages.append(RelayMessage(isUser: false, text: text,

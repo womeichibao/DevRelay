@@ -5,6 +5,8 @@ import Foundation
 protocol CodexTransport: AnyObject {
     func send(_ data: Data, deadline: DispatchTime) throws
     func receive(deadline: DispatchTime) throws -> Data
+    /// 中断正在等待的接收：关闭后，阻塞中的 receive 会抛错。重复调用无害。
+    func close()
 }
 
 private let maximumMessageBytes = 32 * 1024 * 1024
@@ -138,6 +140,12 @@ final class CodexPipeTransport: CodexTransport {
     func receive(deadline: DispatchTime) throws -> Data {
         try reader.read(until: Data([0x0a]), limit: maximumMessageBytes, deadline: deadline)
     }
+
+    func close() {
+        try? input.close()
+        if process.isRunning { process.terminate() }
+        try? output.close()
+    }
 }
 
 final class CodexSocketTransport: CodexTransport {
@@ -213,6 +221,10 @@ final class CodexSocketTransport: CodexTransport {
 
     func send(_ data: Data, deadline: DispatchTime) throws {
         try sendFrame(opcode: 1, payload: data, deadline: deadline)
+    }
+
+    func close() {
+        Darwin.close(descriptor)
     }
 
     func receive(deadline: DispatchTime) throws -> Data {
