@@ -559,6 +559,11 @@ struct WorkspaceView: View {
         .buttonStyle(RelayRowStyle(selected: selected))
         .contextMenu {
             Button(role.pinned ? "取消置顶" : "置顶分支") { store.togglePin(role.id) }
+            // 复制分支：再开一条同配置的分支并行干活，不用重新填提供方、模型和提示词。
+            if role.kind != .business {
+                Button("复制分支") { store.duplicateRole(role.id) }
+                    .disabled(store.isRunning(role.id))
+            }
             // 删除分支（Slack / Linear 的右键删除思路）：主业务分支不能删，
             // 正在执行也不能删；点下去先弹确认框，不直接删。
             if role.kind != .business {
@@ -930,6 +935,11 @@ private struct ConversationView: View {
                             ForEach(MessageDays.groups(for: displayedMessages)) { group in
                                 daySeparator(group.label)
                                 ForEach(group.messages) { message in
+                                    // “N 条未读”分隔线：点开分支时第一条没看过的消息上面
+                                    // 画一条线，写几条未读，从哪开始是新的、不用猜。
+                                    if message.id == store.unreadDividerID {
+                                        unreadDivider(count: store.unreadDividerCount)
+                                    }
                                     Group {
                                         if let ids = message.handoffCardIDs {
                                             handoffMessage(message, cardIDs: ids)
@@ -1155,6 +1165,22 @@ private struct ConversationView: View {
         proxy.scrollTo(found[matchIndex].id, anchor: .top)
     }
 
+    /// “N 条未读”分隔线（Slack / Telegram 的思路）：点开分支时第一条没看过的
+    /// 消息上面画一条线，写几条未读，从哪开始是新的、不用猜。
+    private func unreadDivider(count: Int) -> some View {
+        HStack(spacing: 8) {
+            Rectangle().fill(RelayPalette.line).frame(height: 1)
+            Text("\(count) 条未读")
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(RelayPalette.paper)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 3)
+                .background(RelayPalette.ink, in: Capsule())
+            Rectangle().fill(RelayPalette.line).frame(height: 1)
+        }
+        .accessibilityLabel("\(count) 条未读消息，从这里开始是新的")
+    }
+
     /// 日期分隔线（Slack / Telegram 的思路）：同一天只有一条药丸，
     /// 今天和昨天写中文，翻长对话时知道这句话是哪天的。
     private func daySeparator(_ label: String) -> some View {
@@ -1283,6 +1309,16 @@ private struct ConversationView: View {
         .contextMenu {
             Button("复制文本") { _ = copyMessageText(text) }
             Button("引用这条消息") { insertQuote(messageText(message)) }
+            // 编辑后重新发送（Slack / ChatGPT 的改口令思路）：口令里有个错别字
+            // 或想换个说法，不用整条重敲，原文填回输入框改几个字就能发；
+            // 只对纯文本消息开这个口，带附件的消息改了文字附件就丢了，先不给。
+            if (message.attachments ?? []).isEmpty {
+                Button("编辑后重新发送") {
+                    prompt = text
+                    cursor = NSRange(location: text.utf16.count, length: 0)
+                    focusRequest += 1
+                }
+            }
             Button(message.starred ? "取消收藏" : "收藏消息") {
                 store.toggleStarred(messageID: message.id, for: role.id)
             }
