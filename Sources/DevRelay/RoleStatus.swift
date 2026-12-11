@@ -1,0 +1,20 @@
+import Foundation
+
+/// 侧边栏分支状态（Slack 的在线状态 / Linear 的执行状态思路）：不用点进
+/// 分支就知道它在干嘛——正在跑一轮，还是派出去的任务等回传。
+/// 纯函数，方便测试。
+enum RoleStatus: Equatable {
+    case idle
+    case running(startedAt: Date)
+    case awaitingReturn
+
+    /// 算一个分支当前的状态：正在执行优先；没在跑、但有已送达还没回传的
+    /// 任务卡时是等待回传；其余是空闲。running 但没开始时间时按现在算，
+    /// 正常流程里 startTurn 一定会打时间，这里只是兜底。
+    static func status(for role: RelayRole, running: Bool, startedAt: Date?,
+                       cards: [RelayCard], now: Date = Date()) -> RoleStatus {
+        if running { return .running(startedAt: startedAt ?? now) }
+        if cards.contains(where: { $0.source == role.id && $0.status == .sent }) { return .awaitingReturn }
+        return .idle
+    }
+}
