@@ -1316,6 +1316,46 @@ struct DevRelayApp: App {
                 }
                 .keyboardShortcut("w", modifiers: [.command, .control])
                 .disabled(store.currentProjectTurnStatsText == nil)
+                // 导出当前项目轮次耗时为 Markdown 文件
+                // （GitHub Actions 运行耗时按项目导出归档
+                // 的键盘思路）：这个项目各支跑了几轮、平
+                // 均多久整份存档或发给别人时 ⌃⌘⇧W 直
+                // 接弹保存面板导走，一支一行，不用先复制
+                // 再粘到文档里；一支都没跑完过一轮时禁
+                // 用。⌃⌘W 是复制耗时，多按一个 ⇧ 是导
+                // 出成文件。
+                Button("导出当前项目轮次耗时为 Markdown 文件…") { exportProjectTurnStats() }
+                .keyboardShortcut("w", modifiers: [.command, .control, .shift])
+                .disabled(store.currentProjectTurnStatsText == nil)
+                // 复制全部项目轮次耗时（GitHub Actions 运
+                // 行耗时跨仓库汇总的键盘思路）：周报里一
+                // 口气写几个项目各支跑了几轮、平均多久时
+                // ⌃⌘Y 直接进剪贴板，一个项目一段，不用
+                // 逐个切项目复制；菜单里写清几支，一支都
+                // 没跑完过一轮时禁用。⌃⌘W 是当前项目，
+                // 这个键是全部项目。
+                Button(store.allProjectsTurnStatsCount > 0
+                       ? "复制全部项目轮次耗时（\(store.allProjectsTurnStatsCount) 支）"
+                       : "复制全部项目轮次耗时") {
+                    if let text = store.allProjectsTurnStatsText {
+                        _ = copyMessageText(text)
+                    }
+                }
+                .keyboardShortcut("y", modifiers: [.command, .control])
+                .disabled(store.allProjectsTurnStatsText == nil)
+                // 导出全部项目轮次耗时为 Markdown 文件
+                // （GitHub Actions 运行耗时跨仓库导出归档
+                // 的键盘思路）：几个项目各支跑了几轮、平
+                // 均多久整份存档或发给别人时 ⌃⌘⇧Y 直
+                // 接弹保存面板导走，一个项目一段，不用先
+                // 复制再粘到文档里；菜单里写清几支，一支
+                // 都没跑完过一轮时禁用。⌃⌘Y 是复制耗
+                // 时，多按一个 ⇧ 是导出成文件。
+                Button(store.allProjectsTurnStatsCount > 0
+                       ? "导出全部项目轮次耗时为 Markdown 文件（\(store.allProjectsTurnStatsCount) 支）…"
+                       : "导出全部项目轮次耗时为 Markdown 文件…") { exportAllTurnStats() }
+                .keyboardShortcut("y", modifiers: [.command, .control, .shift])
+                .disabled(store.allProjectsTurnStatsText == nil)
                 // 复制全部最近轮次记录（GitHub Actions 运行
                 // 列表复制的键盘思路）：这一支最近稳不稳要
                 // 整份贴进汇报时 ⌘⌥⇧- 直接进剪贴板，不用
@@ -1459,6 +1499,34 @@ struct DevRelayApp: App {
                        : "导出当前项目附件清单为 Markdown 文件…") { exportProjectAttachments() }
                 .keyboardShortcut("a", modifiers: [.command, .control, .shift])
                 .disabled(store.currentProjectAttachmentsMarkdown == nil)
+                // 复制全部项目附件清单（Slack 文件浏览跨工
+                // 作区汇总的键盘思路）：汇报里列几个项目
+                // 各支发过哪些文件时 ⌃⌘B 直接进剪贴
+                // 板，一个项目一段，不用逐个切项目复制；
+                // 菜单里写清几个，一个附件都没有时禁用。
+                // ⌃⌘A 是当前项目，这个键是全部项目。
+                Button(store.allProjectsAttachmentCount > 0
+                       ? "复制全部项目附件清单（\(store.allProjectsAttachmentCount) 个）"
+                       : "复制全部项目附件清单") {
+                    if let text = store.allProjectsAttachmentsMarkdown {
+                        _ = copyMessageText(text)
+                    }
+                }
+                .keyboardShortcut("b", modifiers: [.command, .control])
+                .disabled(store.allProjectsAttachmentsMarkdown == nil)
+                // 导出全部项目附件清单为 Markdown 文件
+                // （Slack 文件浏览跨工作区导出清单的键盘
+                // 思路）：几个项目各支发过哪些文件整份存
+                // 档或发给别人时 ⌃⌘⇧B 直接弹保存面板
+                // 导走，一个项目一段，不用先复制再粘到文
+                // 档里；菜单里写清几个，一个附件都没有时
+                // 禁用。⌃⌘B 是复制清单，多按一个 ⇧ 是
+                // 导出成文件。
+                Button(store.allProjectsAttachmentCount > 0
+                       ? "导出全部项目附件清单为 Markdown 文件（\(store.allProjectsAttachmentCount) 个）…"
+                       : "导出全部项目附件清单为 Markdown 文件…") { exportAllAttachments() }
+                .keyboardShortcut("b", modifiers: [.command, .control, .shift])
+                .disabled(store.allProjectsAttachmentsMarkdown == nil)
                 // 复制当前分支草稿（Slack 草稿汇总的键盘
                 // 思路）：写了一半的口令想贴到别的分支或
                 // 文档里接着写时 ⌘⌥⇧G 直接进剪贴板，不用
@@ -1597,12 +1665,39 @@ struct DevRelayApp: App {
         exportMarkdown(text, base: "附件清单")
     }
 
+    /// 导出当前项目轮次耗时为 Markdown 文件：和复制
+    /// 当前项目轮次耗时同一份文本，一支一行、只含有
+    /// 跑完过一轮的支，默认文件名带日期，和对话导出
+    /// 同一口径。
+    private func exportProjectTurnStats() {
+        guard let text = store.currentProjectTurnStatsText else { return }
+        exportMarkdown(text, base: "轮次耗时")
+    }
+
+    /// 导出全部项目轮次耗时为 Markdown 文件：和复制
+    /// 全部项目轮次耗时同一份文本，一个项目一段、只
+    /// 含有跑完过一轮的支和项目，默认文件名带日
+    /// 期，和对话导出同一口径。
+    private func exportAllTurnStats() {
+        guard let text = store.allProjectsTurnStatsText else { return }
+        exportMarkdown(text, base: "轮次耗时")
+    }
+
     /// 导出当前项目附件清单为 Markdown 文件：和复制
     /// 当前项目附件清单同一份内容，一支一段、只含有
     /// 附件的支；默认文件名带日期，和对话导出同一口
     /// 径。
     private func exportProjectAttachments() {
         guard let text = store.currentProjectAttachmentsMarkdown else { return }
+        exportMarkdown(text, base: "附件清单")
+    }
+
+    /// 导出全部项目附件清单为 Markdown 文件：和复制
+    /// 全部项目附件清单同一份内容，一个项目一段、只
+    /// 含有附件的支和项目；默认文件名带日期，和对话
+    /// 导出同一口径。
+    private func exportAllAttachments() {
+        guard let text = store.allProjectsAttachmentsMarkdown else { return }
         exportMarkdown(text, base: "附件清单")
     }
 

@@ -236,6 +236,11 @@ struct WorkflowTests {
         try await tests.copyAllRecentTurnsShortcut()
         try await tests.exportAllRecentTurnsShortcut()
         try await tests.copyProjectTurnStatsShortcut()
+        try await tests.exportProjectTurnStatsShortcut()
+        try await tests.copyAllTurnStatsShortcut()
+        try await tests.exportAllTurnStatsShortcut()
+        try await tests.copyAllAttachmentsShortcut()
+        try await tests.exportAllAttachmentsShortcut()
         try tests.exportProjectOverviewShortcut()
         try await tests.copyAllStarredShortcut()
         try await tests.copyProjectStarredShortcut()
@@ -498,7 +503,7 @@ struct WorkflowTests {
         try tests.sidebarWidthClampsAndPersists()
         try tests.handoffPaneWidthClampsAndPersists()
         try tests.claudeSessionsCarryLastActive()
-        print("工作流、模型、项目设置、附件与 Markdown 2004 项检查通过。")
+        print("工作流、模型、项目设置、附件与 Markdown 2056 项检查通过。")
     }
 
     func routesApprovedTaskAndResult() async throws {
@@ -5991,6 +5996,181 @@ struct WorkflowTests {
         try check(!text.contains("测试："))
         try check(KeyboardShortcuts.all.contains { $0.id == "copy-project-turn-stats" && $0.keys == "⌃⌘W" })
         try check(KeyboardShortcuts.filter(query: "复制当前项目轮次耗时").contains { $0.id == "copy-project-turn-stats" })
+    }
+
+    func exportProjectTurnStatsShortcut() async throws {
+        // ⌃⌘⇧W 导出当前项目轮次耗时为 Markdown 文
+        // 件：一支都没跑完过一轮时没有可导的、菜单项
+        // 禁用；跑完一轮后导出的就是复制当前项目轮次
+        // 耗时同一份文本，默认文件名带日期。快捷键已
+        // 登记，敲“导出当前项目轮次耗时”能查到。
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = RelayStore(dataURL: directory.appending(path: "local.json")) { _, _, _, _, _ in
+            AgentReply(text: "好的。")
+        }
+        try check(store.currentProjectTurnStatsText == nil)
+        store.addProject(name: "示例", directory: directory.path)
+        try check(store.currentProjectTurnStatsText == nil)
+        try check(store.send("先跑一轮"))
+        try await waitForTurns(store)
+        let text = try require(store.currentProjectTurnStatsText)
+        try check(text.contains("主业务：本会话 1 轮"))
+        try check(ConversationExport.filename(base: "轮次耗时", fileExtension: "md")
+            .hasPrefix("轮次耗时-"))
+        try check(KeyboardShortcuts.all.contains { $0.id == "export-project-turn-stats" && $0.keys == "⌃⌘⇧W" })
+        try check(KeyboardShortcuts.filter(query: "导出当前项目轮次耗时").contains { $0.id == "export-project-turn-stats" })
+    }
+
+    func copyAllTurnStatsShortcut() async throws {
+        // ⌃⌘Y 复制全部项目轮次耗时：一支都没跑完过一
+        // 轮时没有可复制的、菜单项禁用；甲乙各跑一
+        // 轮、丙没跑时，一个项目一段、没跑过的项目不
+        // 成段，计数是跑过的分支数。快捷键已登记，敲
+        // “复制全部项目轮次耗时”能查到。
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let other = directory.appending(path: "other")
+        try FileManager.default.createDirectory(at: other, withIntermediateDirectories: true)
+        let third = directory.appending(path: "third")
+        try FileManager.default.createDirectory(at: third, withIntermediateDirectories: true)
+        let store = RelayStore(dataURL: directory.appending(path: "local.json")) { _, _, _, _, _ in
+            AgentReply(text: "好的。")
+        }
+        try check(store.allProjectsTurnStatsCount == 0)
+        try check(store.allProjectsTurnStatsText == nil)
+        store.addProject(name: "甲", directory: directory.path)
+        try check(store.allProjectsTurnStatsText == nil)
+        try check(store.send("甲跑一轮"))
+        try await waitForTurns(store)
+        store.addProject(name: "乙", directory: other.path)
+        try check(store.send("乙跑一轮"))
+        try await waitForTurns(store)
+        store.addProject(name: "丙", directory: third.path)
+        try check(store.allProjectsTurnStatsCount == 2)
+        let text = try require(store.allProjectsTurnStatsText)
+        try check(text.contains("# 甲 — 轮次耗时"))
+        try check(text.contains("# 乙 — 轮次耗时"))
+        try check(!text.contains("# 丙 — 轮次耗时"))
+        try check(text.contains("主业务：本会话 1 轮"))
+        try check(KeyboardShortcuts.all.contains { $0.id == "copy-all-turn-stats" && $0.keys == "⌃⌘Y" })
+        try check(KeyboardShortcuts.filter(query: "复制全部项目轮次耗时").contains { $0.id == "copy-all-turn-stats" })
+    }
+
+    func exportAllTurnStatsShortcut() async throws {
+        // ⌃⌘⇧Y 导出全部项目轮次耗时为 Markdown 文
+        // 件：一支都没跑完过一轮时没有可导的、菜单项
+        // 禁用；两个项目各跑一轮后导出的就是复制全部
+        // 项目轮次耗时同一份文本，默认文件名带日期。
+        // 快捷键已登记，敲“导出全部项目轮次耗时”能
+        // 查到。
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let other = directory.appending(path: "other")
+        try FileManager.default.createDirectory(at: other, withIntermediateDirectories: true)
+        let store = RelayStore(dataURL: directory.appending(path: "local.json")) { _, _, _, _, _ in
+            AgentReply(text: "好的。")
+        }
+        try check(store.allProjectsTurnStatsText == nil)
+        store.addProject(name: "甲", directory: directory.path)
+        try check(store.allProjectsTurnStatsText == nil)
+        try check(store.send("甲跑一轮"))
+        try await waitForTurns(store)
+        store.addProject(name: "乙", directory: other.path)
+        try check(store.send("乙跑一轮"))
+        try await waitForTurns(store)
+        let text = try require(store.allProjectsTurnStatsText)
+        try check(text.contains("# 甲 — 轮次耗时"))
+        try check(text.contains("# 乙 — 轮次耗时"))
+        try check(ConversationExport.filename(base: "轮次耗时", fileExtension: "md")
+            .hasPrefix("轮次耗时-"))
+        try check(KeyboardShortcuts.all.contains { $0.id == "export-all-turn-stats" && $0.keys == "⌃⌘⇧Y" })
+        try check(KeyboardShortcuts.filter(query: "导出全部项目轮次耗时").contains { $0.id == "export-all-turn-stats" })
+    }
+
+    func copyAllAttachmentsShortcut() async throws {
+        // ⌃⌘B 复制全部项目附件清单：一个附件都没有时
+        // 没有可复制的、菜单项禁用；甲乙各发一个附
+        // 件、丙没发时，一个项目一段、没附件的项目不
+        // 成段，计数是全部附件数。快捷键已登记，敲
+        // “复制全部项目附件”能查到。
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let other = directory.appending(path: "other")
+        try FileManager.default.createDirectory(at: other, withIntermediateDirectories: true)
+        let third = directory.appending(path: "third")
+        try FileManager.default.createDirectory(at: third, withIntermediateDirectories: true)
+        let store = RelayStore(dataURL: directory.appending(path: "local.json")) { _, _, _, _, _ in
+            AgentReply(text: "好的。")
+        }
+        try check(store.allProjectsAttachmentCount == 0)
+        try check(store.allProjectsAttachmentsMarkdown == nil)
+        store.addProject(name: "甲", directory: directory.path)
+        try check(store.allProjectsAttachmentsMarkdown == nil)
+        let businessA = try require(store.role?.id)
+        try store.addAttachment(to: businessA) {
+            try AttachmentDraft(name: "登录页.png", data: Data("png".utf8))
+        }
+        try check(store.send("看这张登录页"))
+        try await waitForTurns(store)
+        store.addProject(name: "乙", directory: other.path)
+        let businessB = try require(store.role?.id)
+        try store.addAttachment(to: businessB) {
+            try AttachmentDraft(name: "崩溃日志.txt", data: Data("log".utf8))
+        }
+        try check(store.send("看这份崩溃日志"))
+        try await waitForTurns(store)
+        store.addProject(name: "丙", directory: third.path)
+        try check(store.allProjectsAttachmentCount == 2)
+        let markdown = try require(store.allProjectsAttachmentsMarkdown)
+        try check(markdown.contains("# 甲 — 附件清单"))
+        try check(markdown.contains("# 乙 — 附件清单"))
+        try check(!markdown.contains("# 丙 — 附件清单"))
+        try check(markdown.contains("登录页.png"))
+        try check(markdown.contains("崩溃日志.txt"))
+        try check(KeyboardShortcuts.all.contains { $0.id == "copy-all-attachments" && $0.keys == "⌃⌘B" })
+        try check(KeyboardShortcuts.filter(query: "复制全部项目附件").contains { $0.id == "copy-all-attachments" })
+    }
+
+    func exportAllAttachmentsShortcut() async throws {
+        // ⌃⌘⇧B 导出全部项目附件清单为 Markdown 文
+        // 件：一个附件都没有时没有可导的、菜单项禁
+        // 用；两个项目各发一个附件后导出的就是复制全
+        // 部项目附件清单同一份 Markdown，默认文件名带
+        // 日期。快捷键已登记，敲“导出全部项目附件”
+        // 能查到。
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let other = directory.appending(path: "other")
+        try FileManager.default.createDirectory(at: other, withIntermediateDirectories: true)
+        let store = RelayStore(dataURL: directory.appending(path: "local.json")) { _, _, _, _, _ in
+            AgentReply(text: "好的。")
+        }
+        try check(store.allProjectsAttachmentsMarkdown == nil)
+        store.addProject(name: "甲", directory: directory.path)
+        try check(store.allProjectsAttachmentsMarkdown == nil)
+        let businessA = try require(store.role?.id)
+        try store.addAttachment(to: businessA) {
+            try AttachmentDraft(name: "登录页.png", data: Data("png".utf8))
+        }
+        try check(store.send("看这张登录页"))
+        try await waitForTurns(store)
+        store.addProject(name: "乙", directory: other.path)
+        let businessB = try require(store.role?.id)
+        try store.addAttachment(to: businessB) {
+            try AttachmentDraft(name: "崩溃日志.txt", data: Data("log".utf8))
+        }
+        try check(store.send("看这份崩溃日志"))
+        try await waitForTurns(store)
+        let markdown = try require(store.allProjectsAttachmentsMarkdown)
+        try check(markdown.contains("# 甲 — 附件清单"))
+        try check(markdown.contains("# 乙 — 附件清单"))
+        try check(markdown.contains("登录页.png"))
+        try check(markdown.contains("崩溃日志.txt"))
+        try check(ConversationExport.filename(base: "附件清单", fileExtension: "md")
+            .hasPrefix("附件清单-"))
+        try check(KeyboardShortcuts.all.contains { $0.id == "export-all-attachments" && $0.keys == "⌃⌘⇧B" })
+        try check(KeyboardShortcuts.filter(query: "导出全部项目附件").contains { $0.id == "export-all-attachments" })
     }
 
     func exportProjectOverviewShortcut() throws {
@@ -12331,7 +12511,7 @@ struct WorkflowTests {
         // 敲“附件”也能搜到这一条。
         let shortcuts = KeyboardShortcuts.all
         try check(shortcuts.contains { $0.id == "attachments" && $0.keys == "⌘⇧A" })
-        try check(KeyboardShortcuts.filter(query: "附件").map(\.id) == ["attachments", "next-attachment", "prev-attachment", "add-attachment", "clear-draft-attachments", "copy-role-attachments", "export-role-attachments", "copy-project-attachments", "export-project-attachments", "next-attachment-role", "prev-attachment-role"])
+        try check(KeyboardShortcuts.filter(query: "附件").map(\.id) == ["attachments", "next-attachment", "prev-attachment", "add-attachment", "clear-draft-attachments", "copy-role-attachments", "export-role-attachments", "copy-project-attachments", "export-project-attachments", "next-attachment-role", "prev-attachment-role", "copy-all-attachments", "export-all-attachments"])
     }
 
     func findShortcutsAreListed() throws {

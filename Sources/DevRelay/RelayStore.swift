@@ -983,6 +983,34 @@ final class RelayStore {
         guard !lines.isEmpty else { return nil }
         return lines.joined(separator: "\n")
     }
+    /// 全部项目有轮次耗时的分支总数：「对话」菜单里
+    /// 写出来，复制前知道会抄走几支的耗时。
+    var allProjectsTurnStatsCount: Int {
+        data.projects.reduce(0) { total, project in
+            total + project.roles.filter { $0.turnStats?.summary != nil }.count
+        }
+    }
+
+    /// 全部项目轮次耗时（GitHub Actions 运行耗时跨仓
+    /// 库汇总的键盘思路）：周报里一口气写几个项目各
+    /// 支跑了几轮、平均多久时 ⌃⌘Y 直接进剪贴板，一
+    /// 个项目一段、段内一支一行，不用逐个切项目复
+    /// 制；每行和当前项目同一份 TurnStats.summary，
+    /// 只含有跑完过一轮的支和项目。一支都没跑完过
+    /// 时为 nil，菜单项跟着禁用。⌃⌘W 是当前项目，
+    /// 这个键是全部项目。
+    var allProjectsTurnStatsText: String? {
+        let sections = data.projects.compactMap { project -> String? in
+            let lines = project.roles.compactMap { role -> String? in
+                guard let summary = role.turnStats?.summary else { return nil }
+                return "\(role.name)：\(summary)"
+            }
+            guard !lines.isEmpty else { return nil }
+            return "# \(project.name) — 轮次耗时\n\n" + lines.joined(separator: "\n")
+        }
+        guard !sections.isEmpty else { return nil }
+        return sections.joined(separator: "\n\n")
+    }
     /// 当前分支最近轮次记录条数：「对话」菜单里写出
     /// 来，复制前知道会抄走几条；没选分支时是 0。
     var currentRoleRecentTurnCount: Int {
@@ -1099,6 +1127,37 @@ final class RelayStore {
             let entries = BranchAttachments.collect(from: role.messages)
             guard !entries.isEmpty else { return nil }
             return BranchAttachments.markdown(entries: entries, roleName: role.name)
+        }
+        guard !sections.isEmpty else { return nil }
+        return sections.joined(separator: "\n")
+    }
+    /// 全部项目全部支的附件总数：「对话」菜单里写出
+    /// 来，复制清单前知道会抄走几个。
+    var allProjectsAttachmentCount: Int {
+        data.projects.reduce(0) { total, project in
+            total + project.roles.reduce(0) {
+                $0 + BranchAttachments.collect(from: $1.messages).count
+            }
+        }
+    }
+
+    /// 全部项目附件清单 Markdown（Slack 文件浏览跨工
+    /// 作区汇总的键盘思路）：汇报里列几个项目各支发
+    /// 过哪些文件时 ⌃⌘B 直接进剪贴板，一个项目一
+    /// 段、段内一支一节，不用逐个切项目复制；每节
+    /// 和当前分支同一份 BranchAttachments.markdown，
+    /// 只含有附件的支和项目。一个附件都没有时为
+    /// nil，菜单项跟着禁用。⌃⌘A 是当前项目，这个
+    /// 键是全部项目。
+    var allProjectsAttachmentsMarkdown: String? {
+        let sections = data.projects.compactMap { project -> String? in
+            let roles = project.roles.compactMap { role -> String? in
+                let entries = BranchAttachments.collect(from: role.messages)
+                guard !entries.isEmpty else { return nil }
+                return BranchAttachments.markdown(entries: entries, roleName: role.name)
+            }
+            guard !roles.isEmpty else { return nil }
+            return "# \(project.name) — 附件清单\n\n" + roles.joined(separator: "\n")
         }
         guard !sections.isEmpty else { return nil }
         return sections.joined(separator: "\n")
