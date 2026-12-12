@@ -152,6 +152,11 @@ enum KeyboardShortcuts {
         KeyboardShortcutItem(id: "prev-cancelled", keys: "⌘⇧-", action: "跳到上一条已中止的消息"),
         KeyboardShortcutItem(id: "copy-turn-stats", keys: "⌘⌥⇧=", action: "复制当前分支轮次耗时"),
         KeyboardShortcutItem(id: "copy-recent-turns", keys: "⌘⌥⇧-", action: "复制全部最近轮次记录"),
+        KeyboardShortcutItem(id: "copy-all-starred", keys: "⌘⇧;", action: "复制全部收藏清单"),
+        KeyboardShortcutItem(id: "copy-role-attachments", keys: "⌘⇧\\", action: "复制当前分支附件清单"),
+        KeyboardShortcutItem(id: "copy-handoff-records", keys: "⌘⌥⇧[", action: "复制当前项目交接记录"),
+        KeyboardShortcutItem(id: "copy-diagnostics", keys: "⌘⌥⇧\\", action: "复制全部诊断日志"),
+        KeyboardShortcutItem(id: "copy-role-prompt", keys: "⌘⌥⇧`", action: "复制当前分支角色提示词"),
     ]
 
     /// 按按键或动作筛（Raycast 命令面板的搜索思路）：快捷键攒到二十多条，

@@ -983,6 +983,26 @@ final class RelayStore {
         guard let role, !role.recentTurns.isEmpty else { return nil }
         return TurnLog.text(role.recentTurns)
     }
+    /// 当前分支附件总数：「对话」菜单里写出来，复制
+    /// 清单前知道会抄走几个；没选分支时是 0。
+    var currentRoleAttachmentCount: Int {
+        guard let role else { return 0 }
+        return BranchAttachments.collect(from: role.messages).count
+    }
+
+    /// 当前分支附件清单 Markdown（Slack 文件浏览复制
+    /// 清单的键盘思路）：汇报里列这一支发过哪些文件
+    /// 时 ⌘⇧\ 直接进剪贴板，不用先开附件一览再点复
+    /// 制；和一览复制同一份 BranchAttachments.markdown，
+    /// 名字、大小、谁发的和所在消息首行一起带上。一
+    /// 个附件都没有时为 nil，菜单项跟着禁用。⌘⇧A 是
+    /// 打开附件一览，⌘⇧\ 是整份清单抄走。
+    var currentRoleAttachmentsMarkdown: String? {
+        guard let role else { return nil }
+        let entries = BranchAttachments.collect(from: role.messages)
+        guard !entries.isEmpty else { return nil }
+        return BranchAttachments.markdown(entries: entries, roleName: role.name)
+    }
     /// 当前项目的概览一行（Linear / GitHub 统计行的键盘
     /// 思路）：汇报里写这个项目攒了几个分支、多少条
     /// 消息、几张卡还等着审时 ⌘⇧Z 直接进剪贴板，不用
@@ -1072,6 +1092,73 @@ final class RelayStore {
     var allPendingMarkdown: String? {
         guard pendingCardTotal > 0 else { return nil }
         return PendingOverview.markdown(groups: PendingOverview.groups(projects: data.projects))
+    }
+
+    /// 全部项目的收藏总数：「文件」菜单里写出来，复制
+    /// 清单前知道会抄走几条；已归档分支的收藏也算，
+    /// 和收藏一览同一口径。
+    var starredTotalCount: Int {
+        StarredOverview.totalStarred(in: data.projects)
+    }
+
+    /// 全部收藏清单 Markdown（Slack Saved Items 导出
+    /// 的键盘思路）：星标攒的是要点，整份贴进复盘时
+    /// ⌘⇧; 直接进剪贴板，不用先开收藏一览再点复制；
+    /// 和一览复制同一份 StarredOverview.markdown，全部
+    /// 项目都写。没有收藏时为 nil，菜单项跟着禁用。
+    /// ⌘⇧S 是打开收藏一览，⌘⇧; 是整份抄走。
+    var allStarredMarkdown: String? {
+        guard starredTotalCount > 0 else { return nil }
+        return StarredOverview.markdown(
+            groups: StarredOverview.groups(projects: data.projects),
+            projects: data.projects)
+    }
+
+    /// 当前项目交接记录 Markdown（Linear / GitHub 导
+    /// 出的键盘思路）：整份交接记录贴进周报或复盘时
+    /// ⌘⌥⇧[ 直接进剪贴板，不用先导出成文件再打开抄；
+    /// 和导出全部交接记录同一份 CardExport.markdown，
+    /// 待处理最老优先在前、记录最新优先在后。一张卡
+    /// 都没有时为 nil，菜单项跟着禁用。⌘⇧O 是导出成
+    /// 文件，⌘⌥⇧[ 是直接抄走。
+    var currentProjectHandoffMarkdown: String? {
+        guard let project, !project.cards.isEmpty else { return nil }
+        let cards = project.awaitingCards() + project.historyCards()
+        return CardExport.markdown(projectName: project.name, cards: cards,
+                                   roleName: { project.role($0)?.name })
+    }
+
+    /// 诊断日志条数：「帮助」菜单里写出来，复制前知
+    /// 道会抄走几条；只记内存、最多 100 条。
+    var diagnosticCount: Int {
+        AdapterDiagnostics.entries().count
+    }
+
+    /// 全部诊断日志文本（Xcode 控制台复制日志的键盘
+    /// 思路）：适配器遇到读不懂的内容、要把日志贴进
+    /// issue 时 ⌘⌥⇧\ 直接进剪贴板，不用先开诊断日志
+    /// 再点复制；和日志页复制全部同一份
+    /// DiagnosticExport.text，一行一条、前面带时刻。
+    /// 一条记录都没有时为 nil，菜单项跟着禁用。⌘⇧D
+    /// 是打开诊断日志，⌘⌥⇧\ 是整份抄走。
+    var diagnosticsText: String? {
+        let entries = AdapterDiagnostics.entries()
+        guard !entries.isEmpty else { return nil }
+        return DiagnosticExport.text(entries: entries)
+    }
+
+    /// 当前分支的角色提示词（VS Code 复制设置的键盘
+    /// 思路）：只想把这一支的提示词贴到别的分支或文
+    /// 档里时 ⌘⌥⇧` 直接进剪贴板，不用先进分支设置
+    /// 点“复制提示词”，也不用复制整份配置再删其余
+    /// 字段；复制的是存下来的提示词原文，和分支设置
+    /// 同一口径。没选分支或提示词只有空白时为 nil，
+    /// 菜单项跟着禁用。⌘⌥` 是导出当前分支配置，多按
+    /// 一个 ⇧ 是只抄提示词。
+    var currentRolePromptText: String? {
+        guard let instructions = role?.instructions,
+              !instructions.trimmed.isEmpty else { return nil }
+        return instructions
     }
 
     /// 下一张要审的待确认卡（Linear 审队列的思路）：全部项目里
