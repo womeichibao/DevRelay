@@ -58,6 +58,21 @@ struct QuickSwitchItem: Identifiable, Sendable {
 }
 
 enum QuickSwitch {
+    /// 是否有只看开关开着（Linear 清除筛选的思路，和待处理总览、
+    /// 全局搜索一键清除同一条线）：六个只看开关可以叠加，清完
+    /// 一轮想回到全部时一个一个点回去太绕；任一开着就给“清除
+    /// 筛选”入口，点一下全关。查询词有自己的清空按钮，不算在
+    /// 这里，清除筛选也不动查询词。纯函数，方便测试。
+    static func hasActiveOnlyFilter(unreadOnly: Bool = false,
+                                    pendingOnly: Bool = false,
+                                    runningOnly: Bool = false,
+                                    draftOnly: Bool = false,
+                                    pinnedOnly: Bool = false,
+                                    archivedOnly: Bool = false) -> Bool {
+        unreadOnly || pendingOnly || runningOnly
+            || draftOnly || pinnedOnly || archivedOnly
+    }
+
     /// 按名字、项目名、模型名、分支备注或项目备注过滤（忽略大小写）；
     /// 空查询返回全部。只看未读开着时（Slack 未读汇总的思路）再
     /// 筛掉没未读的分支：好几个分支都有新消息时，⌘K 里只列有
