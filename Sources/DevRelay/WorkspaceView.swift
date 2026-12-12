@@ -2297,6 +2297,11 @@ private struct ConversationView: View {
                 .buttonStyle(.borderless)
                 .help("跳到引用的那条原文")
                 .accessibilityLabel("跳到引用的原文")
+                // 右键复制引用原文（Slack 引用复制的思路）：芯片上只露
+                // 首行，想把原文整段贴到别处不用先跳过去再找那条复制。
+                .contextMenu {
+                    Button("复制引用原文") { _ = copyMessageText(messageText(quoted)) }
+                }
             }
             if !text.isEmpty {
                 FoldableMessage(source: text, inverted: true, forceExpanded: expandAllLongMessages)
@@ -2490,6 +2495,12 @@ private struct ConversationView: View {
                         .buttonStyle(.plain)
                         .help("点一下把这句填进输入框，改几个字就能发")
                         .accessibilityLabel("试试：\(suggestion)")
+                        // 右键复制开场白（ChatGPT 建议复制的思路）：
+                        // 这句想贴到别的分支或文档里，不用先填进输入框
+                        // 再全选复制，右键直接抄走原文。
+                        .contextMenu {
+                            Button("复制开场白") { _ = copyMessageText(suggestion) }
+                        }
                     }
                 }
                 .padding(.top, 10)
@@ -2799,6 +2810,12 @@ private struct ConversationView: View {
                 // 回车选的就是鼠标下面那一行。
                 .onHover { if $0 { slashIndex = index } }
                 .accessibilityLabel(command.name + "，" + command.hint)
+                // 右键复制模板正文（Raycast Snippets 复制片段的思路，
+                // 和口令模板右键复制正文同一条线）：这条模板想贴到
+                // 别处，不用先填进输入框再全选复制。
+                .contextMenu {
+                    Button("复制模板正文") { _ = copyMessageText(command.template) }
+                }
             }
         }
         .padding(5)
@@ -2927,6 +2944,16 @@ private struct ConversationView: View {
                             // 回车选的就是鼠标下面那一行。
                             .onHover { if $0 { mentionIndex = index } }
                             .accessibilityLabel("提及\(target.name)")
+                            // 右键复制分支名和备注（Finder / VS Code 复制
+                            // 名称的思路，和侧边栏分支右键同一条线）：
+                            // 提及之前想把分支名写进汇报，不用切过去抄；
+                            // 没写备注不给复制备注。
+                            .contextMenu {
+                                Button("复制分支名") { _ = copyMessageText(target.name) }
+                                if !target.note.trimmed.isEmpty {
+                                    Button("复制分支备注") { _ = copyMessageText(target.note.trimmed) }
+                                }
+                            }
                             .id(index)
                         }
                     }
@@ -3026,6 +3053,12 @@ private struct ConversationView: View {
                     .font(.system(size: 12))
                     .foregroundStyle(RelayPalette.muted)
                     .lineLimit(1)
+                    // 右键复制引用原文（Slack 引用复制的思路，和消息上
+                    // 的引用芯片同一条线）：条上只露首行，原文整段想
+                    // 贴到别处不用取消引用再回去找那条复制。
+                    .contextMenu {
+                        Button("复制引用原文") { _ = copyMessageText(messageText(quoted)) }
+                    }
             }
             Spacer(minLength: 4)
             Button { quotedMessageID = nil } label: {
@@ -4219,6 +4252,16 @@ private struct HandoffPane: View {
             // 先不确认时右键直接抄；没写备注不给这一项。
             if !card.note.trimmed.isEmpty {
                 Button("复制备注") { _ = copyMessageText(card.note.trimmed) }
+            }
+            // 复制验收条件（GitHub 任务清单的思路，和卡片详情复制全部
+            // 同一条线）：审卡前想把验收贴回对话核对，不用点开详情；
+            // 勾没勾一起带上，没写验收不给这一项。
+            if !card.acceptance.trimmed.isEmpty {
+                Button("复制验收条件") {
+                    _ = copyMessageText(AcceptanceChecklist.text(
+                        acceptance: card.acceptance,
+                        checked: Set(card.checkedAcceptance)))
+                }
             }
             Button("复制口令") {
                 _ = copyMessageText(RelayProtocol.delivery(
