@@ -1627,6 +1627,9 @@ struct AttachmentsSheet: View {
     // 附件按类型筛选（Slack 文件浏览的筛选思路）：图片和文件分开看，
     // 找截图不用在文档里翻，找文档不用在截图里翻。
     @State private var kind: BranchAttachments.Kind = .all
+    // 附件按发送者筛选（Slack 文件浏览按发送者筛的思路）：自己发的
+    // 需求截图和 AI 产出的文件分开看。
+    @State private var sender: BranchAttachments.Sender = .all
     // 附件按文件名搜索：和类型筛选叠加用，附件多了先按类型收窄、再按名字找。
     @State private var query = ""
     // 附件排序：默认按消息顺序，大文件多时按大小找最大的、按名字找某个文件。
@@ -1637,7 +1640,9 @@ struct AttachmentsSheet: View {
     private var entries: [BranchAttachmentEntry] { BranchAttachments.collect(from: messages) }
     private var filtered: [BranchAttachmentEntry] {
         BranchAttachments.sorted(entries: BranchAttachments.search(
-            entries: BranchAttachments.filter(entries: entries, kind: kind), query: query), by: sort)
+            entries: BranchAttachments.filter(
+                entries: BranchAttachments.filter(entries: entries, kind: kind),
+                sender: sender), query: query), by: sort)
     }
 
     var body: some View {
@@ -1677,6 +1682,13 @@ struct AttachmentsSheet: View {
                     }
                     .pickerStyle(.segmented)
                     .accessibilityLabel("按类型筛选附件")
+                    Picker("发送者", selection: $sender) {
+                        ForEach(BranchAttachments.Sender.allCases, id: \.self) { sender in
+                            Text(sender.title).tag(sender)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    .accessibilityLabel("按发送者筛选附件")
                     HStack {
                         // 附件总计：筛出来的共几张、合计多大，清理大文件前先看一眼。
                         Text(BranchAttachments.summary(entries: filtered))
@@ -1699,7 +1711,7 @@ struct AttachmentsSheet: View {
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
                     if filtered.isEmpty {
-                        Text(query.trimmed.isEmpty ? "没有\(kind.title)附件。" : "没有匹配「\(query.trimmed)」的附件。")
+                        Text(query.trimmed.isEmpty ? "没有符合筛选的附件。" : "没有匹配「\(query.trimmed)」的附件。")
                             .font(.system(size: 13))
                             .foregroundStyle(RelayPalette.muted)
                             .frame(maxWidth: .infinity, alignment: .leading)
@@ -2986,25 +2998,57 @@ struct PendingOverviewSheet: View {
 struct StarredOverviewSheet: View {
     let store: RelayStore
     @Environment(\.dismiss) private var dismiss
+    // 收藏关键字搜索（Slack Saved Items 的搜索思路）：收藏攒多了只记得
+    // 大概说了什么时敲词找，不用一个项目一个项目翻。
+    @State private var query = ""
 
     private var groups: [StarredOverview.Group] {
-        StarredOverview.groups(projects: store.data.projects)
+        StarredOverview.groups(projects: store.data.projects, query: query)
     }
+
+    private var total: Int { StarredOverview.totalStarred(in: store.data.projects) }
+    private var shown: Int { groups.reduce(0) { $0 + $1.count } }
 
     var body: some View {
         DialogFrame(title: "收藏一览", symbol: "star", width: 560) {
             VStack(alignment: .leading, spacing: 12) {
-                Text("全部项目共 \(StarredOverview.totalStarred(in: store.data.projects)) 条收藏，点一下跳到那条消息。")
+                Text(query.trimmed.isEmpty
+                     ? "全部项目共 \(total) 条收藏，点一下跳到那条消息。"
+                     : "筛出 \(shown) 条收藏，点一下跳到那条消息。")
                     .font(.system(size: 12))
                     .foregroundStyle(RelayPalette.muted)
+                if total > 0 {
+                    HStack(spacing: 6) {
+                        Image(systemName: "magnifyingglass")
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(RelayPalette.muted)
+                            .accessibilityHidden(true)
+                        TextField("按正文、分支或项目搜…", text: $query)
+                            .textFieldStyle(.plain)
+                            .font(.system(size: 12))
+                        if !query.isEmpty {
+                            Button { query = "" } label: {
+                                Label("清空搜索", systemImage: "xmark.circle.fill").labelStyle(.iconOnly)
+                            }
+                            .buttonStyle(.plain)
+                            .foregroundStyle(RelayPalette.muted)
+                        }
+                    }
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 5)
+                    .background(RelayPalette.pane, in: Capsule())
+                    .overlay { Capsule().strokeBorder(RelayPalette.line).allowsHitTesting(false) }
+                }
                 if groups.isEmpty {
                     VStack(spacing: 7) {
                         Image(systemName: "star")
                             .font(.system(size: 22, weight: .light))
                             .accessibilityHidden(true)
-                        Text("暂无收藏消息")
+                        Text(total == 0 ? "暂无收藏消息" : "没有匹配「\(query.trimmed)」的收藏")
                             .font(.system(size: 12, weight: .medium))
-                        Text("在对话里点消息旁的星标，留下的要点会出现在这里。")
+                        Text(total == 0
+                             ? "在对话里点消息旁的星标，留下的要点会出现在这里。"
+                             : "换个词试试，或清空搜索看全部收藏。")
                             .font(.system(size: 11))
                     }
                     .foregroundStyle(RelayPalette.muted)
@@ -3075,6 +3119,21 @@ struct StarredOverviewSheet: View {
                                             }
                                             .buttonStyle(.plain)
                                             .accessibilityLabel("跳到\(entry.roleName)的收藏消息")
+                                            // 右键直接处理（Slack Saved Items 的思路）：
+                                            // 过期的收藏在一览里取消，不用跳过去再
+                                            // 找星标；正文也能直接复制带走。
+                                            .contextMenu {
+                                                Button("取消收藏") {
+                                                    store.toggleStarred(messageID: entry.message.id,
+                                                                        for: entry.roleID,
+                                                                        in: entry.projectID)
+                                                }
+                                                Button("复制消息") {
+                                                    NSPasteboard.general.clearContents()
+                                                    NSPasteboard.general.setString(entry.message.text,
+                                                                                   forType: .string)
+                                                }
+                                            }
                                         }
                                     }
                                 }

@@ -147,6 +147,7 @@ struct WorkflowTests {
         try tests.clearMessagesKeepsStarredWhenAsked()
         try tests.cardExportMarkdownListsStatusRouteAndBrief()
         try tests.branchAttachmentsFilterSplitsImagesAndFiles()
+        try tests.branchAttachmentsFilterBySender()
         try tests.branchAttachmentsSearchByName()
         try tests.cardReviewNextPendingMovesThroughPendingCards()
         try tests.turnDurationStrings()
@@ -204,6 +205,9 @@ struct WorkflowTests {
         try tests.pendingOverviewJumpSwitchesProjectAndOpensCard()
         try await tests.confirmCancelRestoreCardAcrossProjects()
         try tests.starredOverviewGroupsAcrossProjects()
+        try tests.starredOverviewSearchFiltersByKeyword()
+        try await tests.toggleStarredAcrossProjects()
+        try await tests.clearFinishedCardsKeepsAwaitingAndSent()
         try tests.quickSwitchFiltersByNote()
         try await tests.duplicateCardCopiesTaskAsPending()
         try tests.sendKeyPreferencePersists()
@@ -253,6 +257,7 @@ struct WorkflowTests {
         try tests.turnNotificationTargetRoundTripsThroughPendingTarget()
         try tests.turnNotificationContentForSuccessAndFailure()
         try tests.turnNotificationPreferencePersists()
+        try tests.turnNotificationFailureOnlyPreference()
         try await tests.recentTurnsRecordSuccessAndFailure()
         try tests.modelMenuChoicesListCurrentProviderModels()
         try tests.modelMenuChoicesForCompatibleListsConnections()
@@ -267,7 +272,7 @@ struct WorkflowTests {
         try tests.appearancePreferenceMapsAndPersists()
         try tests.sidebarWidthClampsAndPersists()
         try tests.claudeSessionsCarryLastActive()
-        print("工作流、模型、项目设置、附件与 Markdown 261 项检查通过。")
+        print("工作流、模型、项目设置、附件与 Markdown 266 项检查通过。")
     }
 
     func routesApprovedTaskAndResult() async throws {
@@ -3426,6 +3431,24 @@ struct WorkflowTests {
         try check(BranchAttachments.filter(entries: [], kind: .images).isEmpty)
     }
 
+    func branchAttachmentsFilterBySender() throws {
+        // 附件按发送者筛选：我发的是用户消息带的，AI 发的是回复带的；
+        // 全部不限制；和类型筛选叠加用。
+        let messages = [
+            RelayMessage(isUser: true, text: "图", attachments: [RelayAttachment(name: "需求.png", isImage: true)]),
+            RelayMessage(isUser: false, text: "文", attachments: [RelayAttachment(name: "报告.pdf", isImage: false)]),
+            RelayMessage(isUser: false, text: "图", attachments: [RelayAttachment(name: "效果.png", isImage: true)]),
+        ]
+        let entries = BranchAttachments.collect(from: messages)
+        try check(BranchAttachments.filter(entries: entries, sender: .all).count == 3)
+        try check(BranchAttachments.filter(entries: entries, sender: .mine).map(\.attachment.name) == ["需求.png"])
+        try check(BranchAttachments.filter(entries: entries, sender: .ai).map(\.attachment.name) == ["报告.pdf", "效果.png"])
+        let aiImages = BranchAttachments.filter(
+            entries: BranchAttachments.filter(entries: entries, sender: .ai), kind: .images)
+        try check(aiImages.map(\.attachment.name) == ["效果.png"])
+        try check(BranchAttachments.filter(entries: [], sender: .mine).isEmpty)
+    }
+
     func branchAttachmentsSearchByName() throws {
         // 附件按文件名搜索：空查询返回全部，不区分大小写；和类型筛选叠加用。
         let messages = [
@@ -4675,6 +4698,101 @@ struct WorkflowTests {
         try check(StarredOverview.groups(projects: [projectB]).isEmpty)
     }
 
+    func starredOverviewSearchFiltersByKeyword() throws {
+        // 收藏一览关键字搜索：正文、分支名、项目名对得上的都留，
+        // 不区分大小写；没收藏的消息不因为正文对上就混进来，
+        // 空查询和不带查询同一口径。
+        var project = RelayProject(name: "支付项目", directory: "/tmp/pay")
+        var business = try require(project.business)
+        business.messages = [
+            RelayMessage(isUser: false, text: "登录接口先定下来", starred: true),
+            RelayMessage(isUser: false, text: "退款规则待确认", starred: true),
+            RelayMessage(isUser: true, text: "登录页也要改", created: Date()),
+        ]
+        project.roles.replaceByID(business)
+        let byText = StarredOverview.groups(projects: [project], query: "登录")
+        try check(byText.first?.count == 1)
+        try check(byText.first?.sections.first?.entries.first?.message.text == "登录接口先定下来")
+        // 分支名、项目名对上时整段都留。
+        try check(StarredOverview.groups(projects: [project], query: "主业务").first?.count == 2)
+        try check(StarredOverview.groups(projects: [project], query: "支付").first?.count == 2)
+        try check(StarredOverview.groups(projects: [project], query: "不存在的词").isEmpty)
+        try check(StarredOverview.groups(projects: [project], query: "  ").first?.count == 2)
+        try check(StarredOverview.groups(projects: [project]).first?.count == 2)
+    }
+
+    func toggleStarredAcrossProjects() async throws {
+        // 收藏一览里取消别的项目的收藏：以前 toggleStarred 只查当前
+        // 项目，别的项目的星标点了没反应；现在按消息所在的项目处理，
+        // 当前项目不被切走。
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = RelayStore(dataURL: directory.appending(path: "local.json")) { _, _, _, _, _ in
+            AgentReply(text: "已处理。")
+        }
+        store.addProject(name: "甲", directory: directory.path)
+        let projectA = try require(store.project)
+        let dirB = directory.appending(path: "b")
+        try FileManager.default.createDirectory(at: dirB, withIntermediateDirectories: true)
+        store.addProject(name: "乙", directory: dirB.path)
+        let projectB = try require(store.project)
+        let roleB = try require(store.role)
+        try check(store.send("乙的要点"))
+        try await waitForTurns(store)
+        let messageB = try require(store.data.projects.first { $0.id == projectB.id }?
+            .role(roleB.id)?.messages.first { $0.isUser })
+        store.toggleStarred(messageID: messageB.id, for: roleB.id, in: projectB.id)
+        func starredB() -> Bool? {
+            store.data.projects.first { $0.id == projectB.id }?
+                .role(roleB.id)?.messages.first { $0.id == messageB.id }?.starred
+        }
+        try check(starredB() == true)
+        // 切回项目甲，再取消项目乙的收藏。
+        store.selectProject(projectA.id)
+        store.toggleStarred(messageID: messageB.id, for: roleB.id, in: projectB.id)
+        try check(starredB() == false)
+        try check(store.project?.id == projectA.id)
+        // 不存在的消息不报错、不动数据。
+        store.toggleStarred(messageID: UUID(), for: roleB.id, in: projectB.id)
+        try check(starredB() == false)
+    }
+
+    func clearFinishedCardsKeepsAwaitingAndSent() async throws {
+        // 清理已完成交接卡：只删已回传和已撤销的，待确认和等待回传
+        // （已送达）的留着；没有可清的返回 0。
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = RelayStore(dataURL: directory.appending(path: "local.json")) { _, _, _, _, _ in
+            AgentReply(text: "已处理。")
+        }
+        store.addProject(name: "样本", directory: directory.path)
+        let project = try require(store.project)
+        let business = try require(project.business)
+        let developer = try require(project.roles.first { $0.kind == .developer })
+        for title in ["跑完的", "撤销的", "待确认的"] {
+            store.saveCard(RelayCard(source: business.id, target: developer.id,
+                                     title: title, brief: "做\(title)"))
+        }
+        let cards = try require(store.project).cards
+        try check(cards.count == 3)
+        store.confirmCard(cards[0].id)
+        try await waitForTurns(store)
+        store.cancelCard(cards[1].id)
+        // 跑完的原任务卡已回传、回传卡已送达等审核，撤销的已撤销，
+        // 第三张还待确认。
+        let before = try require(store.project).cards
+        try check(before.count == 4)
+        try check(before.first { $0.id == cards[0].id }?.status == .returned)
+        try check(store.clearFinishedCards(in: project.id) == 2)
+        let after = try require(store.project).cards
+        try check(after.count == 2)
+        try check(after.allSatisfy { [.pending, .sent].contains($0.status) })
+        try check(after.contains { $0.id == cards[2].id })
+        // 再清一次没有可清的，不报错。
+        try check(store.clearFinishedCards(in: project.id) == 0)
+        try check(store.clearFinishedCards(in: UUID()) == 0)
+    }
+
     func quickSwitchFiltersByNote() throws {
         // ⌘K 按备注找分支：备注写着负责什么，只记得负责什么、忘了分支
         // 叫什么时敲备注里的词也能跳过去；和侧边栏分支搜索同一口径。
@@ -5787,6 +5905,29 @@ struct WorkflowTests {
         try check(TurnNotificationPreference.load() == false)
         TurnNotificationPreference.save(true)
         try check(TurnNotificationPreference.load() == true)
+    }
+
+    func turnNotificationFailureOnlyPreference() throws {
+        // 只在失败时发通知：默认成功失败都发；开了之后只有失败发，
+        // 总开关关着时什么都不发；偏好重启后还在。
+        try check(TurnNotification.shouldPost(outcome: .success, enabled: true, failureOnly: false))
+        try check(TurnNotification.shouldPost(outcome: .failed, enabled: true, failureOnly: false))
+        try check(!TurnNotification.shouldPost(outcome: .success, enabled: true, failureOnly: true))
+        try check(TurnNotification.shouldPost(outcome: .failed, enabled: true, failureOnly: true))
+        try check(!TurnNotification.shouldPost(outcome: .cancelled, enabled: true, failureOnly: true))
+        try check(!TurnNotification.shouldPost(outcome: .failed, enabled: false, failureOnly: false))
+        let previous = UserDefaults.standard.object(forKey: TurnNotificationPreference.failureOnlyKey)
+        defer {
+            if let previous {
+                UserDefaults.standard.set(previous, forKey: TurnNotificationPreference.failureOnlyKey)
+            } else {
+                UserDefaults.standard.removeObject(forKey: TurnNotificationPreference.failureOnlyKey)
+            }
+        }
+        UserDefaults.standard.removeObject(forKey: TurnNotificationPreference.failureOnlyKey)
+        try check(TurnNotificationPreference.loadFailureOnly() == false)
+        TurnNotificationPreference.saveFailureOnly(true)
+        try check(TurnNotificationPreference.loadFailureOnly() == true)
     }
 
     func turnAttentionNudgesOnlyOnNewCompletion() throws {
