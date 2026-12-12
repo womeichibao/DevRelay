@@ -412,6 +412,25 @@ final class RelayStore {
         jumpToMessageID = messageID
     }
 
+    /// 下一个有未读的分支（Slack 跳到下一个未读频道的思路）：「前往」
+    /// 菜单的禁用状态也看它，没有未读时菜单项是灰的，不用点了才发现
+    /// 什么都不发生。
+    var nextUnreadTarget: (projectID: UUID, roleID: UUID)? {
+        UnreadJump.nextUnread(projects: data.projects,
+                              currentProjectID: selectedProjectID,
+                              currentRoleID: selectedRoleID)
+    }
+
+    /// 跳到下一个有未读的分支（⌘⇧U）：跨项目时先切项目、再切分支，
+    /// 和全局搜索跨项目跳消息同一条路；点开分支时未读分隔线照常画。
+    func jumpToNextUnread() {
+        guard let target = nextUnreadTarget else { return }
+        if target.projectID != selectedProjectID {
+            selectProject(target.projectID)
+        }
+        selectRole(target.roleID)
+    }
+
     /// 正在看的分支新消息算已读：轮次里追加消息时，如果该分支正被看着，
     /// 已读数跟到当前消息数，免得切走再回来时把刚看过的消息算成未读。
     private func markReadIfSelected(_ roleID: UUID, in project: inout RelayProject) {

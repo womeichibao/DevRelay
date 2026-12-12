@@ -41,6 +41,12 @@ struct DevRelayApp: App {
                     .keyboardShortcut("t", modifiers: [.command, .shift])
                 Button("收藏一览…") { store.showStarredOverview = true }
                     .keyboardShortcut("s", modifiers: [.command, .shift])
+                // 跳到下一个未读分支（Slack 跳到下一个未读频道的思路）：
+                // 未读角标散在几个项目里时，⌘⇧U 一个一个清过去，不用
+                // 在侧边栏和项目菜单里翻；没有未读时禁用。
+                Button("下一个未读分支") { store.jumpToNextUnread() }
+                    .keyboardShortcut("u", modifiers: [.command, .shift])
+                    .disabled(store.nextUnreadTarget == nil)
                 Divider()
                 Button("上一个项目") { store.selectAdjacentProject(step: -1) }
                     .keyboardShortcut(.leftArrow, modifiers: [.command, .option])
