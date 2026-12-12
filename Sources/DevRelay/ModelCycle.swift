@@ -12,4 +12,15 @@ enum ModelCycle {
         }
         return choices[(index + 1) % choices.count]
     }
+
+    /// 当前模型之前的上一个；到了开头绕回最后一个；当前不在
+    /// 列表里时从最后一个开始。⌘⌥M 切过头时退回来，不用再
+    /// 绕一整圈。
+    static func previous(choices: [ModelChoice], current: ModelSelection) -> ModelChoice? {
+        guard !choices.isEmpty else { return nil }
+        guard let index = choices.firstIndex(where: { $0.selection == current }) else {
+            return choices.last
+        }
+        return choices[(index + choices.count - 1) % choices.count]
+    }
 }
