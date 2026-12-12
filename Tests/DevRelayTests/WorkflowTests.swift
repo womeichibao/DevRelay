@@ -158,6 +158,11 @@ struct WorkflowTests {
         try tests.projectSettingsShortcut()
         try tests.exportProjectShortcut()
         try tests.copyProjectDirectoryShortcut()
+        try tests.starredOnlyShortcut()
+        try tests.speakerFilterShortcut()
+        try await tests.expandLongMessagesShortcut()
+        try tests.collapseOldDaysShortcut()
+        try await tests.copyConversationShortcut()
         try tests.messageDaysJumpTargetsListDays()
         try tests.dayCollapseTogglesExceptToday()
         try tests.dayCollapseCollapseAllExcludesToday()
@@ -393,7 +398,7 @@ struct WorkflowTests {
         try tests.sidebarWidthClampsAndPersists()
         try tests.handoffPaneWidthClampsAndPersists()
         try tests.claudeSessionsCarryLastActive()
-        print("工作流、模型、项目设置、附件与 Markdown 901 项检查通过。")
+        print("工作流、模型、项目设置、附件与 Markdown 956 项检查通过。")
     }
 
     func routesApprovedTaskAndResult() async throws {
@@ -3828,6 +3833,130 @@ struct WorkflowTests {
         try check(store.currentProjectDirectoryPath?.hasSuffix(directory.lastPathComponent) == true)
         try check(KeyboardShortcuts.all.contains { $0.id == "copy-project-directory" && $0.keys == "⌘⌥⇧P" })
         try check(KeyboardShortcuts.filter(query: "工作目录").contains { $0.id == "copy-project-directory" })
+    }
+
+    func starredOnlyShortcut() throws {
+        // ⌘⌥⇧F 只看收藏：没建项目时没有可切换的、菜单项
+        // 禁用；建好后请求一次计数加一、动作记成只看收藏，
+        // 连按两次计数接着加（对话视图靠计数变化触发）。
+        // 快捷键已登记，敲“只看收藏”能查到。
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = RelayStore(dataURL: directory.appending(path: "local.json")) { _, _, _, _, _ in
+            AgentReply(text: "好的。")
+        }
+        try check(!store.canToggleStarredOnly)
+        try check(!store.requestToggleStarredOnly())
+        try check(store.conversationHeaderRequest.counter == 0)
+        try check(store.conversationHeaderRequest.action == nil)
+        store.addProject(name: "示例", directory: directory.path)
+        try check(store.canToggleStarredOnly)
+        try check(store.requestToggleStarredOnly())
+        try check(store.conversationHeaderRequest.counter == 1)
+        try check(store.conversationHeaderRequest.action == .starredOnly)
+        try check(store.requestToggleStarredOnly())
+        try check(store.conversationHeaderRequest.counter == 2)
+        try check(KeyboardShortcuts.all.contains { $0.id == "starred-only" && $0.keys == "⌘⌥⇧F" })
+        try check(KeyboardShortcuts.filter(query: "只看收藏").contains { $0.id == "starred-only" })
+    }
+
+    func speakerFilterShortcut() throws {
+        // ⌘⌥⇧V 切换发言人筛选：循环顺序全部 → 我的 →
+        // AI 回复 → 交接 → 回到全部，和对话头菜单同一顺序；
+        // 没建项目时没有可切换的，建好后请求记成发言人筛选。
+        // 快捷键已登记，敲“发言人”能查到。
+        try check(MessageSpeaker.all.next == .user)
+        try check(MessageSpeaker.user.next == .assistant)
+        try check(MessageSpeaker.assistant.next == .handoff)
+        try check(MessageSpeaker.handoff.next == .all)
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = RelayStore(dataURL: directory.appending(path: "local.json")) { _, _, _, _, _ in
+            AgentReply(text: "好的。")
+        }
+        try check(!store.canCycleSpeakerFilter)
+        try check(!store.requestCycleSpeakerFilter())
+        try check(store.conversationHeaderRequest.counter == 0)
+        store.addProject(name: "示例", directory: directory.path)
+        try check(store.canCycleSpeakerFilter)
+        try check(store.requestCycleSpeakerFilter())
+        try check(store.conversationHeaderRequest.counter == 1)
+        try check(store.conversationHeaderRequest.action == .speakerFilter)
+        try check(KeyboardShortcuts.all.contains { $0.id == "speaker-filter" && $0.keys == "⌘⌥⇧V" })
+        try check(KeyboardShortcuts.filter(query: "发言人").contains { $0.id == "speaker-filter" })
+    }
+
+    func expandLongMessagesShortcut() async throws {
+        // ⌘⌥⇧L 展开 / 收起全部长消息：对话里没有长消息时
+        // 没有可展开的、菜单项禁用；发一条超长口令后能请求，
+        // 动作记成展开长消息。快捷键已登记，敲“长消息”能查到。
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = RelayStore(dataURL: directory.appending(path: "local.json")) { _, _, _, _, _ in
+            AgentReply(text: "好的。")
+        }
+        store.addProject(name: "示例", directory: directory.path)
+        try check(!store.canExpandLongMessages)
+        try check(!store.requestToggleExpandLongMessages())
+        try check(store.conversationHeaderRequest.counter == 0)
+        try check(store.send(String(repeating: "长", count: MessageFold.threshold + 1)))
+        try await waitForTurns(store)
+        try check(store.canExpandLongMessages)
+        try check(store.requestToggleExpandLongMessages())
+        try check(store.conversationHeaderRequest.counter == 1)
+        try check(store.conversationHeaderRequest.action == .expandLongMessages)
+        try check(KeyboardShortcuts.all.contains { $0.id == "expand-long" && $0.keys == "⌘⌥⇧L" })
+        try check(KeyboardShortcuts.filter(query: "长消息").contains { $0.id == "expand-long" })
+    }
+
+    func collapseOldDaysShortcut() throws {
+        // ⌘⌥⇧D 折起 / 展开全部旧日子：只有今天的消息时
+        // 没有可折的、菜单项禁用；有昨天的消息才算有旧
+        // 日子。快捷键已登记，敲“旧日子”能查到。
+        let calendar = Calendar.current
+        let now = try require(calendar.date(from: DateComponents(year: 2026, month: 12, day: 12, hour: 14, minute: 32)))
+        let yesterday = try require(calendar.date(byAdding: .day, value: -1, to: now))
+        try check(!DayCollapse.hasOldDay(in: [], now: now))
+        try check(!DayCollapse.hasOldDay(in: [RelayMessage(isUser: true, text: "今天", created: now)], now: now))
+        try check(DayCollapse.hasOldDay(in: [RelayMessage(isUser: true, text: "昨天", created: yesterday)], now: now))
+        try check(DayCollapse.hasOldDay(in: [
+            RelayMessage(isUser: true, text: "今天", created: now),
+            RelayMessage(isUser: false, text: "昨天", created: yesterday),
+        ], now: now))
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = RelayStore(dataURL: directory.appending(path: "local.json")) { _, _, _, _, _ in
+            AgentReply(text: "好的。")
+        }
+        store.addProject(name: "示例", directory: directory.path)
+        try check(!store.canCollapseOldDays)
+        try check(!store.requestToggleCollapseOldDays())
+        try check(store.conversationHeaderRequest.counter == 0)
+        try check(KeyboardShortcuts.all.contains { $0.id == "collapse-old-days" && $0.keys == "⌘⌥⇧D" })
+        try check(KeyboardShortcuts.filter(query: "旧日子").contains { $0.id == "collapse-old-days" })
+    }
+
+    func copyConversationShortcut() async throws {
+        // ⌘⌥⇧W 复制当前对话全文：一条消息都没有时没有可
+        // 复制的、菜单项禁用；发过一轮后能请求，动作记成
+        // 复制对话。快捷键已登记，敲“复制当前对话”能查到。
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = RelayStore(dataURL: directory.appending(path: "local.json")) { _, _, _, _, _ in
+            AgentReply(text: "好的。")
+        }
+        store.addProject(name: "示例", directory: directory.path)
+        try check(!store.canCopyConversation)
+        try check(!store.requestCopyConversation())
+        try check(store.conversationHeaderRequest.counter == 0)
+        try check(store.send("核对退款规则"))
+        try await waitForTurns(store)
+        try check(store.canCopyConversation)
+        try check(store.requestCopyConversation())
+        try check(store.conversationHeaderRequest.counter == 1)
+        try check(store.conversationHeaderRequest.action == .copyConversation)
+        try check(KeyboardShortcuts.all.contains { $0.id == "copy-conversation" && $0.keys == "⌘⌥⇧W" })
+        try check(KeyboardShortcuts.filter(query: "复制当前对话").contains { $0.id == "copy-conversation" })
     }
 
     func dayCollapseTogglesExceptToday() throws {

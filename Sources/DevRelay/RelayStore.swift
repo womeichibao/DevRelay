@@ -58,6 +58,29 @@ enum TurnAttention {
     }
 }
 
+/// 对话头操作（Slack / ChatGPT 对话头按钮的键盘入口）：只看收藏、
+/// 按发言人筛选这类状态在对话视图里，菜单快捷键只能经 store 发
+/// 请求；五项共用一个请求通道，对话视图只多一个 onChange 分发，
+/// 不把已经很长的修饰链再拉长。counter 每请求一次加一，同一
+/// 动作连按两次也能触发；action 为 nil 表示还没请求过。
+enum ConversationHeaderAction: Equatable, Sendable {
+    case starredOnly
+    case speakerFilter
+    case expandLongMessages
+    case collapseOldDays
+    case copyConversation
+}
+
+struct ConversationHeaderRequest: Equatable, Sendable {
+    var counter: Int
+    var action: ConversationHeaderAction?
+
+    init(counter: Int = 0, action: ConversationHeaderAction? = nil) {
+        self.counter = counter
+        self.action = action
+    }
+}
+
 @MainActor @Observable
 final class RelayStore {
     private(set) var data = RelayData()
@@ -160,6 +183,102 @@ final class RelayStore {
     /// 菜单的 ⌘⌥⇧Q 控制，对话视图看到次数变了就把最后一条回复
     /// 按引用块插进输入框，和点回复旁的引用按钮同一条路。
     var quoteLastReplyRequest = 0
+    /// 对话头操作的请求（只记内存）：由应用“对话”菜单的
+    /// ⌘⌥⇧F 等快捷键控制，对话视图看到请求变了就切换对应
+    /// 状态，和点对话头按钮同一条路。
+    var conversationHeaderRequest = ConversationHeaderRequest()
+
+    /// 当前分支能不能切换只看收藏：没选分支时对话视图不在，
+    /// 菜单项跟着禁用。
+    var canToggleStarredOnly: Bool { role != nil }
+
+    /// 请求切换只看收藏（Slack 星标筛选的键盘入口）：长对话
+    /// 里只想看星标过的要点时 ⌘⌥⇧F 直接切换，不用摸到对话
+    /// 头的星标按钮；⌘⇧F 是全局搜索，多按一个 ⌥ 是本对话
+    /// 的收藏筛选。没选分支时什么都不做、返回 false。
+    @discardableResult
+    func requestToggleStarredOnly() -> Bool {
+        guard canToggleStarredOnly else { return false }
+        conversationHeaderRequest = ConversationHeaderRequest(
+            counter: conversationHeaderRequest.counter + 1, action: .starredOnly)
+        return true
+    }
+
+    /// 当前分支能不能循环切换发言人筛选：同只看收藏，没选
+    /// 分支时菜单项禁用。
+    var canCycleSpeakerFilter: Bool { role != nil }
+
+    /// 请求循环切换发言人筛选（Slack 筛选循环的键盘入口）：
+    /// 只看我的口令、只看 AI 回复、只看交接来回切时
+    /// ⌘⌥⇧V 一档一档往下走，不用开对话头的筛选菜单；
+    /// 没选分支时什么都不做、返回 false。
+    @discardableResult
+    func requestCycleSpeakerFilter() -> Bool {
+        guard canCycleSpeakerFilter else { return false }
+        conversationHeaderRequest = ConversationHeaderRequest(
+            counter: conversationHeaderRequest.counter + 1, action: .speakerFilter)
+        return true
+    }
+
+    /// 当前分支有没有需要折叠的长消息：没有时展开全部没有
+    /// 意义，菜单项跟着禁用，和对话头按钮同一口径（对话头
+    /// 按筛选后的消息算，这里按本分支全部消息算，被筛选藏
+    /// 起来的长消息也算有，按下去切换状态不丢）。
+    var canExpandLongMessages: Bool {
+        role.map { MessageFold.anyNeedsFold($0.messages.map(\.text)) } ?? false
+    }
+
+    /// 请求展开 / 收起全部长消息（ChatGPT 展开全部的键盘
+    /// 入口）：翻旧对话复盘时 ⌘⌥⇧L 一次全展开、再按收回，
+    /// 不用摸到对话头按钮；⌘⇧L 是口令模板，多按一个 ⌥
+    /// 是长消息。没有长消息时什么都不做、返回 false。
+    @discardableResult
+    func requestToggleExpandLongMessages() -> Bool {
+        guard canExpandLongMessages else { return false }
+        conversationHeaderRequest = ConversationHeaderRequest(
+            counter: conversationHeaderRequest.counter + 1, action: .expandLongMessages)
+        return true
+    }
+
+    /// 当前分支有没有今天以前的日子：只有今天一天时一键
+    /// 折起没有意义，菜单项跟着禁用，和对话头按钮同一
+    /// 口径（对话头按筛选后的消息算，这里按本分支全部
+    /// 消息算）。
+    var canCollapseOldDays: Bool {
+        role.map { DayCollapse.hasOldDay(in: $0.messages) } ?? false
+    }
+
+    /// 请求折起 / 展开全部旧日子（Notion 折叠分区的键盘
+    /// 入口）：长对话跨了好几天时 ⌘⌥⇧D 一次把旧日子全
+    /// 折起来只留今天，再按全展开，不用摸到对话头按钮；
+    /// ⌘⇧D 是诊断日志，多按一个 ⌥ 是旧日子。没有旧日子
+    /// 时什么都不做、返回 false。
+    @discardableResult
+    func requestToggleCollapseOldDays() -> Bool {
+        guard canCollapseOldDays else { return false }
+        conversationHeaderRequest = ConversationHeaderRequest(
+            counter: conversationHeaderRequest.counter + 1, action: .collapseOldDays)
+        return true
+    }
+
+    /// 当前对话有没有可复制的全文：一条消息都没有时复制
+    /// 出来只有标题，菜单项跟着禁用。
+    var canCopyConversation: Bool {
+        role.map { !$0.messages.isEmpty } ?? false
+    }
+
+    /// 请求复制当前对话全文（ChatGPT 复制对话的键盘入口）：
+    /// 整段对话贴进周报或复盘时 ⌘⌥⇧W 直接进剪贴板，
+    /// 不用摸到对话头的复制按钮；复制的就是导出 Markdown
+    /// 同一份内容，复制后对话头按钮短暂变“已复制”和点
+    /// 按钮同一反馈。没有消息时什么都不做、返回 false。
+    @discardableResult
+    func requestCopyConversation() -> Bool {
+        guard canCopyConversation else { return false }
+        conversationHeaderRequest = ConversationHeaderRequest(
+            counter: conversationHeaderRequest.counter + 1, action: .copyConversation)
+        return true
+    }
     /// 打开当前分支设置的请求次数（只记内存）：由应用“对话”
     /// 菜单的 ⌘⌥, 控制，工作台看到次数变了就弹当前分支的
     /// 设置表单，和侧边栏右键“分支设置…”同一张表单。

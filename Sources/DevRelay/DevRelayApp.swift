@@ -321,6 +321,37 @@ struct DevRelayApp: App {
                 Button("导出对话为 Markdown…") { store.exportConversationRequest += 1 }
                     .keyboardShortcut("x", modifiers: [.command, .shift])
                     .disabled(store.selectedRoleID == nil)
+                // 只看收藏（Slack 星标筛选的键盘入口）：长对话里
+                // 只想看星标过的要点时 ⌘⌥⇧F 直接切换，不用摸到
+                // 对话头的星标按钮；⌘⇧F 是全局搜索，多按一个
+                // ⌥ 是本对话的收藏筛选。没选分支时禁用。
+                Button("只看收藏的消息") { store.requestToggleStarredOnly() }
+                    .keyboardShortcut("f", modifiers: [.command, .option, .shift])
+                    .disabled(!store.canToggleStarredOnly)
+                // 按发言人筛选循环（Slack 筛选循环的键盘入口）：
+                // 全部、我的、AI 回复、交接一档一档往下切，
+                // 不用开对话头的筛选菜单；没选分支时禁用。
+                Button("切换发言人筛选") { store.requestCycleSpeakerFilter() }
+                    .keyboardShortcut("v", modifiers: [.command, .option, .shift])
+                    .disabled(!store.canCycleSpeakerFilter)
+                // 展开全部长消息（ChatGPT 展开全部的键盘入口）：
+                // 翻旧对话复盘时一次全展开、再按收回，不用摸到
+                // 对话头按钮；没有长消息时禁用。
+                Button("展开/收起全部长消息") { store.requestToggleExpandLongMessages() }
+                    .keyboardShortcut("l", modifiers: [.command, .option, .shift])
+                    .disabled(!store.canExpandLongMessages)
+                // 折起全部旧日子（Notion 折叠分区的键盘入口）：
+                // 长对话跨了好几天时一次全折起来只留今天，再按
+                // 全展开；只有今天一天时禁用。
+                Button("折起/展开全部旧日子") { store.requestToggleCollapseOldDays() }
+                    .keyboardShortcut("d", modifiers: [.command, .option, .shift])
+                    .disabled(!store.canCollapseOldDays)
+                // 复制当前对话全文（ChatGPT 复制对话的键盘
+                // 入口）：整段贴进周报或复盘时直接进剪贴板，
+                // 不用摸到对话头的复制按钮；没有消息时禁用。
+                Button("复制当前对话全文") { store.requestCopyConversation() }
+                    .keyboardShortcut("w", modifiers: [.command, .option, .shift])
+                    .disabled(!store.canCopyConversation)
                 Divider()
                 // 置顶当前分支（Slack 钉选频道的键盘入口）：正在看
                 // 的这支想钉到侧边栏前面时 ⌘⌥⇧T 直接切换，不用回
