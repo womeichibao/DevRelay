@@ -232,6 +232,7 @@ struct WorkflowTests {
         try tests.starredOverviewSearchFiltersByKeyword()
         try tests.starredOverviewFilterBySender()
         try tests.starredOverviewGroupsFilterByProject()
+        try tests.starredOverviewGroupsFilterByRole()
         try tests.starredOverviewFlattenedFollowsScreenOrder()
         try tests.starredOverviewMarkdownExportsShownEntries()
         try tests.starredOverviewSortOldestFirstReversesEntries()
@@ -240,6 +241,7 @@ struct WorkflowTests {
         try tests.quickSwitchFiltersByNote()
         try tests.quickSwitchFiltersByProjectNote()
         try tests.quickSwitchFiltersUnreadOnly()
+        try tests.quickSwitchFiltersPendingOnly()
         try await tests.duplicateCardCopiesTaskAsPending()
         try tests.sendKeyPreferencePersists()
         try tests.cardGroupingSortsOldestAndNewestFirst()
@@ -266,6 +268,7 @@ struct WorkflowTests {
         try tests.conversationSearchMatchesAttachmentFilename()
         try tests.draftAttachmentSummaryAndNearLimit()
         try tests.branchAttachmentsSortedAndSummarized()
+        try tests.branchAttachmentsMarkdownListsShownEntries()
         try tests.branchAttachmentsEntryHasMessageDate()
         try tests.attachmentExportUniqueNameDedupes()
         try tests.attachmentExportPlanSkipsMissingFiles()
@@ -311,7 +314,7 @@ struct WorkflowTests {
         try tests.sidebarWidthClampsAndPersists()
         try tests.handoffPaneWidthClampsAndPersists()
         try tests.claudeSessionsCarryLastActive()
-        print("工作流、模型、项目设置、附件与 Markdown 398 项检查通过。")
+        print("工作流、模型、项目设置、附件与 Markdown 422 项检查通过。")
     }
 
     func routesApprovedTaskAndResult() async throws {
@@ -5509,6 +5512,55 @@ struct WorkflowTests {
                                          projectID: UUID()).isEmpty)
     }
 
+    func starredOverviewGroupsFilterByRole() throws {
+        // 收藏一览按分支筛：只看一支时同项目别的分支、别的项目
+        // 同名分支的收藏都不进一览，和项目、发送者、关键字叠加；
+        // 不传分支时和以前一样；选了没收藏或不存在的分支为空。
+        let now = Date(timeIntervalSince1970: 1_700_000_000)
+        var projectA = RelayProject(name: "甲项目", directory: "/tmp/a")
+        var businessA = try require(projectA.business)
+        businessA.messages = [
+            RelayMessage(isUser: false, text: "主业务结论", starred: true, created: now),
+        ]
+        projectA.roles.replaceByID(businessA)
+        var developerA = try require(projectA.roles.first { $0.kind == .developer })
+        developerA.messages = [
+            RelayMessage(isUser: false, text: "开发结论", starred: true, created: now),
+            RelayMessage(isUser: true, text: "开发口径", starred: true,
+                         created: now.addingTimeInterval(3600)),
+        ]
+        projectA.roles.replaceByID(developerA)
+        var projectB = RelayProject(name: "乙项目", directory: "/tmp/b")
+        var developerB = try require(projectB.roles.first { $0.kind == .developer })
+        developerB.messages = [
+            RelayMessage(isUser: false, text: "乙开发结论", starred: true, created: now),
+        ]
+        projectB.roles.replaceByID(developerB)
+        let onlyDeveloperA = StarredOverview.groups(
+            projects: [projectA, projectB], roleID: developerA.id)
+        try check(onlyDeveloperA.count == 1)
+        try check(onlyDeveloperA.first?.project.name == "甲项目")
+        try check(onlyDeveloperA.first?.sections.map(\.roleName) == [developerA.name])
+        try check(onlyDeveloperA.first?.sections.first?.entries.map(\.message.text)
+                  == ["开发口径", "开发结论"])
+        // 和发送者叠加：开发分支只看 AI 回复，只剩开发结论。
+        let aiDeveloperA = StarredOverview.groups(
+            projects: [projectA, projectB], sender: .ai, roleID: developerA.id)
+        try check(aiDeveloperA.first?.sections.first?.entries.map(\.message.text) == ["开发结论"])
+        // 和关键字叠加：搜“结论”再只看乙项目开发，只剩乙开发结论。
+        let keywordDeveloperB = StarredOverview.groups(
+            projects: [projectA, projectB], query: "结论", roleID: developerB.id)
+        try check(keywordDeveloperB.first?.sections.first?.entries.map(\.message.text)
+                  == ["乙开发结论"])
+        // 项目筛选指着别的项目时交集为空，不把那一支硬拉进来。
+        try check(StarredOverview.groups(projects: [projectA, projectB],
+                                         projectID: projectB.id,
+                                         roleID: developerA.id).isEmpty)
+        try check(StarredOverview.groups(projects: [projectA, projectB],
+                                         roleID: UUID()).isEmpty)
+        try check(StarredOverview.groups(projects: [projectA, projectB]).count == 2)
+    }
+
     func starredOverviewFlattenedFollowsScreenOrder() throws {
         // 收藏一览键盘导航：扁平列按屏幕上的顺序排——项目、分支段
         // （按分支顺序，不是收藏时间交错）、段内最新在上；每行带
@@ -5764,6 +5816,34 @@ struct WorkflowTests {
         try check(unread.allSatisfy { $0.unread > 0 })
         try check(QuickSwitch.filter(items, query: "测试", unreadOnly: true).isEmpty)
         try check(QuickSwitch.filter(items, query: "开发", unreadOnly: true).count == 2)
+        try check(QuickSwitch.filter(items, query: "测试").map(\.name) == ["测试"])
+    }
+
+    func quickSwitchFiltersPendingOnly() throws {
+        // ⌘K 只看待确认：只留有待确认卡的分支，项目分组顺序不变；
+        // 和查询、只看未读叠加时都算数，关着时和以前一样全列。
+        let projectA = UUID()
+        let projectB = UUID()
+        let items = [
+            QuickSwitchItem(id: UUID(), name: "开发", project: "甲项目", projectID: projectA,
+                            model: "gpt-5", pending: 2, archived: false, unread: 1),
+            QuickSwitchItem(id: UUID(), name: "测试", project: "甲项目", projectID: projectA,
+                            model: "claude", pending: 0, archived: false, unread: 3),
+            QuickSwitchItem(id: UUID(), name: "开发", project: "乙项目", projectID: projectB,
+                            model: "gpt-5", pending: 1, archived: false, unread: 0),
+            QuickSwitchItem(id: UUID(), name: "主业务", project: "乙项目", projectID: projectB,
+                            model: "gpt-5", pending: 0, archived: true, unread: 0),
+        ]
+        try check(QuickSwitch.filter(items, query: "").count == 4)
+        let pending = QuickSwitch.filter(items, query: "", pendingOnly: true)
+        try check(pending.map(\.project) == ["甲项目", "乙项目"])
+        try check(pending.map(\.name) == ["开发", "开发"])
+        try check(pending.allSatisfy { $0.pending > 0 })
+        try check(QuickSwitch.filter(items, query: "测试", pendingOnly: true).isEmpty)
+        try check(QuickSwitch.filter(items, query: "开发", pendingOnly: true).count == 2)
+        // 两个开关叠加：既有未读又有待确认的只剩甲项目开发。
+        let both = QuickSwitch.filter(items, query: "", unreadOnly: true, pendingOnly: true)
+        try check(both.map(\.project) == ["甲项目"])
         try check(QuickSwitch.filter(items, query: "测试").map(\.name) == ["测试"])
     }
 
@@ -6327,6 +6407,31 @@ struct WorkflowTests {
                   == ["b.pdf", "d.pdf"])
         try check(BranchAttachments.summary(entries: entries) == "共 3 个附件 · 合计 5.0 MB")
         try check(BranchAttachments.summary(entries: [unsized]) == "共 1 个附件")
+    }
+
+    func branchAttachmentsMarkdownListsShownEntries() throws {
+        // 附件一览复制清单：标题、总计和每条的名字、大小、发送者、
+        // 多久前、所在消息首行一起写；旧数据没有大小或时间时那一段
+        // 不写；空清单只写标题和总计，不编造条目。
+        let now = Date(timeIntervalSince1970: 1_700_000_000)
+        let entries = [
+            BranchAttachmentEntry(
+                attachment: RelayAttachment(name: "登录接口.pdf", isImage: false, size: 2048),
+                messageIndex: 0, snippet: "接口文档", isUserMessage: true,
+                messageCreated: now.addingTimeInterval(-3 * 86400)),
+            BranchAttachmentEntry(
+                attachment: RelayAttachment(name: "截图.png", isImage: true),
+                messageIndex: 1, snippet: "AI 回复", isUserMessage: false),
+        ]
+        let markdown = BranchAttachments.markdown(entries: entries, roleName: "开发", now: now)
+        try check(markdown.hasPrefix("# 开发 — 附件清单\n"))
+        try check(markdown.contains("共 2 个附件 · 合计 2 KB"))
+        try check(markdown.contains("- 登录接口.pdf（2 KB · 我发的 · 3天前）— 接口文档"))
+        try check(markdown.contains("- 截图.png（AI 发的）— AI 回复"))
+        try check(!markdown.contains("截图.png（2 KB"))
+        let empty = BranchAttachments.markdown(entries: [], roleName: "开发", now: now)
+        try check(empty.contains("共 0 个附件"))
+        try check(!empty.contains("- "))
     }
 
     func branchAttachmentsEntryHasMessageDate() throws {
