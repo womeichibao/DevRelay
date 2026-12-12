@@ -373,6 +373,31 @@ final class RelayStore {
         selectProject(data.projects[index].id)
     }
 
+    /// 当前项目里能上下切换的分支：侧边栏没归档的那一列，置顶的
+    /// 排在前面，和眼睛看到的顺序一致；已归档的收在折叠组里，
+    /// 不参与上下切换，免得切着切着跳进一个早就收起来的分支。
+    var switchableRoles: [RelayRole] {
+        guard let project else { return [] }
+        return RoleOrdering.sorted(project.roles.filter { !$0.archived })
+    }
+
+    /// 上一个/下一个分支能不能切：「前往」菜单的禁用状态看它，
+    /// 只有一个没归档的分支时菜单项是灰的，不用点了才发现不动。
+    var canSelectAdjacentRole: Bool { switchableRoles.count > 1 }
+
+    /// 切到上一个/下一个分支（Slack 上下切频道的思路）：⌘⌥↑ / ⌘⌥↓
+    /// 按侧边栏顺序循环，首尾相接；当前看的是已归档分支或没选中时，
+    /// 往下切到第一个、往上切到最后一个。点开分支的未读分隔线、
+    /// 最近使用都走 selectRole 同一条路。
+    func selectAdjacentRole(step: Int) {
+        let roles = switchableRoles
+        guard let index = Self.adjacentProjectIndex(
+            count: roles.count,
+            current: roles.firstIndex { $0.id == selectedRoleID },
+            step: step) else { return }
+        selectRole(roles[index].id)
+    }
+
     func selectRole(_ id: UUID) {
         guard let project, let role = project.role(id) else { return }
         // 点开前先记下未读位置：第一条未读的 id 交给对话视图去滚、去画分隔线；

@@ -37,15 +37,21 @@ enum PendingOverview {
     /// 好几个项目的卡混在一起，只想先清一个项目的时按项目收窄；
     /// nil 看全部项目，和以前一样。排序默认最老优先，切最新优先
     /// 时段内卡倒过来，项目和接收分支段的顺序不变。
+    /// 接收分支（Linear 收件箱按负责人过滤的思路）：总览按接收
+    /// 分支分了段，但段多时还是要滚着找，只想先审发给某一支的
+    /// 卡时按接收分支收窄；nil 看全部接收方，和项目、类型、
+    /// 只看超期、关键字叠加。
     static func groups(projects: [RelayProject], overdueOnly: Bool = false,
                        query: String = "", kind: CardKind? = nil,
                        projectID: UUID? = nil, sort: Sort = .oldestFirst,
+                       targetID: UUID? = nil,
                        now: Date = Date()) -> [Group] {
         let query = query.trimmed
         return projects.filter { projectID == nil || $0.id == projectID }.compactMap { project in
             let cards = project.cards.filter { $0.status == .pending }
                 .filter { !overdueOnly || CardOverdue.isOverdue($0, now: now) }
                 .filter { kind == nil || $0.kind == kind }
+                .filter { targetID == nil || $0.target == targetID }
                 .filter { query.isEmpty || matches($0, in: project, query: query) }
                 .sorted { sort == .oldestFirst ? $0.created < $1.created
                                                : $0.created > $1.created }

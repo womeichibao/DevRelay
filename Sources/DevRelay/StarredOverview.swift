@@ -85,11 +85,17 @@ enum StarredOverview {
     /// 的思路，和全局搜索只看有附件同一条线）：要点是跟着截图
     /// 或文件一起留的时，只看带了附件的那几条，点过去就能看
     /// 原图原文件；默认关着，和以前一样，附件为空数组不算带了。
+    /// 按模型筛时只留那个模型答的收藏（ChatGPT / Claude 按模型
+    /// 回看的思路）：分支中途换过模型，收藏里好几个模型的结论
+    /// 混在一起，只想回看某个模型给的方案时收窄到它；nil 看
+    /// 全部模型，和项目、分支、时间、关键字、发送者叠加。用户
+    /// 消息和没记模型的老回复不算任何模型，筛了模型就不出现。
     static func groups(projects: [RelayProject], query: String = "",
                        sender: Sender = .all, projectID: UUID? = nil,
                        sort: Sort = .newestFirst, roleID: UUID? = nil,
                        range: GlobalSearch.TimeRange = .all,
                        attachmentsOnly: Bool = false,
+                       model: String? = nil,
                        now: Date = Date()) -> [Group] {
         let query = query.trimmed
         return projects.filter { projectID == nil || $0.id == projectID }.compactMap { project in
@@ -99,6 +105,7 @@ enum StarredOverview {
                     guard message.starred else { return false }
                     guard range.contains(message.created, now: now) else { return false }
                     if attachmentsOnly, message.attachments?.isEmpty ?? true { return false }
+                    if let model, message.model?.trimmed != model { return false }
                     if sender == .mine, !message.isUser { return false }
                     if sender == .ai, message.isUser { return false }
                     guard !query.isEmpty else { return true }
