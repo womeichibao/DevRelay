@@ -10,25 +10,32 @@ struct HandoffPanePreferences: Equatable, Sendable {
     var status: CardFilterStatus = .all
     var grouping: CardGroupingMode = .none
     var sortOrder: CardSortOrder = .oldestFirst
+    // 时间范围跟着同一份存（第四段）：上次限了最近 7 天，下次打开
+    // 面板还是只看最近 7 天的卡，时间菜单写着当前口径，和附件
+    // 一览时间范围偏好同一条线。
+    var range: GlobalSearch.TimeRange = .all
 
     static let defaultsKey = "DevRelay.handoffPanePreferences"
 
-    /// 编成一个字符串存：状态|分组|排序。
+    /// 编成一个字符串存：状态|分组|排序|时间范围。
     var encoded: String {
-        [status.rawValue, grouping.rawValue, sortOrder.rawValue]
+        [status.rawValue, grouping.rawValue, sortOrder.rawValue, range.rawValue]
             .joined(separator: "|")
     }
 
-    /// 解码：段数不对整份回退默认；某一段读不懂只回退那一段，
-    /// 其余读得懂的照用，不因为一个坏值把三项全清掉。
+    /// 解码：段数不对整份回退默认；旧版本存的三段值照读、时间
+    /// 范围回全部时间；某一段读不懂只回退那一段，其余读得懂的
+    /// 照用，不因为一个坏值把四项全清掉。
     static func decode(_ raw: String?) -> HandoffPanePreferences {
         guard let raw else { return HandoffPanePreferences() }
         let parts = raw.split(separator: "|", omittingEmptySubsequences: false).map(String.init)
-        guard parts.count == 3 else { return HandoffPanePreferences() }
+        guard parts.count == 3 || parts.count == 4 else { return HandoffPanePreferences() }
         return HandoffPanePreferences(
             status: CardFilterStatus(rawValue: parts[0]) ?? .all,
             grouping: CardGroupingMode(rawValue: parts[1]) ?? .none,
-            sortOrder: CardSortOrder(rawValue: parts[2]) ?? .oldestFirst)
+            sortOrder: CardSortOrder(rawValue: parts[2]) ?? .oldestFirst,
+            range: parts.count == 4
+                ? GlobalSearch.TimeRange(rawValue: parts[3]) ?? .all : .all)
     }
 
     static func load() -> HandoffPanePreferences {

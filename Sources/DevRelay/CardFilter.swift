@@ -38,8 +38,13 @@ enum CardFilter {
     /// （标题、口令、验收、备注、来源或接收分支名，忽略大小写，
     /// 和待处理总览关键字、全局搜索搜卡片同一口径）。空查询不限制。
     /// 超期只留待确认里放超过一天的卡，超期多久以 now 为准，默认现在。
+    /// 时间范围（Slack / GitHub 搜索时间筛选的思路，和全局搜索、
+    /// 收藏一览、附件一览同一条线）：记录页攒了几个月的卡，只想
+    /// 看这周的交接时按今天 / 最近 7 天 / 最近 30 天收窄，按卡片
+    /// 创建时间算，口径和全局搜索一致；默认全部时间，和以前一样。
     static func apply(cards: [RelayCard], status: CardFilterStatus, target: UUID?,
                       source: UUID? = nil, kind: CardKind? = nil, query: String,
+                      range: GlobalSearch.TimeRange = .all,
                       roleName: (UUID) -> String?,
                       now: Date = Date()) -> [RelayCard] {
         let needle = query.trimmed.lowercased()
@@ -49,6 +54,7 @@ enum CardFilter {
             if let target, card.target != target { return false }
             if let source, card.source != source { return false }
             if let kind, card.kind != kind { return false }
+            if !range.contains(card.created, now: now) { return false }
             guard !needle.isEmpty else { return true }
             let haystack = [
                 card.title, card.brief, card.acceptance, card.note,
@@ -63,12 +69,14 @@ enum CardFilter {
     /// 导的就是这一份，不用把筛掉的也带上。纯函数，方便测试。
     static func visible(cards: [RelayCard], status: CardFilterStatus, target: UUID?,
                         source: UUID? = nil, kind: CardKind? = nil, query: String,
+                        range: GlobalSearch.TimeRange = .all,
                         sortOrder: CardSortOrder,
                         roleName: (UUID) -> String?,
                         now: Date = Date()) -> [RelayCard] {
         CardGrouping.sorted(
             cards: apply(cards: cards, status: status, target: target, source: source,
-                         kind: kind, query: query, roleName: roleName, now: now),
+                         kind: kind, query: query, range: range,
+                         roleName: roleName, now: now),
             order: sortOrder)
     }
 

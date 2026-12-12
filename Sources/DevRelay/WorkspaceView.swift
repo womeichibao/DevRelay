@@ -1016,6 +1016,12 @@ struct WorkspaceView: View {
             // 复制分支名（Finder / VS Code 复制名称的思路）：写文档、
             // 汇报里提这个分支时不用对着侧边栏一个字一个字敲。
             Button("复制分支名") { _ = copyMessageText(role.name) }
+            // 复制会话 ID（VS Code 复制会话标识的思路）：去终端里按
+            // ID 恢复 Codex / Claude 会话时，分支设置里能复制，侧边栏
+            // 右键也能直接复制，不用先进设置页；没绑会话时不给。
+            if let sessionID = role.sessionID?.trimmed, !sessionID.isEmpty {
+                Button("复制会话 ID") { _ = copyMessageText(sessionID) }
+            }
             // 导出对话（Slack / ChatGPT 导出对话的思路）：对话头导出菜单
             // 只能导当前打开的分支，想导别的分支得先切过去；侧边栏右键
             // 直接导这一支的 Markdown，和对话头导出同一份内容。
@@ -3390,6 +3396,11 @@ private struct HandoffPane: View {
     // 子需求合并混在一起，只想先审回传时不用一张一张认图标；和接收/
     // 来源一样是本项目的临时口径，不记进偏好。
     @State private var filterKind: CardKind?
+    // 按时间范围筛（Slack / GitHub 搜索时间筛选的思路，和全局
+    // 搜索、收藏一览、附件一览同一条线）：记录页攒了几个月的
+    // 卡，只想看这周的交接时收窄到最近；和状态、分组、排序
+    // 一起记进偏好，下次打开接着上次的口径。
+    @State private var filterRange: GlobalSearch.TimeRange = HandoffPanePreferences.load().range
     @State private var filterQuery = ""
     // 交接卡分组（Linear 的分组视图）：待处理卡多时按接收分支或按状态分段列出，
     // 找某个分支或某类状态的卡不用在整列里扫；分组在筛选之后做，只分筛出来的卡。
@@ -3415,7 +3426,7 @@ private struct HandoffPane: View {
 
     private var filtering: Bool {
         filterStatus != .all || filterTarget != nil || filterSource != nil
-            || filterKind != nil || !filterQuery.trimmed.isEmpty
+            || filterKind != nil || filterRange != .all || !filterQuery.trimmed.isEmpty
     }
 
     /// 面板现在列出来的卡：筛选和排序都算完的那一份，列表和导出
@@ -3424,7 +3435,7 @@ private struct HandoffPane: View {
         CardFilter.visible(cards: showingHistory ? history : awaiting,
                            status: filterStatus, target: filterTarget,
                            source: filterSource, kind: filterKind,
-                           query: filterQuery, sortOrder: sortOrder,
+                           query: filterQuery, range: filterRange, sortOrder: sortOrder,
                            roleName: { project.role($0)?.name })
     }
 
@@ -3582,6 +3593,7 @@ private struct HandoffPane: View {
         .onChange(of: filterStatus) { _, _ in savePreferences() }
         .onChange(of: grouping) { _, _ in savePreferences() }
         .onChange(of: sortOrder) { _, _ in savePreferences() }
+        .onChange(of: filterRange) { _, _ in savePreferences() }
         .confirmationDialog("清理已完成的交接卡？", isPresented: $confirmingClearFinished) {
             Button("清理 \(finishedCount) 张", role: .destructive) {
                 store.clearFinishedCards(in: project.id)
@@ -3594,7 +3606,7 @@ private struct HandoffPane: View {
 
     private func savePreferences() {
         HandoffPanePreferences(status: filterStatus, grouping: grouping,
-                               sortOrder: sortOrder).save()
+                               sortOrder: sortOrder, range: filterRange).save()
     }
 
     /// 把一叠交接卡复制成 Markdown：和导出同一份文本，只是进
@@ -3763,6 +3775,7 @@ private struct HandoffPane: View {
                         filterTarget = nil
                         filterSource = nil
                         filterKind = nil
+                        filterRange = .all
                         filterQuery = ""
                         grouping = .none
                         sortOrder = .oldestFirst
@@ -3830,6 +3843,34 @@ private struct HandoffPane: View {
                 .fixedSize()
                 .help("只看某一类交接卡：派单、回传或子需求合并")
                 .accessibilityLabel("交接卡类型，当前\(filterKind?.title ?? "全部类型")")
+                // 时间范围菜单：只看今天、最近 7 天或最近 30 天建的
+                // 卡，和状态、类型、关键字叠加筛，导出导的也是筛
+                // 出来的这几张；口径记下来下次接着用。
+                Menu {
+                    ForEach(GlobalSearch.TimeRange.allCases) { option in
+                        Button {
+                            filterRange = option
+                        } label: {
+                            if filterRange == option {
+                                Label(option.title, systemImage: "checkmark")
+                            } else {
+                                Text(option.title)
+                            }
+                        }
+                    }
+                } label: {
+                    HStack(spacing: 3) {
+                        Text(filterRange.title)
+                        Image(systemName: "chevron.up.chevron.down")
+                            .font(.system(size: 9, weight: .medium))
+                    }
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(filterRange == .all ? RelayPalette.muted : RelayPalette.accent)
+                }
+                .menuStyle(.borderlessButton)
+                .fixedSize()
+                .help("只看某个时间范围内建的交接卡")
+                .accessibilityLabel("交接卡时间范围，当前\(filterRange.title)")
             }
         }
     }
