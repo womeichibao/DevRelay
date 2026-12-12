@@ -287,6 +287,11 @@ struct WorkflowTests {
         try tests.reviewNextNotedCardShortcut()
         try tests.reviewProjectNextNotedCardShortcut()
         try tests.copyAllAttachmentPendingShortcut()
+        try tests.exportAllAttachmentPendingShortcut()
+        try tests.copyProjectAttachmentPendingShortcut()
+        try tests.exportProjectAttachmentPendingShortcut()
+        try tests.copyRoleAttachmentPendingShortcut()
+        try tests.exportRoleAttachmentPendingShortcut()
         try tests.reviewProjectNextUncheckedAcceptanceCardShortcut()
         try tests.copyDiagnosticsShortcut()
         try tests.exportDiagnosticsShortcut()
@@ -533,7 +538,7 @@ struct WorkflowTests {
         try tests.sidebarWidthClampsAndPersists()
         try tests.handoffPaneWidthClampsAndPersists()
         try tests.claudeSessionsCarryLastActive()
-        print("工作流、模型、项目设置、附件与 Markdown 2340 项检查通过。")
+        print("工作流、模型、项目设置、附件与 Markdown 2385 项检查通过。")
     }
 
     func routesApprovedTaskAndResult() async throws {
@@ -7928,6 +7933,224 @@ struct WorkflowTests {
         try check(KeyboardShortcuts.filter(query: "全部有附件").contains { $0.id == "copy-all-attachment-pending" })
     }
 
+    func exportAllAttachmentPendingShortcut() throws {
+        // ⌃⌥⌘⇧A 导出全部有附件待确认清单为
+        // Markdown 文件：只有没带附件的卡时没有可
+        // 导的、菜单项禁用；甲乙各有一张带了附件
+        // 的时，导出的就是复制全部有附件待确认清单
+        // 同一份 Markdown，两张都在，默认文件名带
+        // 日期。快捷键已登记，敲“导出全部有附件”
+        // 能查到。
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let other = directory.appending(path: "other")
+        try FileManager.default.createDirectory(at: other, withIntermediateDirectories: true)
+        let store = RelayStore(dataURL: directory.appending(path: "local.json")) { _, _, _, _, _ in
+            AgentReply(text: "好的。")
+        }
+        store.addProject(name: "甲", directory: directory.path)
+        let projectA = try require(store.project)
+        let businessA = try require(projectA.business)
+        let developerA = try require(projectA.roles.first { $0.kind == .developer })
+        store.saveCard(RelayCard(source: businessA.id, target: developerA.id,
+                                 title: "甲没带附件的", brief: "纯口令派单"))
+        try check(store.allAttachmentPendingMarkdown == nil)
+        store.saveCard(RelayCard(source: businessA.id, target: developerA.id,
+                                 title: "甲带了截图的", brief: "照截图改登录页",
+                                 attachments: [RelayAttachment(name: "登录页.png", isImage: true)]))
+        store.addProject(name: "乙", directory: other.path)
+        let projectB = try require(store.project)
+        let businessB = try require(projectB.business)
+        let developerB = try require(projectB.roles.first { $0.kind == .developer })
+        store.saveCard(RelayCard(source: businessB.id, target: developerB.id,
+                                 title: "乙带了日志的", brief: "看日志查崩溃",
+                                 attachments: [RelayAttachment(name: "崩溃日志.txt", isImage: false)]))
+        try check(store.attachmentCardTotal == 2)
+        let markdown = try require(store.allAttachmentPendingMarkdown)
+        try check(markdown.contains("甲带了截图的"))
+        try check(markdown.contains("乙带了日志的"))
+        try check(!markdown.contains("甲没带附件的"))
+        try check(ConversationExport.filename(base: "有附件待确认清单", fileExtension: "md")
+            .hasPrefix("有附件待确认清单-"))
+        try check(KeyboardShortcuts.all.contains { $0.id == "export-all-attachment-pending" && $0.keys == "⌃⌥⌘⇧A" })
+        try check(KeyboardShortcuts.filter(query: "导出全部有附件").contains { $0.id == "export-all-attachment-pending" })
+    }
+
+    func copyProjectAttachmentPendingShortcut() throws {
+        // ⌃⌥⌘C 复制当前项目有附件待确认清单：没建
+        // 项目、或本项目只有没带附件和附件空数组的
+        // 卡时没有可复制的、菜单项禁用；甲乙各有一
+        // 张带了附件的、甲还有一张没带附件和一张附
+        // 件空数组的时，站在甲只抄甲带了附件的那
+        // 张。快捷键已登记，敲“当前项目有附件”能
+        // 查到。
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let other = directory.appending(path: "other")
+        try FileManager.default.createDirectory(at: other, withIntermediateDirectories: true)
+        let store = RelayStore(dataURL: directory.appending(path: "local.json")) { _, _, _, _, _ in
+            AgentReply(text: "好的。")
+        }
+        try check(store.currentProjectAttachmentCount == 0)
+        try check(store.currentProjectAttachmentMarkdown == nil)
+        store.addProject(name: "甲", directory: directory.path)
+        let projectA = try require(store.project)
+        let businessA = try require(projectA.business)
+        let developerA = try require(projectA.roles.first { $0.kind == .developer })
+        store.saveCard(RelayCard(source: businessA.id, target: developerA.id,
+                                 title: "甲没带附件的", brief: "纯口令派单"))
+        store.saveCard(RelayCard(source: businessA.id, target: developerA.id,
+                                 title: "甲附件空数组的", brief: "附件被摘掉了",
+                                 attachments: []))
+        try check(store.currentProjectAttachmentMarkdown == nil)
+        store.saveCard(RelayCard(source: businessA.id, target: developerA.id,
+                                 title: "甲带了截图的", brief: "照截图改登录页",
+                                 attachments: [RelayAttachment(name: "登录页.png", isImage: true)]))
+        store.addProject(name: "乙", directory: other.path)
+        let projectB = try require(store.project)
+        let businessB = try require(projectB.business)
+        let developerB = try require(projectB.roles.first { $0.kind == .developer })
+        store.saveCard(RelayCard(source: businessB.id, target: developerB.id,
+                                 title: "乙带了日志的", brief: "看日志查崩溃",
+                                 attachments: [RelayAttachment(name: "崩溃日志.txt", isImage: false)]))
+        store.selectProject(projectA.id)
+        try check(store.currentProjectAttachmentCount == 1)
+        let markdown = try require(store.currentProjectAttachmentMarkdown)
+        try check(markdown.contains("甲带了截图的"))
+        try check(!markdown.contains("乙带了日志的"))
+        try check(!markdown.contains("甲没带附件的"))
+        try check(!markdown.contains("甲附件空数组的"))
+        try check(KeyboardShortcuts.all.contains { $0.id == "copy-project-attachment-pending" && $0.keys == "⌃⌥⌘C" })
+        try check(KeyboardShortcuts.filter(query: "当前项目有附件").contains { $0.id == "copy-project-attachment-pending" })
+    }
+
+    func exportProjectAttachmentPendingShortcut() throws {
+        // ⌃⌥⌘⇧C 导出当前项目有附件待确认清单为
+        // Markdown 文件：本项目只有没带附件的卡时
+        // 没有可导的、菜单项禁用；甲乙各有一张带了
+        // 附件的时，站在甲导出的就是复制当前项目有
+        // 附件待确认清单同一份 Markdown，只含甲带
+        // 了附件的那张，默认文件名带日期。快捷键已
+        // 登记，敲“导出当前项目有附件”能查到。
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let other = directory.appending(path: "other")
+        try FileManager.default.createDirectory(at: other, withIntermediateDirectories: true)
+        let store = RelayStore(dataURL: directory.appending(path: "local.json")) { _, _, _, _, _ in
+            AgentReply(text: "好的。")
+        }
+        store.addProject(name: "甲", directory: directory.path)
+        let projectA = try require(store.project)
+        let businessA = try require(projectA.business)
+        let developerA = try require(projectA.roles.first { $0.kind == .developer })
+        store.saveCard(RelayCard(source: businessA.id, target: developerA.id,
+                                 title: "甲没带附件的", brief: "纯口令派单"))
+        try check(store.currentProjectAttachmentMarkdown == nil)
+        store.saveCard(RelayCard(source: businessA.id, target: developerA.id,
+                                 title: "甲带了截图的", brief: "照截图改登录页",
+                                 attachments: [RelayAttachment(name: "登录页.png", isImage: true)]))
+        store.addProject(name: "乙", directory: other.path)
+        let projectB = try require(store.project)
+        let businessB = try require(projectB.business)
+        let developerB = try require(projectB.roles.first { $0.kind == .developer })
+        store.saveCard(RelayCard(source: businessB.id, target: developerB.id,
+                                 title: "乙带了日志的", brief: "看日志查崩溃",
+                                 attachments: [RelayAttachment(name: "崩溃日志.txt", isImage: false)]))
+        store.selectProject(projectA.id)
+        try check(store.currentProjectAttachmentCount == 1)
+        let markdown = try require(store.currentProjectAttachmentMarkdown)
+        try check(markdown.contains("甲带了截图的"))
+        try check(!markdown.contains("乙带了日志的"))
+        try check(!markdown.contains("甲没带附件的"))
+        try check(ConversationExport.filename(base: "有附件待确认清单", fileExtension: "md")
+            .hasPrefix("有附件待确认清单-"))
+        try check(KeyboardShortcuts.all.contains { $0.id == "export-project-attachment-pending" && $0.keys == "⌃⌥⌘⇧C" })
+        try check(KeyboardShortcuts.filter(query: "导出当前项目有附件").contains { $0.id == "export-project-attachment-pending" })
+    }
+
+    func copyRoleAttachmentPendingShortcut() throws {
+        // ⌃⌥⌘D 复制当前分支有附件待确认清单：没建
+        // 项目、或派给这一支的只有没带附件和附件空
+        // 数组的卡时没有可复制的、菜单项禁用；派给
+        // 开发和测试各一张带了附件的、开发还有一张
+        // 没带附件和一张附件空数组的时，站在开发只
+        // 抄派给开发带了附件的那张。快捷键已登记，
+        // 敲“当前分支有附件”能查到。
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = RelayStore(dataURL: directory.appending(path: "local.json")) { _, _, _, _, _ in
+            AgentReply(text: "好的。")
+        }
+        try check(store.currentRoleAttachmentCount == 0)
+        try check(store.currentRoleAttachmentMarkdown == nil)
+        store.addProject(name: "示例", directory: directory.path)
+        let project = try require(store.project)
+        let business = try require(project.business)
+        let developer = try require(project.roles.first { $0.kind == .developer })
+        let tester = try require(project.roles.first { $0.kind == .tester })
+        store.saveCard(RelayCard(source: business.id, target: developer.id,
+                                 title: "开发没带附件的", brief: "纯口令派单"))
+        store.saveCard(RelayCard(source: business.id, target: developer.id,
+                                 title: "开发附件空数组的", brief: "附件被摘掉了",
+                                 attachments: []))
+        store.selectRole(developer.id)
+        try check(store.currentRoleAttachmentMarkdown == nil)
+        store.saveCard(RelayCard(source: business.id, target: developer.id,
+                                 title: "开发带了截图的", brief: "照截图改登录页",
+                                 attachments: [RelayAttachment(name: "登录页.png", isImage: true)]))
+        store.saveCard(RelayCard(source: business.id, target: tester.id,
+                                 title: "测试带了日志的", brief: "看日志查崩溃",
+                                 attachments: [RelayAttachment(name: "崩溃日志.txt", isImage: false)]))
+        try check(store.currentRoleAttachmentCount == 1)
+        let markdown = try require(store.currentRoleAttachmentMarkdown)
+        try check(markdown.contains("开发带了截图的"))
+        try check(!markdown.contains("测试带了日志的"))
+        try check(!markdown.contains("开发没带附件的"))
+        try check(!markdown.contains("开发附件空数组的"))
+        try check(KeyboardShortcuts.all.contains { $0.id == "copy-role-attachment-pending" && $0.keys == "⌃⌥⌘D" })
+        try check(KeyboardShortcuts.filter(query: "当前分支有附件").contains { $0.id == "copy-role-attachment-pending" })
+    }
+
+    func exportRoleAttachmentPendingShortcut() throws {
+        // ⌃⌥⌘⇧D 导出当前分支有附件待确认清单为
+        // Markdown 文件：派给这一支的只有没带附件
+        // 的卡时没有可导的、菜单项禁用；派给开发和
+        // 测试各一张带了附件的时，站在开发导出的就
+        // 是复制当前分支有附件待确认清单同一份
+        // Markdown，只含派给开发带了附件的那张，
+        // 默认文件名带日期。快捷键已登记，敲“导出
+        // 当前分支有附件”能查到。
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = RelayStore(dataURL: directory.appending(path: "local.json")) { _, _, _, _, _ in
+            AgentReply(text: "好的。")
+        }
+        store.addProject(name: "示例", directory: directory.path)
+        let project = try require(store.project)
+        let business = try require(project.business)
+        let developer = try require(project.roles.first { $0.kind == .developer })
+        let tester = try require(project.roles.first { $0.kind == .tester })
+        store.saveCard(RelayCard(source: business.id, target: developer.id,
+                                 title: "开发没带附件的", brief: "纯口令派单"))
+        store.selectRole(developer.id)
+        try check(store.currentRoleAttachmentMarkdown == nil)
+        store.saveCard(RelayCard(source: business.id, target: developer.id,
+                                 title: "开发带了截图的", brief: "照截图改登录页",
+                                 attachments: [RelayAttachment(name: "登录页.png", isImage: true)]))
+        store.saveCard(RelayCard(source: business.id, target: tester.id,
+                                 title: "测试带了日志的", brief: "看日志查崩溃",
+                                 attachments: [RelayAttachment(name: "崩溃日志.txt", isImage: false)]))
+        try check(store.currentRoleAttachmentCount == 1)
+        let markdown = try require(store.currentRoleAttachmentMarkdown)
+        try check(markdown.contains("开发带了截图的"))
+        try check(!markdown.contains("测试带了日志的"))
+        try check(!markdown.contains("开发没带附件的"))
+        try check(ConversationExport.filename(base: "有附件待确认清单", fileExtension: "md")
+            .hasPrefix("有附件待确认清单-"))
+        try check(KeyboardShortcuts.all.contains { $0.id == "export-role-attachment-pending" && $0.keys == "⌃⌥⌘⇧D" })
+        try check(KeyboardShortcuts.filter(query: "导出当前分支有附件").contains { $0.id == "export-role-attachment-pending" })
+    }
+
     func reviewProjectNextUncheckedAcceptanceCardShortcut() throws {
         // ⌃⌘⇧Z 审本项目下一张验收未完成卡：没建项
         // 目、或本项目只有没写验收和全勾完的卡时没
@@ -13865,7 +14088,7 @@ struct WorkflowTests {
         // 敲“附件”也能搜到这一条。
         let shortcuts = KeyboardShortcuts.all
         try check(shortcuts.contains { $0.id == "attachments" && $0.keys == "⌘⇧A" })
-        try check(KeyboardShortcuts.filter(query: "附件").map(\.id) == ["attachments", "next-attachment", "prev-attachment", "add-attachment", "clear-draft-attachments", "copy-role-attachments", "export-role-attachments", "copy-project-attachments", "export-project-attachments", "next-attachment-role", "prev-attachment-role", "copy-all-attachments", "export-all-attachments", "copy-all-attachment-pending"])
+        try check(KeyboardShortcuts.filter(query: "附件").map(\.id) == ["attachments", "next-attachment", "prev-attachment", "add-attachment", "clear-draft-attachments", "copy-role-attachments", "export-role-attachments", "copy-project-attachments", "export-project-attachments", "next-attachment-role", "prev-attachment-role", "copy-all-attachments", "export-all-attachments", "copy-all-attachment-pending", "export-all-attachment-pending", "copy-project-attachment-pending", "export-project-attachment-pending", "copy-role-attachment-pending", "export-role-attachment-pending"])
     }
 
     func findShortcutsAreListed() throws {
