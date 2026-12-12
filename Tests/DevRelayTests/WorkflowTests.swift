@@ -142,6 +142,12 @@ struct WorkflowTests {
         try tests.panelShortcutsRegistered()
         try tests.stopAllShortcutRegistered()
         try tests.exportConversationShortcutRegistered()
+        try tests.visitHistoryRecordsAndTruncates()
+        try tests.visitBackForwardAcrossBranches()
+        try tests.reviewNextPendingCardPicksOldest()
+        try await tests.copyLastPromptShortcut()
+        try await tests.starLastReplyShortcut()
+        try await tests.quoteLastReplyShortcut()
         try tests.messageDaysJumpTargetsListDays()
         try tests.dayCollapseTogglesExceptToday()
         try tests.dayCollapseCollapseAllExcludesToday()
@@ -377,7 +383,7 @@ struct WorkflowTests {
         try tests.sidebarWidthClampsAndPersists()
         try tests.handoffPaneWidthClampsAndPersists()
         try tests.claudeSessionsCarryLastActive()
-        print("工作流、模型、项目设置、附件与 Markdown 769 项检查通过。")
+        print("工作流、模型、项目设置、附件与 Markdown 818 项检查通过。")
     }
 
     func routesApprovedTaskAndResult() async throws {
@@ -3409,6 +3415,180 @@ struct WorkflowTests {
         // 敲“导出”能查到。
         try check(KeyboardShortcuts.all.contains { $0.id == "export-conversation" && $0.keys == "⌘⇧X" })
         try check(KeyboardShortcuts.filter(query: "导出").contains { $0.id == "export-conversation" })
+    }
+
+    func visitHistoryRecordsAndTruncates() throws {
+        // 访问历史：连续记同一格不重复，后退之后去新分支前进
+        // 作废，删掉的分支后退时跳过，记满上限丢最旧的。
+        let project = UUID()
+        let a = VisitEntry(projectID: project, roleID: UUID())
+        let b = VisitEntry(projectID: project, roleID: UUID())
+        let c = VisitEntry(projectID: project, roleID: UUID())
+        let d = VisitEntry(projectID: project, roleID: UUID())
+        var history = VisitHistory()
+        history.record(a)
+        history.record(b)
+        history.record(b)
+        history.record(c)
+        try check(history.entries == [a, b, c])
+        try check(history.canGoBack { _ in true })
+        try check(!history.canGoForward { _ in true })
+        try check(history.goBack { _ in true } == b)
+        try check(history.goBack { _ in true } == a)
+        try check(history.goBack { _ in true } == nil)
+        try check(history.goForward { _ in true } == b)
+        history.record(d)
+        try check(history.entries == [a, b, d])
+        try check(!history.canGoForward { _ in true })
+        var deleted = VisitHistory()
+        deleted.record(a)
+        deleted.record(c)
+        deleted.record(b)
+        try check(deleted.goBack { $0 != c } == a)
+        var onlyDeleted = VisitHistory()
+        onlyDeleted.record(c)
+        onlyDeleted.record(b)
+        try check(!onlyDeleted.canGoBack { $0 != c })
+        var capped = VisitHistory()
+        for _ in 0..<(VisitHistory.capacity + 5) {
+            capped.record(VisitEntry(projectID: project, roleID: UUID()))
+        }
+        try check(capped.entries.count == VisitHistory.capacity)
+        try check(KeyboardShortcuts.all.contains { $0.id == "visit-back" && $0.keys == "⌘[" })
+        try check(KeyboardShortcuts.all.contains { $0.id == "visit-forward" && $0.keys == "⌘]" })
+    }
+
+    func visitBackForwardAcrossBranches() throws {
+        // ⌘[ / ⌘] 后退前进：切分支记进历史，后退退回刚才看的，
+        // 前进再跳回来；后退之后切去别的分支，前进作废；跨项目
+        // 后退也退得回去。快捷键已登记。
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = RelayStore(dataURL: directory.appending(path: "local.json")) { _, _, _, _, _ in
+            AgentReply(text: "好的。")
+        }
+        store.addProject(name: "示例", directory: directory.path)
+        let business = try require(store.project?.business)
+        let developer = try require(store.project?.roles.first { $0.kind == .developer })
+        let tester = try require(store.project?.roles.first { $0.kind == .tester })
+        try check(!store.canGoBack)
+        store.selectRole(developer.id)
+        store.selectRole(tester.id)
+        store.goBack()
+        try check(store.selectedRoleID == developer.id)
+        store.goBack()
+        try check(store.selectedRoleID == business.id)
+        try check(!store.canGoBack)
+        try check(store.canGoForward)
+        store.goForward()
+        try check(store.selectedRoleID == developer.id)
+        store.selectRole(tester.id)
+        try check(!store.canGoForward)
+        let other = directory.appending(path: "other")
+        try FileManager.default.createDirectory(at: other, withIntermediateDirectories: true)
+        let firstProjectID = try require(store.selectedProjectID)
+        store.addProject(name: "另一个", directory: other.path)
+        try check(store.selectedProjectID != firstProjectID)
+        store.goBack()
+        try check(store.selectedProjectID == firstProjectID)
+        try check(store.selectedRoleID == tester.id)
+    }
+
+    func reviewNextPendingCardPicksOldest() throws {
+        // ⌘⇧P 审下一张待确认卡：全部项目里最老的一张先审，
+        // 已撤销的不算；审的时候切到它所在的项目和接收分支，
+        // pendingCardJump 记着这张卡等工作台弹详情。没有待
+        // 确认卡时没有落点。快捷键已登记。
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = RelayStore(dataURL: directory.appending(path: "local.json")) { _, _, _, _, _ in
+            AgentReply(text: "好的。")
+        }
+        store.addProject(name: "示例", directory: directory.path)
+        try check(store.nextPendingCardTarget == nil)
+        try check(!store.reviewNextPendingCard())
+        let business = try require(store.project?.business)
+        let developer = try require(store.project?.roles.first { $0.kind == .developer })
+        store.saveCard(RelayCard(source: business.id, target: developer.id,
+                                 title: "新的", brief: "刚派的"))
+        let other = directory.appending(path: "other")
+        try FileManager.default.createDirectory(at: other, withIntermediateDirectories: true)
+        store.addProject(name: "另一个", directory: other.path)
+        let otherBusiness = try require(store.project?.business)
+        let otherTester = try require(store.project?.roles.first { $0.kind == .tester })
+        let cancelled = RelayCard(source: otherBusiness.id, target: otherTester.id,
+                                  title: "撤掉的", brief: "不用审",
+                                  created: Date().addingTimeInterval(-7200))
+        store.saveCard(cancelled)
+        store.cancelCard(cancelled.id)
+        let oldest = RelayCard(source: otherBusiness.id, target: otherTester.id,
+                               title: "最老的", brief: "先审这张",
+                               created: Date().addingTimeInterval(-3600))
+        store.saveCard(oldest)
+        try check(store.pendingCardTotal == 2)
+        try check(store.nextPendingCardTarget?.cardID == oldest.id)
+        try check(store.reviewNextPendingCard())
+        try check(store.selectedRoleID == otherTester.id)
+        try check(store.pendingCardJump == oldest.id)
+        try check(KeyboardShortcuts.all.contains { $0.id == "review-next-pending" && $0.keys == "⌘⇧P" })
+    }
+
+    func copyLastPromptShortcut() async throws {
+        // ⌘⌥⇧C 复制最后一条自己发的口令：还没发过时没有可
+        // 复制的、菜单项禁用；发过两轮后取的是最后那条口令
+        // 原文，不是 AI 回复。快捷键已登记。
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = RelayStore(dataURL: directory.appending(path: "local.json")) { _, _, _, _, _ in
+            AgentReply(text: "好的。")
+        }
+        store.addProject(name: "示例", directory: directory.path)
+        try check(store.lastOwnPromptText == nil)
+        try check(store.send("先核对退款规则"))
+        try await waitForTurns(store)
+        try check(store.send("再核对发票规则"))
+        try await waitForTurns(store)
+        try check(store.lastOwnPromptText == "再核对发票规则")
+        try check(KeyboardShortcuts.all.contains { $0.id == "copy-last-prompt" && $0.keys == "⌘⌥⇧C" })
+    }
+
+    func starLastReplyShortcut() async throws {
+        // ⌘⌥⇧S 收藏最后一条 AI 回复：还没发过口令时没有可
+        // 收藏的；发过一轮后按一次星标上、再按一次取消，自己
+        // 发的口令不跟着星标。快捷键已登记。
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = RelayStore(dataURL: directory.appending(path: "local.json")) { _, _, _, _, _ in
+            AgentReply(text: "退款规则核对完了。")
+        }
+        store.addProject(name: "示例", directory: directory.path)
+        try check(!store.toggleStarLastReply())
+        try check(store.send("核对退款规则"))
+        try await waitForTurns(store)
+        try check(store.toggleStarLastReply())
+        try check(store.lastAssistantReply?.starred == true)
+        try check(store.role?.messages.first?.starred == false)
+        try check(store.toggleStarLastReply())
+        try check(store.lastAssistantReply?.starred == false)
+        try check(KeyboardShortcuts.all.contains { $0.id == "star-last-reply" && $0.keys == "⌘⌥⇧S" })
+    }
+
+    func quoteLastReplyShortcut() async throws {
+        // ⌘⌥⇧Q 引用最后一条 AI 回复：还没发过口令时没有可
+        // 引用的、菜单项禁用；发过一轮后最后一条回复就是那条，
+        // 引用块按现成口径带上原文。快捷键已登记。
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = RelayStore(dataURL: directory.appending(path: "local.json")) { _, _, _, _, _ in
+            AgentReply(text: "退款规则核对完了。")
+        }
+        store.addProject(name: "示例", directory: directory.path)
+        try check(store.lastAssistantReply == nil)
+        try check(store.send("核对退款规则"))
+        try await waitForTurns(store)
+        let reply = try require(store.lastAssistantReply)
+        try check(MessageQuote.quote(reply.text) == "> 退款规则核对完了。")
+        try check(KeyboardShortcuts.all.contains { $0.id == "quote-last-reply" && $0.keys == "⌘⌥⇧Q" })
     }
 
     func dayCollapseTogglesExceptToday() throws {

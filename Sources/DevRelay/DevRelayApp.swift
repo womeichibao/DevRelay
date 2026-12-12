@@ -39,6 +39,15 @@ struct DevRelayApp: App {
                     .keyboardShortcut("f", modifiers: [.command, .shift])
                 Button("待处理总览…") { store.showPendingOverview = true }
                     .keyboardShortcut("t", modifiers: [.command, .shift])
+                // 审下一张待确认卡（Linear 审队列的思路）：全部项目
+                // 里最老的一张直接打开详情审，审完再按一次接着审
+                // 下一张，不用先开总览再点；菜单里写清还积了几张，
+                // 没有待确认卡时禁用。
+                Button(store.pendingCardTotal > 0
+                       ? "审下一张待确认卡（\(store.pendingCardTotal) 张）"
+                       : "审下一张待确认卡") { store.reviewNextPendingCard() }
+                    .keyboardShortcut("p", modifiers: [.command, .shift])
+                    .disabled(store.nextPendingCardTarget == nil)
                 Button("收藏一览…") { store.showStarredOverview = true }
                     .keyboardShortcut("s", modifiers: [.command, .shift])
                 // 跳到下一个未读分支（Slack 跳到下一个未读频道的思路）：
@@ -53,6 +62,17 @@ struct DevRelayApp: App {
                 Button("上一个未读分支") { store.jumpToPreviousUnread() }
                     .keyboardShortcut("u", modifiers: [.command, .option, .shift])
                     .disabled(store.previousUnreadTarget == nil)
+                Divider()
+                // 后退 / 前进到看过的分支（浏览器 / VS Code 的思路）：
+                // 在几个项目、几个分支之间来回跳着看时 ⌘[ 直接退回
+                // 刚才那个，⌘] 再前进回来，不用重新翻侧边栏；没有
+                // 可退 / 可进的时禁用。
+                Button("后退到上一个看过的分支") { store.goBack() }
+                    .keyboardShortcut("[", modifiers: .command)
+                    .disabled(!store.canGoBack)
+                Button("前进到下一个看过的分支") { store.goForward() }
+                    .keyboardShortcut("]", modifiers: .command)
+                    .disabled(!store.canGoForward)
                 Divider()
                 // 上下切分支（Slack 上下切频道的思路）：本项目分支
                 // 之间来回看时 ⌘⌥↑ / ⌘⌥↓ 按侧边栏顺序循环，不用
@@ -219,6 +239,31 @@ struct DevRelayApp: App {
                 }
                 .keyboardShortcut("c", modifiers: [.command, .shift])
                 .disabled(store.lastAssistantReplyText == nil)
+                // 复制最后一条自己发的口令（Telegram 复制自己消息
+                // 的键盘入口）：刚下的口令想原样贴到别的分支时
+                // ⌘⌥⇧C 直接进剪贴板，不用滚上去右键复制；还没
+                // 发过口令时禁用。
+                Button("复制最后一条自己发的口令") {
+                    if let text = store.lastOwnPromptText { copyMessageText(text) }
+                }
+                .keyboardShortcut("c", modifiers: [.command, .option, .shift])
+                .disabled(store.lastOwnPromptText == nil)
+                // 收藏最后一条 AI 回复（Slack 星标消息的键盘入口）：
+                // 方案答完想星标留着时 ⌘⌥⇧S 直接切换，不用滚到
+                // 那条回复上找星标按钮；已经收藏时菜单写取消收藏，
+                // 还没有回复时禁用。
+                Button(store.lastAssistantReply?.starred == true
+                       ? "取消收藏最后一条 AI 回复"
+                       : "收藏最后一条 AI 回复") { store.toggleStarLastReply() }
+                    .keyboardShortcut("s", modifiers: [.command, .option, .shift])
+                    .disabled(store.lastAssistantReply == nil)
+                // 引用最后一条 AI 回复（Slack / ChatGPT 引用回复的
+                // 键盘入口）：接着上一条回复往下问时 ⌘⌥⇧Q 把引用
+                // 块插进输入框，不用滚到那条回复上点引用按钮；
+                // 还没有回复时禁用。
+                Button("引用最后一条 AI 回复") { store.quoteLastReplyRequest += 1 }
+                    .keyboardShortcut("q", modifiers: [.command, .option, .shift])
+                    .disabled(store.lastAssistantReply == nil)
                 // 导出当前对话为 Markdown（ChatGPT / Slack 导出对话
                 // 的键盘入口）：整份对话存文件归档不用摸到对话头的
                 // 导出菜单；没选分支时禁用。

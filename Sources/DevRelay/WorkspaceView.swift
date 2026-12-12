@@ -146,8 +146,7 @@ struct WorkspaceView: View {
     private func consumePendingNotificationTarget() {
         guard let target = TurnNotification.takePendingTarget(),
               store.data.projects.contains(where: { $0.id == target.projectID }) else { return }
-        store.selectProject(target.projectID)
-        store.selectRole(target.roleID)
+        store.select(projectID: target.projectID, roleID: target.roleID)
     }
 
     /// 轮次刚跑完、应用又不在前台时 Dock 图标跳一下，再发一条系统通知横幅；
@@ -270,6 +269,14 @@ struct WorkspaceView: View {
         // 待处理总览跳到交接卡：同全局搜索，总览面板关掉后，再把卡片详情页弹出来。
         .onChange(of: store.showPendingOverview) { _, shown in
             guard !shown, let id = store.pendingCardJump else { return }
+            store.pendingCardJump = nil
+            sheet = .review(id)
+        }
+        // ⌘⇧P 审下一张待确认卡：没有面板开着时 pendingCardJump
+        // 一设上就直接弹详情；面板开着时等上面两个 onChange 在
+        // 面板关掉后弹，免得两张面板叠在一起被 SwiftUI 拦掉。
+        .onChange(of: store.pendingCardJump) { _, id in
+            guard let id, !store.showGlobalSearch, !store.showPendingOverview else { return }
             store.pendingCardJump = nil
             sheet = .review(id)
         }
@@ -1861,6 +1868,14 @@ private struct ConversationView: View {
                     // 面板，和对话头导出菜单同一份内容。
                     .onChange(of: store.exportConversationRequest) { _, _ in
                         exportConversation(format: .markdown)
+                    }
+                    // ⌘⌥⇧Q 引用最后一条 AI 回复：引用块插进输入框
+                    // 光标处接着写，和点回复旁的引用按钮同一条路，
+                    // 原文 id 也跟着记，发送后能点引用跳回去。
+                    .onChange(of: store.quoteLastReplyRequest) { _, _ in
+                        if let reply = store.lastAssistantReply {
+                            insertQuote(reply.text, messageID: reply.id)
+                        }
                     }
                     .onChange(of: outer.size.height) { _, height in viewportHeight = height }
                     .onPreferenceChange(ScrollEndKey.self) { maxY in
