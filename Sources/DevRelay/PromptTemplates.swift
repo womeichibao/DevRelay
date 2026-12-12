@@ -28,4 +28,31 @@ enum PromptTemplates {
         next.insert(contentsOf: body, at: index)
         return (next, NSRange(location: location + body.utf16.count, length: 0))
     }
+
+    /// 已发口令存为模板时要存的正文（Raycast Snippets 从现成文本存的
+    /// 思路）：消息开头的引用块（引用回复插进去的 "> ..." 行）是回
+    /// 上一句用的，存进模板下次填出来还带着旧引用，先剥掉；剥完是
+    /// 空的说明这条只有引用块，不给存。
+    static func bodyForSaving(from text: String) -> String {
+        var lines = text.components(separatedBy: .newlines)
+        while let first = lines.first, first.trimmed.hasPrefix(">") {
+            lines.removeFirst()
+        }
+        return lines.joined(separator: "\n").trimmed
+    }
+
+    /// 存为模板时先给的标题：正文第一行非空行，太长截到 20 字加省略号；
+    /// 正文是空的给个兜底标题，存进去之后在模板管理里还能改。
+    static func suggestedTitle(from body: String, maxLength: Int = 20) -> String {
+        let first = body.components(separatedBy: .newlines)
+            .map(\.trimmed).first { !$0.isEmpty } ?? ""
+        guard !first.isEmpty else { return "常用口令" }
+        return first.count > maxLength ? String(first.prefix(maxLength)) + "…" : first
+    }
+
+    /// 这句口令是不是已经存成模板了：正文裁掉首尾空白后一样就算存过，
+    /// 已经存过的右键里不再给“存为常用口令”，免得点两次攒出两条一样的。
+    static func alreadySaved(body: String, in templates: [PromptTemplate]) -> Bool {
+        templates.contains { $0.body.trimmed == body.trimmed }
+    }
 }

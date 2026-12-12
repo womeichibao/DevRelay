@@ -36,3 +36,15 @@ enum GitBranch {
         return try? String(contentsOfFile: (resolved as NSString).appendingPathComponent("HEAD"), encoding: .utf8)
     }
 }
+
+/// 项目工作目录还在不在（VS Code 工作区文件夹丢失时先警告的思路）：
+/// 目录被移动、删掉，或者填的是个文件，发送轮次时适配器才报错，
+/// 一轮口令白等；侧边栏先写一句警告，改完目录再发。只查是不是
+/// 文件夹，不查里面有什么。
+enum ProjectDirectory {
+    static func exists(_ directory: String) -> Bool {
+        var isDirectory: ObjCBool = false
+        return FileManager.default.fileExists(atPath: directory, isDirectory: &isDirectory)
+            && isDirectory.boolValue
+    }
+}

@@ -1165,6 +1165,8 @@ struct CardReviewSheet: View {
 
     /// 关联卡片（Linear 关联议题的思路）：回传卡能跳回原任务卡，任务卡能跳到
     /// 回传卡，不用关掉详情、回列表里翻那条链；没有关联时这一行不显示。
+    /// 每行带上对方卡的状态（Linear 关联议题行写状态的思路）：审这张卡
+    /// 之前先知道原任务卡回传了没有、回传卡还待不待确认，不用点过去看。
     @ViewBuilder
     private func relatedCards(card: RelayCard, in project: RelayProject) -> some View {
         let related = CardLinks.related(for: card, in: project.cards)
@@ -1173,21 +1175,23 @@ struct CardReviewSheet: View {
                 FormLabel("关联卡片")
                 if let original = related.original {
                     Button { advance?(original.id) } label: {
-                        Label("查看原任务卡：\(original.title)", systemImage: "arrow.uturn.left")
+                        Label("查看原任务卡：\(original.title) · \(original.status.title)",
+                              systemImage: "arrow.uturn.left")
                             .font(.system(size: 12, weight: .medium))
                     }
                     .buttonStyle(.borderless)
                     .foregroundStyle(RelayPalette.accent)
-                    .accessibilityLabel("查看原任务卡：\(original.title)")
+                    .accessibilityLabel("查看原任务卡：\(original.title)，\(original.status.title)")
                 }
                 if let result = related.result {
                     Button { advance?(result.id) } label: {
-                        Label("查看回传卡：\(result.title)", systemImage: "arrow.uturn.right")
+                        Label("查看回传卡：\(result.title) · \(result.status.title)",
+                              systemImage: "arrow.uturn.right")
                             .font(.system(size: 12, weight: .medium))
                     }
                     .buttonStyle(.borderless)
                     .foregroundStyle(RelayPalette.accent)
-                    .accessibilityLabel("查看回传卡：\(result.title)")
+                    .accessibilityLabel("查看回传卡：\(result.title)，\(result.status.title)")
                 }
             }
         }
