@@ -352,6 +352,45 @@ struct DevRelayApp: App {
                 Button("复制当前对话全文") { store.requestCopyConversation() }
                     .keyboardShortcut("w", modifiers: [.command, .option, .shift])
                     .disabled(!store.canCopyConversation)
+                // 添加附件（Slack / ChatGPT 添加附件的键盘入口）：
+                // 截图和日志贴进任务卡是每天的事，⌘⌥⇧B 直接弹
+                // 文件选择面板，不用摸到输入框旁的回形针；草稿
+                // 附件满 8 个或没选分支时禁用。
+                Button("添加附件…") { store.requestAddAttachment() }
+                    .keyboardShortcut("b", modifiers: [.command, .option, .shift])
+                    .disabled(!store.canAddAttachment)
+                // 预览输入框 Markdown（GitHub 评论框预览的键盘
+                // 入口）：口令里的代码块和列表发出前 ⌘⌥V 看
+                // 一眼渲染效果，再按回到编辑；没选分支或已
+                // 归档时禁用。
+                Button("预览/编辑输入框 Markdown") { store.requestToggleComposerPreview() }
+                    .keyboardShortcut("v", modifiers: [.command, .option])
+                    .disabled(!store.canToggleComposerPreview)
+                // 移除全部草稿附件（Slack 清空待发附件的键盘
+                // 入口）：贴了多张截图又都不想要时 ⌘⌥⇧⌫
+                // 一次清掉，菜单里写清几张；没有草稿附件时
+                // 禁用。
+                Button(store.draftAttachmentCount > 0
+                       ? "移除全部草稿附件（\(store.draftAttachmentCount) 张）"
+                       : "移除全部草稿附件") { store.requestClearDraftAttachments() }
+                    .keyboardShortcut(.delete, modifiers: [.command, .option, .shift])
+                    .disabled(!store.canClearDraftAttachments)
+                // 清空排队消息（Slack / Telegram 撤回排队消息
+                // 的键盘入口）：排了几句发现方向不对时
+                // ⌘⌥⇧K 一次全撤回，菜单里写清几条；没有
+                // 排队时禁用。
+                Button(store.currentQueuedCount > 0
+                       ? "清空排队消息（\(store.currentQueuedCount) 条）"
+                       : "清空排队消息") { store.clearCurrentQueue() }
+                    .keyboardShortcut("k", modifiers: [.command, .option, .shift])
+                    .disabled(!store.canClearQueue)
+                // 刷新当前分支会话（VS Code 刷新视图的键盘
+                // 入口）：在终端里接着这个会话聊了几句时
+                // ⌘⌥R 重新读一遍原生历史，不用摸到对话头
+                // 的刷新按钮；没绑原生会话或正在执行时禁用。
+                Button("刷新当前分支会话") { store.requestRefreshSession() }
+                    .keyboardShortcut("r", modifiers: [.command, .option])
+                    .disabled(!store.canRefreshSession)
                 Divider()
                 // 置顶当前分支（Slack 钉选频道的键盘入口）：正在看
                 // 的这支想钉到侧边栏前面时 ⌘⌥⇧T 直接切换，不用回
