@@ -446,6 +446,17 @@ enum GlobalSearch {
         attachmentsOnly ? hits.filter { !($0.message.attachments?.isEmpty ?? true) } : hits
     }
 
+    /// 按回答模型筛消息命中（ChatGPT / Claude 按模型回看的思路，
+    /// 和收藏一览按模型筛同一条线）：分支中途换过模型，同句话
+    /// 好几个模型都答过时，只想看某个模型给的方案；用户消息和
+    /// 没记模型的老回复不算任何模型，筛了模型就不出现。nil
+    /// 不过滤，和以前一样。只筛消息区，分支、卡片、附件结果
+    /// 不受影响，和按发送者筛同一口径。纯函数，方便测试。
+    static func filtered(_ hits: [Hit], model: String?) -> [Hit] {
+        guard let model = model?.trimmed, !model.isEmpty else { return hits }
+        return hits.filter { $0.message.model?.trimmed == model }
+    }
+
     /// 命中词分段（GitHub / Linear 的搜索结果思路）：摘要里光写命中处前后
     /// 的上下文还不够，命中词本身加粗才一眼看到为什么这条被搜出来；
     /// Markdown 渲染里做命中高亮成本高、容易把渲染弄乱，摘要是纯文本，
