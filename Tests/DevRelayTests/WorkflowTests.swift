@@ -354,7 +354,7 @@ struct WorkflowTests {
         try tests.sidebarWidthClampsAndPersists()
         try tests.handoffPaneWidthClampsAndPersists()
         try tests.claudeSessionsCarryLastActive()
-        print("工作流、模型、项目设置、附件与 Markdown 680 项检查通过。")
+        print("工作流、模型、项目设置、附件与 Markdown 682 项检查通过。")
     }
 
     func routesApprovedTaskAndResult() async throws {
@@ -3550,6 +3550,11 @@ struct WorkflowTests {
         try check(DiagnosticExport.text(entries: entries)
             == "\(RelayTime.clockString(from: first)) 未知 A\n\(RelayTime.clockString(from: second)) 未知 B")
         try check(DiagnosticExport.text(entries: []).isEmpty)
+        // 单行复制和整份文本同一口径：时刻加标签，第一行就是 line 的结果。
+        try check(DiagnosticExport.line(entry: entries[0])
+            == "\(RelayTime.clockString(from: first)) 未知 A")
+        try check(DiagnosticExport.text(entries: entries)
+            .hasPrefix(DiagnosticExport.line(entry: entries[0]) + "\n"))
         try check(DiagnosticExport.filename(date: first) == "DevRelay-诊断日志-20260101.txt")
     }
 

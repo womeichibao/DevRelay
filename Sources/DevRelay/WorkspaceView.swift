@@ -2365,6 +2365,10 @@ private struct ConversationView: View {
             Button(message.starred ? "取消收藏" : "收藏消息") {
                 store.toggleStarred(messageID: message.id, for: role.id)
             }
+            // 复制发送时刻（Slack 复制消息时间的思路）：汇报里写这句
+            // 口令是哪天几点发的时右键直接抄完整日期时间，和时刻悬停
+            // 显示同一口径，不用对着悬停浮层敲。
+            Button("复制发送时刻") { _ = copyMessageText(RelayTime.fullString(from: message.created)) }
         }
     }
 
@@ -2423,6 +2427,8 @@ private struct ConversationView: View {
             Button(message.starred ? "取消收藏" : "收藏消息") {
                 store.toggleStarred(messageID: message.id, for: role.id)
             }
+            // 复制发送时刻：同用户消息，完整日期时间和时刻悬停同一口径。
+            Button("复制发送时刻") { _ = copyMessageText(RelayTime.fullString(from: message.created)) }
         }
     }
 
@@ -3433,6 +3439,8 @@ struct AssistantMessage: View {
             if let toggleStar {
                 Button(starred ? "取消收藏" : "收藏消息", action: toggleStar)
             }
+            // 复制发送时刻：同用户消息，完整日期时间和时刻悬停同一口径。
+            Button("复制发送时刻") { _ = copyMessageText(RelayTime.fullString(from: message.created)) }
         }
         .onKeyPress(phases: .down) { press in
             guard press.key == KeyEquivalent("c"), press.modifiers.contains(.command) else { return .ignored }
