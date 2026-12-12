@@ -76,6 +76,21 @@ enum BranchAttachments {
         }
     }
 
+    /// 按时间范围筛附件（Slack / GitHub 搜索时间筛选的思路，和
+    /// 全局搜索、收藏一览同一条线）：附件攒了几个月，只想看这周
+    /// 发的截图或文件时不用翻过一堆旧的；口径和全局搜索的时间
+    /// 范围一致（今天按自然日、7 天 / 30 天按 24 小时回推）。
+    /// 旧数据没有消息时间时，限了范围就筛掉——证明不了它在范围
+    /// 内，硬留着会把几个月前的也混进来；全部时间时原样留。
+    static func filter(entries: [BranchAttachmentEntry], range: GlobalSearch.TimeRange,
+                       now: Date = Date()) -> [BranchAttachmentEntry] {
+        guard range != .all else { return entries }
+        return entries.filter { entry in
+            guard let created = entry.messageCreated else { return false }
+            return range.contains(created, now: now)
+        }
+    }
+
     /// 按文件名搜附件：空查询返回全部，不区分大小写；和类型筛选叠加用，
     /// 附件多了先按类型收窄、再按名字找，比一条一条翻快。
     static func search(entries: [BranchAttachmentEntry], query: String) -> [BranchAttachmentEntry] {

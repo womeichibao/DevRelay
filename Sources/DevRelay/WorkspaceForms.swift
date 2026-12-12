@@ -1777,7 +1777,7 @@ struct AttachmentsSheet: View {
 
     @Environment(\.dismiss) private var dismiss
     @State private var previewID: UUID?
-    // 类型、发送者、排序记进 UserDefaults（Linear 视图状态的思路），
+    // 类型、发送者、排序、时间范围记进 UserDefaults（Linear 视图状态的思路），
     // 下次打开一览接着上次的口径；文件名搜索是临时找文件用的，不记。
     // 附件按类型筛选（Slack 文件浏览的筛选思路）：图片和文件分开看，
     // 找截图不用在文档里翻，找文档不用在截图里翻。
@@ -1789,6 +1789,9 @@ struct AttachmentsSheet: View {
     @State private var query = ""
     // 附件排序：默认按消息顺序，大文件多时按大小找最大的、按名字找某个文件。
     @State private var sort: BranchAttachments.Sort = AttachmentListPreferences.load().sort
+    // 附件按时间范围筛（Slack / GitHub 搜索时间筛选的思路，和全局
+    // 搜索、收藏一览同一条线）：只看这周发的，不用翻几个月前的。
+    @State private var range: GlobalSearch.TimeRange = AttachmentListPreferences.load().range
     // 导出结果：拷好几个、跳过几个，导完写一句话，失败的也写清楚。
     @State private var exportResult: String?
     // 键盘导航选中的行（Slack 文件浏览键盘流的思路）：附件多了上下键
@@ -1801,8 +1804,10 @@ struct AttachmentsSheet: View {
     private var filtered: [BranchAttachmentEntry] {
         BranchAttachments.sorted(entries: BranchAttachments.search(
             entries: BranchAttachments.filter(
-                entries: BranchAttachments.filter(entries: entries, kind: kind),
-                sender: sender), query: query), by: sort)
+                entries: BranchAttachments.filter(
+                    entries: BranchAttachments.filter(entries: entries, kind: kind),
+                    sender: sender),
+                range: range), query: query), by: sort)
     }
 
     /// 选中下标越界时夹回最后一行：筛着筛着附件变少了，旧下标别指到空行。
@@ -1860,6 +1865,34 @@ struct AttachmentsSheet: View {
                             .font(.system(size: 11))
                             .foregroundStyle(RelayPalette.muted)
                         Spacer()
+                        // 时间菜单：只看最近发的附件，和类型、发送者、
+                        // 文件名叠加筛，复制清单和导出跟着走；口径和
+                        // 全局搜索的时间范围一致，记下来下次接着用。
+                        Menu {
+                            ForEach(GlobalSearch.TimeRange.allCases) { option in
+                                Button {
+                                    range = option
+                                } label: {
+                                    if range == option {
+                                        Label(option.title, systemImage: "checkmark")
+                                    } else {
+                                        Text(option.title)
+                                    }
+                                }
+                            }
+                        } label: {
+                            HStack(spacing: 3) {
+                                Text(range.title)
+                                Image(systemName: "chevron.up.chevron.down")
+                                    .font(.system(size: 9, weight: .medium))
+                            }
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(range == .all ? RelayPalette.muted : RelayPalette.accent)
+                        }
+                        .menuStyle(.borderlessButton)
+                        .fixedSize()
+                        .help("只看某个时间范围内发的附件")
+                        .accessibilityLabel("附件时间范围，当前\(range.title)")
                         Menu("排序：\(sort.title)") {
                             ForEach(BranchAttachments.Sort.allCases, id: \.self) { option in
                                 Button(option.title) { sort = option }
@@ -1942,11 +1975,12 @@ struct AttachmentsSheet: View {
                 .relayAction(prominent: true)
                 .keyboardShortcut(.cancelAction)
         }
-        // 类型、发送者、排序一变就存盘，下次打开一览接着这个口径；
+        // 类型、发送者、排序、时间范围一变就存盘，下次打开一览接着这个口径；
         // 筛选或排序一变选中下标回到第一行，旧下标别指到不存在的行。
         .onChange(of: kind) { _, _ in savePreferences(); selectedIndex = 0 }
         .onChange(of: sender) { _, _ in savePreferences(); selectedIndex = 0 }
         .onChange(of: sort) { _, _ in savePreferences(); selectedIndex = 0 }
+        .onChange(of: range) { _, _ in savePreferences(); selectedIndex = 0 }
         .onChange(of: query) { _, _ in selectedIndex = 0 }
         // 键盘导航（待处理总览同款）：搜索框获焦时上下键在附件之间
         // 移动，回车打开当前行（图片预览、文件打开，和点一行同一条路）；
@@ -1982,7 +2016,7 @@ struct AttachmentsSheet: View {
     }
 
     private func savePreferences() {
-        AttachmentListPreferences(kind: kind, sender: sender, sort: sort).save()
+        AttachmentListPreferences(kind: kind, sender: sender, sort: sort, range: range).save()
     }
 
     /// 导出一批附件到用户选的文件夹：找不到文件的跳过，导完写一句话。
@@ -3713,6 +3747,10 @@ struct StarredOverviewSheet: View {
     // 搜索同一条线）：收藏攒了几个月，只想回看这周留的要点时
     // 收窄到最近；临时口径，不持久化，和排序同一条线。
     @State private var timeRange: GlobalSearch.TimeRange = .all
+    // 只看有附件（Slack 搜索按内容类型筛的思路，和全局搜索只看
+    // 有附件同一条线）：要点跟着截图或文件一起留的时只看带了
+    // 附件的那几条；临时口径，不持久化，和时间范围同一条线。
+    @State private var attachmentsOnly = false
     // 键盘导航选中的行（Slack Saved Items / Raycast 列表键盘流的思
     // 路）：收藏攒多了上下键移动、回车跳到那条消息，不用鼠标一条
     // 一条点；和待处理总览、全局搜索同一条线。
@@ -3724,7 +3762,7 @@ struct StarredOverviewSheet: View {
     private var groups: [StarredOverview.Group] {
         StarredOverview.groups(projects: store.data.projects, query: query, sender: sender,
                                projectID: filterProjectID, sort: sort, roleID: filterRoleID,
-                               range: timeRange)
+                               range: timeRange, attachmentsOnly: attachmentsOnly)
     }
 
     /// 有收藏的项目：项目菜单只列这些，选了没收藏的项目只会看到
@@ -3787,7 +3825,7 @@ struct StarredOverviewSheet: View {
         DialogFrame(title: "收藏一览", symbol: "star", width: 560) {
             VStack(alignment: .leading, spacing: 12) {
                 HStack(spacing: 8) {
-                    Text(query.trimmed.isEmpty && sender == .all && filterProjectID == nil && filterRoleID == nil && timeRange == .all
+                    Text(query.trimmed.isEmpty && sender == .all && filterProjectID == nil && filterRoleID == nil && timeRange == .all && !attachmentsOnly
                          ? "全部项目共 \(total) 条收藏，点一下跳到那条消息。"
                          : "筛出 \(shown) 条收藏，点一下跳到那条消息。")
                         .font(.system(size: 12))
@@ -3973,6 +4011,23 @@ struct StarredOverviewSheet: View {
                     .fixedSize()
                     .help("只看某个时间范围内的收藏")
                     .accessibilityLabel("收藏时间范围，当前\(timeRange.title)")
+                    // 只看有附件药丸：要点跟着截图或文件一起留的时
+                    // 只看带了附件的那几条，和项目、分支、时间、
+                    // 关键字、发送者叠加筛，导出跟着走；开关状态
+                    // 写在药丸上，忘了开过也看得出来。
+                    Button { attachmentsOnly.toggle() } label: {
+                        Text("只看有附件")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(attachmentsOnly ? RelayPalette.paper : RelayPalette.muted)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3)
+                            .background(attachmentsOnly ? RelayPalette.ink : Color.clear, in: Capsule())
+                            .overlay { Capsule().strokeBorder(RelayPalette.line).allowsHitTesting(false) }
+                    }
+                    .buttonStyle(.plain)
+                    .fixedSize()
+                    .help("只看带了附件的收藏")
+                    .accessibilityLabel("只看有附件的收藏")
                 }
                 if groups.isEmpty {
                     VStack(spacing: 7) {
@@ -3982,6 +4037,7 @@ struct StarredOverviewSheet: View {
                         Text(total == 0 ? "暂无收藏消息"
                              : !query.trimmed.isEmpty ? "没有匹配「\(query.trimmed)」的收藏"
                              : sender != .all ? "没有\(sender.title)的收藏"
+                             : attachmentsOnly ? "没有带附件的收藏"
                              : timeRange != .all ? "这个时间范围内暂无符合筛选的收藏"
                              : filterRoleID != nil ? "这个分支暂无符合筛选的收藏"
                              : "这个项目暂无符合筛选的收藏")
@@ -4111,6 +4167,7 @@ struct StarredOverviewSheet: View {
             .onChange(of: filterRoleID) { _, _ in selectedIndex = 0 }
             .onChange(of: sort) { _, _ in selectedIndex = 0 }
             .onChange(of: timeRange) { _, _ in selectedIndex = 0 }
+            .onChange(of: attachmentsOnly) { _, _ in selectedIndex = 0 }
             // 键盘导航（待处理总览同款）：搜索框获焦时上下键在收藏之间
             // 移动，回车跳到当前行；没收藏时不拦截，免得挡住别的按键。
             .onKeyPress(phases: .down) { press in
