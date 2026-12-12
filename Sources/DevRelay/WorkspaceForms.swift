@@ -797,6 +797,10 @@ private struct SessionPickerSheet: View {
                             }
                             .padding(.vertical, 5)
                             .tag(session.id)
+                            // 双击直接使用（VS Code / Finder 双击打开的思路）：
+                            // 认准了哪个会话时双击就绑上，不用先点选再去
+                            // 点“使用选中的会话”；单击仍是选中。
+                            .onTapGesture(count: 2) { choose(session) }
                         }
                     }
                     .scrollContentBackground(.hidden)
@@ -823,14 +827,19 @@ private struct SessionPickerSheet: View {
             Button("取消") { dismiss() }.relayAction().keyboardShortcut(.cancelAction)
             Button("使用选中的会话") {
                 guard let session = sessions.first(where: { $0.id == selected }) else { return }
-                onChoose(session)
-                dismiss()
+                choose(session)
             }
             .relayAction(prominent: true)
             .keyboardShortcut(.defaultAction)
             .disabled(selected == nil || loading)
         }
         .task { await loadSessions() }
+    }
+
+    /// 选定一个会话：点“使用选中的会话”和双击行走同一条路。
+    private func choose(_ session: SessionChoice) {
+        onChoose(session)
+        dismiss()
     }
 
     private func loadSessions() async {
@@ -1678,6 +1687,9 @@ struct AttachmentsSheet: View {
     @State private var sort: BranchAttachments.Sort = AttachmentListPreferences.load().sort
     // 导出结果：拷好几个、跳过几个，导完写一句话，失败的也写清楚。
     @State private var exportResult: String?
+    // 键盘导航选中的行（Slack 文件浏览键盘流的思路）：附件多了上下键
+    // 移动、回车打开，不用鼠标一行一行点；和待处理总览同一条线。
+    @State private var selectedIndex = 0
 
     private var entries: [BranchAttachmentEntry] { BranchAttachments.collect(from: messages) }
     private var filtered: [BranchAttachmentEntry] {
@@ -1685,6 +1697,11 @@ struct AttachmentsSheet: View {
             entries: BranchAttachments.filter(
                 entries: BranchAttachments.filter(entries: entries, kind: kind),
                 sender: sender), query: query), by: sort)
+    }
+
+    /// 选中下标越界时夹回最后一行：筛着筛着附件变少了，旧下标别指到空行。
+    private var safeSelectedIndex: Int {
+        filtered.isEmpty ? 0 : min(selectedIndex, filtered.count - 1)
     }
 
     var body: some View {
@@ -1758,14 +1775,28 @@ struct AttachmentsSheet: View {
                             .foregroundStyle(RelayPalette.muted)
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
+                    ScrollViewReader { proxy in
                     ScrollView {
                         VStack(alignment: .leading, spacing: 6) {
-                            ForEach(Array(filtered.enumerated()), id: \.offset) { _, entry in
-                                attachmentRow(entry)
+                            ForEach(Array(filtered.enumerated()), id: \.offset) { index, entry in
+                                attachmentRow(entry, selected: index == safeSelectedIndex)
+                                    .id(index)
                             }
                         }
                     }
                     .frame(maxHeight: 400)
+                    // 键盘移动选中行时滚到那一行：附件多、滚出去了才选中，
+                    // 不跟过去就不知道回车会打开哪个。
+                    .onChange(of: selectedIndex) { _, _ in
+                        guard !filtered.isEmpty else { return }
+                        withAnimation { proxy.scrollTo(safeSelectedIndex) }
+                    }
+                    }
+                    if !filtered.isEmpty {
+                        Text("↑↓ 移动 · 回车 打开 · Esc 关闭")
+                            .font(.system(size: 11))
+                            .foregroundStyle(RelayPalette.muted)
+                    }
                 }
                 .padding(24)
             }
@@ -1793,10 +1824,43 @@ struct AttachmentsSheet: View {
                 .relayAction(prominent: true)
                 .keyboardShortcut(.cancelAction)
         }
-        // 类型、发送者、排序一变就存盘，下次打开一览接着这个口径。
-        .onChange(of: kind) { _, _ in savePreferences() }
-        .onChange(of: sender) { _, _ in savePreferences() }
-        .onChange(of: sort) { _, _ in savePreferences() }
+        // 类型、发送者、排序一变就存盘，下次打开一览接着这个口径；
+        // 筛选或排序一变选中下标回到第一行，旧下标别指到不存在的行。
+        .onChange(of: kind) { _, _ in savePreferences(); selectedIndex = 0 }
+        .onChange(of: sender) { _, _ in savePreferences(); selectedIndex = 0 }
+        .onChange(of: sort) { _, _ in savePreferences(); selectedIndex = 0 }
+        .onChange(of: query) { _, _ in selectedIndex = 0 }
+        // 键盘导航（待处理总览同款）：搜索框获焦时上下键在附件之间
+        // 移动，回车打开当前行（图片预览、文件打开，和点一行同一条路）；
+        // 没附件时不拦截，免得挡住别的按键。
+        .onKeyPress(phases: .down) { press in
+            guard !filtered.isEmpty else { return .ignored }
+            switch press.key {
+            case .downArrow:
+                selectedIndex = ConversationSearch.nextIndex(current: safeSelectedIndex, count: filtered.count)
+                return .handled
+            case .upArrow:
+                selectedIndex = ConversationSearch.previousIndex(current: safeSelectedIndex, count: filtered.count)
+                return .handled
+            case .return:
+                open(filtered[safeSelectedIndex])
+                return .handled
+            default:
+                return .ignored
+            }
+        }
+    }
+
+    /// 打开一个附件：图片弹大图预览，文件用默认应用打开；点一行和
+    /// 键盘回车走同一条路。
+    private func open(_ entry: BranchAttachmentEntry) {
+        if entry.attachment.isImage {
+            previewID = entry.attachment.id
+        } else if let url = store.attachmentURL(entry.attachment), NSWorkspace.shared.open(url) {
+            return
+        } else {
+            store.errorMessage = "无法打开附件「\(entry.attachment.name)」。"
+        }
     }
 
     private func savePreferences() {
@@ -1818,12 +1882,12 @@ struct AttachmentsSheet: View {
             : "已导出 \(result.copied) 个附件，\(result.skipped) 个找不到文件已跳过。"
     }
 
-    private func attachmentRow(_ entry: BranchAttachmentEntry) -> some View {
+    private func attachmentRow(_ entry: BranchAttachmentEntry, selected: Bool) -> some View {
         let url = store.attachmentURL(entry.attachment)
         return Group {
             if entry.attachment.isImage {
-                Button { previewID = entry.attachment.id } label: {
-                    rowContent(entry, url: url)
+                Button { open(entry) } label: {
+                    rowContent(entry, url: url, selected: selected)
                 }
                 .buttonStyle(.plain)
                 .help("预览 \(entry.attachment.name)")
@@ -1843,13 +1907,8 @@ struct AttachmentsSheet: View {
                     }
                 }
             } else {
-                Button {
-                    guard let url, NSWorkspace.shared.open(url) else {
-                        store.errorMessage = "无法打开附件「\(entry.attachment.name)」。"
-                        return
-                    }
-                } label: {
-                    rowContent(entry, url: url)
+                Button { open(entry) } label: {
+                    rowContent(entry, url: url, selected: selected)
                 }
                 .buttonStyle(.plain)
                 .help("打开 \(entry.attachment.name)")
@@ -1894,7 +1953,7 @@ struct AttachmentsSheet: View {
         }
     }
 
-    private func rowContent(_ entry: BranchAttachmentEntry, url: URL?) -> some View {
+    private func rowContent(_ entry: BranchAttachmentEntry, url: URL?, selected: Bool) -> some View {
         HStack(spacing: 10) {
             // 图片行先看缩略图：截图一多，只看名字分不清哪张是哪张，缩略图
             // 一眼认出来；和已发附件条同一份 AttachmentThumbnail，读不到
@@ -1921,7 +1980,10 @@ struct AttachmentsSheet: View {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
-        .background(RelayPalette.paper.opacity(0.75), in: RoundedRectangle(cornerRadius: 10))
+        // 键盘选中行加淡色底：上下键移动时知道回车会打开哪个，
+        // 和待处理总览同一条线。
+        .background(selected ? RelayPalette.accentWash : RelayPalette.paper.opacity(0.75),
+                    in: RoundedRectangle(cornerRadius: 10))
         .overlay {
             RoundedRectangle(cornerRadius: 10)
                 .strokeBorder(RelayPalette.line)
@@ -1934,9 +1996,13 @@ struct AttachmentsSheet: View {
 struct ShortcutsSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var query = ""
+    // 复制整份表后的“已复制”提示：两秒后恢复，避免一直停在已复制上。
+    @State private var copied = false
+    @State private var copyCount = 0
 
     var body: some View {
-        DialogFrame(title: "快捷键一览", symbol: "keyboard", width: 420) {
+        let items = KeyboardShortcuts.filter(query: query)
+        return DialogFrame(title: "快捷键一览", symbol: "keyboard", width: 420) {
             VStack(alignment: .leading, spacing: 4) {
                 // 搜索快捷键（Raycast 命令面板的搜索思路）：二十多条一页页
                 // 扫太慢，敲动作或按键直接筛；筛不到时写明，不留一片空。
@@ -1962,7 +2028,6 @@ struct ShortcutsSheet: View {
                 .overlay { Capsule().strokeBorder(RelayPalette.line).allowsHitTesting(false) }
                 .padding(.horizontal, 24)
                 .padding(.bottom, 8)
-                let items = KeyboardShortcuts.filter(query: query)
                 if items.isEmpty {
                     Text("没有匹配「\(query)」的快捷键")
                         .font(.system(size: 12))
@@ -1989,6 +2054,20 @@ struct ShortcutsSheet: View {
             }
             .padding(.vertical, 12)
         } actions: {
+            // 复制整份表（Raycast 命令面板复制清单的思路）：贴进笔记或
+            // 发给同事时不用对着一览一条一条抄；筛着的时候只复制筛出的。
+            Button(copied ? "已复制" : (query.trimmed.isEmpty ? "复制全部" : "复制筛出的")) {
+                copied = copyMessageText(KeyboardShortcuts.text(items: items))
+                if copied { copyCount += 1 }
+            }
+            .relayAction()
+            .disabled(items.isEmpty)
+            .help("把快捷键表复制成纯文本")
+            .task(id: copyCount) {
+                guard copied, (try? await Task.sleep(for: .seconds(2))) != nil,
+                      !Task.isCancelled else { return }
+                copied = false
+            }
             Button("好", role: .cancel) { dismiss() }
                 .relayAction(prominent: true)
         }
