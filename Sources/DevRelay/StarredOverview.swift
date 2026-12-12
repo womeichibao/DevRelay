@@ -76,15 +76,23 @@ enum StarredOverview {
     /// 思路）：一个项目里好几支都留了要点，只想回看开发那支的
     /// 结论时收窄到那一支；nil 看全部分支，和项目、发送者、
     /// 关键字叠加。
+    /// 按时间范围筛时只留范围内的收藏（Slack / GitHub 搜索时间
+    /// 筛选的思路，和全局搜索同一条线）：收藏攒了几个月，只想
+    /// 回看这周留的要点时不用翻过一堆旧的；默认全部时间，和
+    /// 以前一样，口径和全局搜索的时间范围一致（今天按自然日、
+    /// 7 天 / 30 天按 24 小时回推）。
     static func groups(projects: [RelayProject], query: String = "",
                        sender: Sender = .all, projectID: UUID? = nil,
-                       sort: Sort = .newestFirst, roleID: UUID? = nil) -> [Group] {
+                       sort: Sort = .newestFirst, roleID: UUID? = nil,
+                       range: GlobalSearch.TimeRange = .all,
+                       now: Date = Date()) -> [Group] {
         let query = query.trimmed
         return projects.filter { projectID == nil || $0.id == projectID }.compactMap { project in
             let sections = project.roles.filter { roleID == nil || $0.id == roleID }
                 .compactMap { role -> Section? in
                 let entries = role.messages.filter { message in
                     guard message.starred else { return false }
+                    guard range.contains(message.created, now: now) else { return false }
                     if sender == .mine, !message.isUser { return false }
                     if sender == .ai, message.isUser { return false }
                     guard !query.isEmpty else { return true }
