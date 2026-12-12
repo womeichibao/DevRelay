@@ -85,6 +85,11 @@ struct SentAttachmentStrip: View {
                         // 在 Finder 中显示（和附件一览同款右键）：已发附件在磁盘上的
                         // 原文件要改名、压缩或发给别人时，不用先猜它存在哪个目录。
                         .contextMenu {
+                            // 复制文件名（Finder 复制名称的思路，和附件
+                            // 一览、全局搜索附件行同一条线）：口令里要
+                            // 引用这个文件名时右键直接抄，不用对着名字
+                            // 一个字一个字敲；原文件不在了名字也照样能抄。
+                            Button("复制文件名") { _ = copyMessageText(attachment.name) }
                             if attachment.isImage, let url, let image = NSImage(contentsOf: url) {
                                 Button("复制图片") { copyImage(image) }
                                 Button("另存为…") { saveAttachment(attachment, from: url) }
