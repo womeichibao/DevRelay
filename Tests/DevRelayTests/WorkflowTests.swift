@@ -51,8 +51,10 @@ struct WorkflowTests {
         try tests.handoffPanePreferencesRoundTripAndFallback()
         try tests.attachmentListPreferencesRoundTripAndFallback()
         try tests.slashCommandsMatchAndExpand()
+        try tests.slashMatchingIncludesPromptTemplates()
         try tests.cardFilterAppliesStatusTargetQuery()
         try tests.cardFilterAppliesKind()
+        try tests.cardFilterVisibleComposesFilterAndSort()
         try tests.conversationExportMarkdown()
         try tests.conversationExportIncludesAnswerModel()
         try tests.conversationExportMarksCancelledReply()
@@ -158,6 +160,7 @@ struct WorkflowTests {
         try tests.conversationExportIncludesRelatedCards()
         try tests.conversationExportCardSectionIncludesAcceptanceAndNote()
         try tests.sendQueueCapsAtFiveAndKeepsOrder()
+        try tests.sendQueueMovedReorders()
         try await tests.queuedMessageSendsAfterCurrentTurnFinishes()
         try await tests.sentMessageKeepsQuoteID()
         try await tests.queuedMessageCanBeCancelledBeforeItSends()
@@ -202,6 +205,7 @@ struct WorkflowTests {
         try tests.pendingOverviewGroupsPendingAcrossProjects()
         try tests.pendingOverviewGroupsOverdueOnly()
         try tests.pendingOverviewGroupsFilterByQuery()
+        try tests.pendingOverviewGroupsFilterByKind()
         try tests.pendingOverviewMarkdownExportsShownCards()
         try tests.pendingOverviewOverduePreferencePersists()
         try tests.pendingOverviewSectionsGroupByTargetRole()
@@ -210,6 +214,7 @@ struct WorkflowTests {
         try await tests.confirmCancelRestoreCardAcrossProjects()
         try tests.starredOverviewGroupsAcrossProjects()
         try tests.starredOverviewSearchFiltersByKeyword()
+        try tests.starredOverviewFilterBySender()
         try tests.starredOverviewMarkdownExportsShownEntries()
         try await tests.toggleStarredAcrossProjects()
         try await tests.clearFinishedCardsKeepsAwaitingAndSent()
@@ -279,7 +284,7 @@ struct WorkflowTests {
         try tests.appearancePreferenceMapsAndPersists()
         try tests.sidebarWidthClampsAndPersists()
         try tests.claudeSessionsCarryLastActive()
-        print("工作流、模型、项目设置、附件与 Markdown 273 项检查通过。")
+        print("工作流、模型、项目设置、附件与 Markdown 278 项检查通过。")
     }
 
     func routesApprovedTaskAndResult() async throws {
@@ -1664,6 +1669,35 @@ struct WorkflowTests {
         try check(assign.template.contains("任务卡"))
     }
 
+    func slashMatchingIncludesPromptTemplates() throws {
+        // 斜杠建议带常用口令：内置指令排前面，模板按标题筛、跟在后面；
+        // 选模板填的是正文；总数封顶，模板攒多了列表不无限长。
+        let templates = [
+            PromptTemplate(title: "查日志", body: "请看最近的错误日志并定位原因。"),
+            PromptTemplate(title: "发版检查", body: "请按发版清单逐项核对。"),
+        ]
+        let all = SlashCommands.matching("", templates: templates)
+        try check(all.count == 7)
+        try check(all.prefix(5).map(\.id) == SlashCommands.all.map(\.id))
+        try check(all.last?.name == "/发版检查")
+        try check(all.last?.template == "请按发版清单逐项核对。")
+        // 敲标题里的词只留对得上的模板，内置指令照常按名字筛。
+        let byTitle = SlashCommands.matching("发版", templates: templates)
+        try check(byTitle.map(\.name) == ["/发版检查"])
+        // 敲“查”：内置的 /复查 名字里有，两个模板标题里也都有
+        // （查日志、发版检查），内置排前面、模板按原顺序跟在后面。
+        let mixed = SlashCommands.matching("查", templates: templates)
+        try check(mixed.map(\.name) == ["/复查", "/查日志", "/发版检查"])
+        try check(SlashCommands.matching("不存在的词", templates: templates).isEmpty)
+        // 没传模板时和以前一样，只有内置指令。
+        try check(SlashCommands.matching("").count == 5)
+        // 模板很多时封顶 8 条，内置指令不被挤掉。
+        let many = (1...10).map { PromptTemplate(title: "模板\($0)", body: "正文\($0)") }
+        let capped = SlashCommands.matching("", templates: many)
+        try check(capped.count == SlashCommands.maximumSuggestions)
+        try check(capped.prefix(5).map(\.id) == SlashCommands.all.map(\.id))
+    }
+
     func cardFilterAppliesStatusTargetQuery() throws {
         // 卡片筛选：状态、接收分支、关键字三者叠加；关键字查标题、口令、来源或接收分支名。
         var project = RelayProject(name: "示例", directory: "/tmp")
@@ -1717,6 +1751,42 @@ struct WorkflowTests {
         let all = CardFilter.apply(cards: project.cards, status: .all, target: nil,
                                    query: "", roleName: name)
         try check(all.count == 4)
+    }
+
+    func cardFilterVisibleComposesFilterAndSort() throws {
+        // 面板现在列出来的卡：筛选和排序一次算完，导出当前筛选导的
+        // 就是这一份；筛掉的不混进来，顺序和屏幕上一致。
+        let now = Date(timeIntervalSince1970: 1_700_000_000)
+        var project = RelayProject(name: "示例", directory: "/tmp")
+        let business = try require(project.business)
+        let developer = try require(project.roles.first { $0.kind == .developer })
+        project.cards = [
+            RelayCard(source: business.id, target: developer.id, title: "老派单", brief: "做登录",
+                      created: now.addingTimeInterval(-7200)),
+            RelayCard(source: developer.id, target: business.id, title: "新回传", brief: "已做完",
+                      kind: .result, created: now.addingTimeInterval(-3600)),
+            RelayCard(source: business.id, target: developer.id, title: "新派单", brief: "做支付",
+                      created: now),
+            RelayCard(source: business.id, target: developer.id, title: "已送达", brief: "等回传",
+                      status: .sent, created: now.addingTimeInterval(-1800)),
+        ]
+        let name = { (id: UUID) in project.role(id)?.name }
+        let pendingNewest = CardFilter.visible(cards: project.cards, status: .pending,
+                                               target: nil, query: "",
+                                               sortOrder: .newestFirst, roleName: name)
+        try check(pendingNewest.map(\.title) == ["新派单", "新回传", "老派单"])
+        let pendingOldest = CardFilter.visible(cards: project.cards, status: .pending,
+                                               target: nil, query: "",
+                                               sortOrder: .oldestFirst, roleName: name)
+        try check(pendingOldest.map(\.title) == ["老派单", "新回传", "新派单"])
+        let resultsOnly = CardFilter.visible(cards: project.cards, status: .all,
+                                             target: nil, kind: .result, query: "",
+                                             sortOrder: .oldestFirst, roleName: name)
+        try check(resultsOnly.map(\.title) == ["新回传"])
+        let byKeyword = CardFilter.visible(cards: project.cards, status: .all,
+                                           target: nil, query: "支付",
+                                           sortOrder: .oldestFirst, roleName: name)
+        try check(byKeyword.map(\.title) == ["新派单"])
     }
 
     func conversationExportMarkdown() throws {
@@ -3673,6 +3743,29 @@ struct WorkflowTests {
         try check(SendQueue.dequeue(from: []) == nil)
     }
 
+    func sendQueueMovedReorders() throws {
+        // 排队调序：往前挪一位先发、往后挪一位晚发；挪出范围原样
+        // 返回，不丢消息也不报错；挪完的顺序就是发送顺序。
+        let queue = ["第一句", "第二句", "第三句"].map {
+            QueuedMessage(text: $0, files: [], handoffTargets: [])
+        }
+        try check(SendQueue.moved(queue, from: 2, by: -1).map(\.text)
+                  == ["第一句", "第三句", "第二句"])
+        try check(SendQueue.moved(queue, from: 0, by: 1).map(\.text)
+                  == ["第二句", "第一句", "第三句"])
+        try check(SendQueue.moved(queue, from: 0, by: -1).map(\.text)
+                  == ["第一句", "第二句", "第三句"])
+        try check(SendQueue.moved(queue, from: 2, by: 1).map(\.text)
+                  == ["第一句", "第二句", "第三句"])
+        try check(SendQueue.moved(queue, from: 5, by: -1).count == 3)
+        try check(SendQueue.moved([], from: 0, by: 1).isEmpty)
+        // 连挪两次能把最后一条挪到最前面，下一条发出去的就是它。
+        let promoted = SendQueue.moved(SendQueue.moved(queue, from: 2, by: -1),
+                                       from: 1, by: -1)
+        try check(promoted.map(\.text) == ["第三句", "第一句", "第二句"])
+        try check(SendQueue.dequeue(from: promoted)?.0.text == "第三句")
+    }
+
     func queuedMessageSendsAfterCurrentTurnFinishes() async throws {
         // 排队发送：第一轮还没跑完时发第二句，返回成功、进队列不丢；
         // 第一轮结束自动接着发，两句都发出去、顺序不变，队列清空。
@@ -4617,6 +4710,36 @@ struct WorkflowTests {
         try check(PendingOverview.groups(projects: [project, other], query: "找不到").isEmpty)
     }
 
+    func pendingOverviewGroupsFilterByKind() throws {
+        // 待处理总览按类型筛：只看回传时派单和子需求合并都不进总览，
+        // 和只看超期叠加；不传类型时和以前一样，三类都留；已送达的
+        // 回传卡本来就不在总览里，筛类型也不会把它带进来。
+        let now = Date(timeIntervalSince1970: 1_700_000_000)
+        let old = now.addingTimeInterval(-2 * 24 * 60 * 60)
+        var project = RelayProject(name: "示例", directory: "/tmp")
+        project.cards = [
+            RelayCard(source: UUID(), target: UUID(), title: "派单卡", brief: "做登录",
+                      created: old),
+            RelayCard(source: UUID(), target: UUID(), title: "回传卡", brief: "已做完",
+                      kind: .result, created: old),
+            RelayCard(source: UUID(), target: UUID(), title: "新回传", brief: "刚回来",
+                      kind: .result, created: now),
+            RelayCard(source: UUID(), target: UUID(), title: "子需求卡", brief: "合并需求",
+                      kind: .requirements, created: old),
+            RelayCard(source: UUID(), target: UUID(), title: "已送达回传", brief: "等审核",
+                      kind: .result, status: .sent, created: old),
+        ]
+        let results = PendingOverview.groups(projects: [project], kind: .result, now: now)
+        try check(results.first?.cards.map(\.title) == ["回传卡", "新回传"])
+        let overdueResults = PendingOverview.groups(projects: [project], overdueOnly: true,
+                                                    kind: .result, now: now)
+        try check(overdueResults.first?.cards.map(\.title) == ["回传卡"])
+        try check(PendingOverview.groups(projects: [project], kind: .task, now: now)
+            .first?.cards.map(\.title) == ["派单卡"])
+        try check(PendingOverview.groups(projects: [project], now: now)
+            .first?.cards.count == 4)
+    }
+
     func pendingOverviewMarkdownExportsShownCards() throws {
         // 待处理总览导出 Markdown：按项目、接收分支分段，带路由、放了
         // 多久（超期标出来）、备注、口令和验收清单勾选状态；筛出来的
@@ -4839,6 +4962,32 @@ struct WorkflowTests {
         try check(StarredOverview.groups(projects: [project], query: "不存在的词").isEmpty)
         try check(StarredOverview.groups(projects: [project], query: "  ").first?.count == 2)
         try check(StarredOverview.groups(projects: [project]).first?.count == 2)
+    }
+
+    func starredOverviewFilterBySender() throws {
+        // 收藏一览按发送者筛：只看我的消息或 AI 回复，和关键字叠加；
+        // 没收藏的不因为发送者对上就混进来，默认全部和以前一样。
+        var project = RelayProject(name: "示例", directory: "/tmp")
+        var business = try require(project.business)
+        business.messages = [
+            RelayMessage(isUser: true, text: "登录接口先定下来", starred: true),
+            RelayMessage(isUser: false, text: "接口定稿了", starred: true),
+            RelayMessage(isUser: false, text: "退款规则待确认", starred: true),
+            RelayMessage(isUser: true, text: "没收藏的口径"),
+        ]
+        project.roles.replaceByID(business)
+        let mine = StarredOverview.groups(projects: [project], sender: .mine)
+        try check(mine.first?.count == 1)
+        try check(mine.first?.sections.first?.entries.first?.message.text == "登录接口先定下来")
+        let ai = StarredOverview.groups(projects: [project], sender: .ai)
+        try check(ai.first?.count == 2)
+        try check(ai.first?.sections.first?.entries.allSatisfy { !$0.message.isUser } == true)
+        // 和关键字叠加：搜“接口”再只看 AI，只剩 AI 那条。
+        let aiByKeyword = StarredOverview.groups(projects: [project], query: "接口", sender: .ai)
+        try check(aiByKeyword.first?.count == 1)
+        try check(aiByKeyword.first?.sections.first?.entries.first?.message.text == "接口定稿了")
+        try check(StarredOverview.groups(projects: [project]).first?.count == 3)
+        try check(StarredOverview.groups(projects: [project], sender: .all).first?.count == 3)
     }
 
     func starredOverviewMarkdownExportsShownEntries() throws {

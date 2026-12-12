@@ -30,6 +30,21 @@ enum StarredOverview {
         var count: Int { sections.reduce(0) { $0 + $1.entries.count } }
     }
 
+    /// 按发送者筛（Slack Saved Items 按来源筛 / 附件一览按发送者筛的
+    /// 同一条线）：星标里自己定的口径和 AI 给的结论混在一起，只想看
+    /// AI 的结论或自己留的话时分开看。
+    enum Sender: String, CaseIterable, Sendable {
+        case all, mine, ai
+
+        var title: String {
+            switch self {
+            case .all: "全部"
+            case .mine: "我的消息"
+            case .ai: "AI 回复"
+            }
+        }
+    }
+
     /// 各项目的收藏消息：项目按列表顺序，段按项目里分支的顺序，段内
     /// 最新的在上面（收藏是回头看的，最近留的先看到）；没有收藏的分支
     /// 不成段，没有收藏的项目不成组。已归档分支的收藏也列——星标是
@@ -37,12 +52,16 @@ enum StarredOverview {
     /// 带关键字时只留正文、分支名或项目名对得上的（Slack Saved Items
     /// 的搜索思路）：收藏攒多了，只记得大概说了什么时敲词找，不用
     /// 一个项目一个项目翻；不区分大小写，空查询返回全部。
-    static func groups(projects: [RelayProject], query: String = "") -> [Group] {
+    /// 按发送者筛时只留那一类，和关键字叠加；默认全部，和以前一样。
+    static func groups(projects: [RelayProject], query: String = "",
+                       sender: Sender = .all) -> [Group] {
         let query = query.trimmed
         return projects.compactMap { project in
             let sections = project.roles.compactMap { role -> Section? in
                 let entries = role.messages.filter { message in
                     guard message.starred else { return false }
+                    if sender == .mine, !message.isUser { return false }
+                    if sender == .ai, message.isUser { return false }
                     guard !query.isEmpty else { return true }
                     return GlobalSearch.searchableText(message)
                         .localizedCaseInsensitiveContains(query)

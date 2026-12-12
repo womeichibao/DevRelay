@@ -27,6 +27,18 @@ enum SendQueue {
         return (first, Array(queue.dropFirst()))
     }
 
+    /// 把排队的一条往前或往后挪一位（Slack / Telegram 排队消息调序的
+    /// 思路）：排了好几条才发现最要紧的那句排在最后，不用撤回重发、
+    /// 也不用等前面几条跑完，挪到前面先发。挪出队列范围时原样返回，
+    /// 不报错也不丢消息。
+    static func moved(_ queue: [QueuedMessage], from index: Int, by offset: Int) -> [QueuedMessage] {
+        let target = index + offset
+        guard queue.indices.contains(index), queue.indices.contains(target) else { return queue }
+        var next = queue
+        next.swapAt(index, target)
+        return next
+    }
+
     /// 能不能把排队的消息填回输入框改（Slack / Telegram 排队消息可编辑的
     /// 思路）：排队时发现口令写错了，不用撤回再整条重敲，填回去改几个字
     /// 再发。只有纯文本能填：带附件、带 @ 交接目标或带引用 id 的填回去

@@ -2897,9 +2897,13 @@ struct PendingOverviewSheet: View {
     // 口令、备注或分支名找那一张，不用一个项目一个项目翻；不持久化，
     // 关掉面板再打开回到空，和诊断日志搜索同一条线。
     @State private var query = ""
+    // 按卡片类型筛（Linear 按议题类型过滤的思路）：和交接面板的类型
+    // 菜单同一条线，只想先审回传时不用一张一张认；临时口径，不持久化。
+    @State private var filterKind: CardKind?
 
     private var groups: [PendingOverview.Group] {
-        PendingOverview.groups(projects: store.data.projects, overdueOnly: overdueOnly, query: query)
+        PendingOverview.groups(projects: store.data.projects, overdueOnly: overdueOnly,
+                               query: query, kind: filterKind)
     }
 
     /// 总览里现在列出来的卡数：不过滤时和 totalPending 一致，筛超期时
@@ -2910,7 +2914,7 @@ struct PendingOverviewSheet: View {
         DialogFrame(title: "待处理总览", symbol: "tray.full", width: 560) {
             VStack(alignment: .leading, spacing: 12) {
                 HStack(spacing: 8) {
-                    Text(!query.trimmed.isEmpty
+                    Text(!query.trimmed.isEmpty || filterKind != nil
                          ? "筛出 \(shownCount) 张待确认交接，按最老优先排。"
                          : overdueOnly
                          ? "全部项目共 \(shownCount) 张超期待确认交接，按最老优先排。"
@@ -2918,6 +2922,42 @@ struct PendingOverviewSheet: View {
                         .font(.system(size: 12))
                         .foregroundStyle(RelayPalette.muted)
                     Spacer()
+                    // 类型菜单：只看派单、回传或子需求合并，和只看超期、
+                    // 关键字叠加筛，导出导的也是筛出来的这几张。
+                    Menu {
+                        Button {
+                            filterKind = nil
+                        } label: {
+                            if filterKind == nil {
+                                Label("全部类型", systemImage: "checkmark")
+                            } else {
+                                Text("全部类型")
+                            }
+                        }
+                        ForEach(CardKind.allCases, id: \.self) { kind in
+                            Button {
+                                filterKind = kind
+                            } label: {
+                                if filterKind == kind {
+                                    Label(kind.title, systemImage: "checkmark")
+                                } else {
+                                    Text(kind.title)
+                                }
+                            }
+                        }
+                    } label: {
+                        HStack(spacing: 3) {
+                            Text(filterKind?.title ?? "全部类型")
+                            Image(systemName: "chevron.up.chevron.down")
+                                .font(.system(size: 9, weight: .medium))
+                        }
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(filterKind == nil ? RelayPalette.muted : RelayPalette.accent)
+                    }
+                    .menuStyle(.borderlessButton)
+                    .fixedSize()
+                    .help("只看某一类交接卡：派单、回传或子需求合并")
+                    .accessibilityLabel("交接卡类型，当前\(filterKind?.title ?? "全部类型")")
                     Toggle("只看超期", isOn: $overdueOnly)
                         .font(.system(size: 12))
                         .foregroundStyle(RelayPalette.muted)
@@ -2958,6 +2998,8 @@ struct PendingOverviewSheet: View {
                             .accessibilityHidden(true)
                         Text(!query.trimmed.isEmpty
                              ? "没有匹配「\(query.trimmed)」的待确认交接"
+                             : filterKind != nil
+                             ? "暂无\(filterKind?.title ?? "")待确认交接"
                              : overdueOnly ? "暂无超期待确认交接" : "暂无待确认交接")
                             .font(.system(size: 12, weight: .medium))
                     }
@@ -3093,9 +3135,12 @@ struct StarredOverviewSheet: View {
     // 收藏关键字搜索（Slack Saved Items 的搜索思路）：收藏攒多了只记得
     // 大概说了什么时敲词找，不用一个项目一个项目翻。
     @State private var query = ""
+    // 按发送者筛（和附件一览按发送者筛同一条线）：自己定的口径和
+    // AI 给的结论分开看；临时口径，不持久化。
+    @State private var sender: StarredOverview.Sender = .all
 
     private var groups: [StarredOverview.Group] {
-        StarredOverview.groups(projects: store.data.projects, query: query)
+        StarredOverview.groups(projects: store.data.projects, query: query, sender: sender)
     }
 
     private var total: Int { StarredOverview.totalStarred(in: store.data.projects) }
@@ -3104,11 +3149,41 @@ struct StarredOverviewSheet: View {
     var body: some View {
         DialogFrame(title: "收藏一览", symbol: "star", width: 560) {
             VStack(alignment: .leading, spacing: 12) {
-                Text(query.trimmed.isEmpty
-                     ? "全部项目共 \(total) 条收藏，点一下跳到那条消息。"
-                     : "筛出 \(shown) 条收藏，点一下跳到那条消息。")
-                    .font(.system(size: 12))
-                    .foregroundStyle(RelayPalette.muted)
+                HStack(spacing: 8) {
+                    Text(query.trimmed.isEmpty && sender == .all
+                         ? "全部项目共 \(total) 条收藏，点一下跳到那条消息。"
+                         : "筛出 \(shown) 条收藏，点一下跳到那条消息。")
+                        .font(.system(size: 12))
+                        .foregroundStyle(RelayPalette.muted)
+                    Spacer()
+                    // 发送者菜单：只看我的消息或 AI 回复，和关键字叠加筛，
+                    // 导出导的也是筛出来的这几条。
+                    Menu {
+                        ForEach(StarredOverview.Sender.allCases, id: \.self) { option in
+                            Button {
+                                sender = option
+                            } label: {
+                                if sender == option {
+                                    Label(option.title, systemImage: "checkmark")
+                                } else {
+                                    Text(option.title)
+                                }
+                            }
+                        }
+                    } label: {
+                        HStack(spacing: 3) {
+                            Text(sender == .all ? "全部发送者" : sender.title)
+                            Image(systemName: "chevron.up.chevron.down")
+                                .font(.system(size: 9, weight: .medium))
+                        }
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(sender == .all ? RelayPalette.muted : RelayPalette.accent)
+                    }
+                    .menuStyle(.borderlessButton)
+                    .fixedSize()
+                    .help("只看我的消息或 AI 回复的收藏")
+                    .accessibilityLabel("收藏发送者，当前\(sender == .all ? "全部发送者" : sender.title)")
+                }
                 if total > 0 {
                     HStack(spacing: 6) {
                         Image(systemName: "magnifyingglass")
@@ -3136,7 +3211,9 @@ struct StarredOverviewSheet: View {
                         Image(systemName: "star")
                             .font(.system(size: 22, weight: .light))
                             .accessibilityHidden(true)
-                        Text(total == 0 ? "暂无收藏消息" : "没有匹配「\(query.trimmed)」的收藏")
+                        Text(total == 0 ? "暂无收藏消息"
+                             : !query.trimmed.isEmpty ? "没有匹配「\(query.trimmed)」的收藏"
+                             : "没有\(sender.title)的收藏")
                             .font(.system(size: 12, weight: .medium))
                         Text(total == 0
                              ? "在对话里点消息旁的星标，留下的要点会出现在这里。"
@@ -3221,8 +3298,11 @@ struct StarredOverviewSheet: View {
                                                                         in: entry.projectID)
                                                 }
                                                 Button("复制消息") {
+                                                    // 复制显示口径的正文（和全局搜索消息行同一条
+                                                    // 线）：用户消息剥掉角色前缀、AI 回复剥掉
+                                                    // 交接块，不把内部包装一起贴出去。
                                                     NSPasteboard.general.clearContents()
-                                                    NSPasteboard.general.setString(entry.message.text,
+                                                    NSPasteboard.general.setString(copyText(for: entry),
                                                                                    forType: .string)
                                                 }
                                             }
@@ -3248,6 +3328,17 @@ struct StarredOverviewSheet: View {
                 .relayAction(prominent: true)
                 .keyboardShortcut(.cancelAction)
         }
+    }
+
+    /// 收藏行复制出去的正文：按消息所在的项目和分支走对话导出同一
+    /// 口径（剥角色前缀和交接块）；项目或分支找不到了退回可搜索
+    /// 文本，不编造。
+    private func copyText(for entry: StarredOverview.Entry) -> String {
+        if let project = store.data.projects.first(where: { $0.id == entry.projectID }),
+           let role = project.role(entry.roleID) {
+            return ConversationExport.displayText(for: entry.message, from: role, in: project)
+        }
+        return GlobalSearch.searchableText(entry.message)
     }
 
     private func exportStarred() {

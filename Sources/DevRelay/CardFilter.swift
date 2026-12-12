@@ -56,6 +56,20 @@ enum CardFilter {
         }
     }
 
+    /// 交接面板现在列出来的卡：先按状态、接收/来源、类型、关键字筛，
+    /// 再按最老/最新优先排，和屏幕上看到的顺序一致。导出当前筛选时
+    /// 导的就是这一份，不用把筛掉的也带上。纯函数，方便测试。
+    static func visible(cards: [RelayCard], status: CardFilterStatus, target: UUID?,
+                        source: UUID? = nil, kind: CardKind? = nil, query: String,
+                        sortOrder: CardSortOrder,
+                        roleName: (UUID) -> String?,
+                        now: Date = Date()) -> [RelayCard] {
+        CardGrouping.sorted(
+            cards: apply(cards: cards, status: status, target: target, source: source,
+                         kind: kind, query: query, roleName: roleName, now: now),
+            order: sortOrder)
+    }
+
     /// 各筛选项对应的卡片数：筛卡片的药丸上直接写数量（Linear 的过滤计数思路），
     /// 不用点进去才知道每个状态有几张；全部就是列表总数。
     static func counts(cards: [RelayCard], now: Date = Date()) -> [CardFilterStatus: Int] {
