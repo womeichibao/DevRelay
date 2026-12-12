@@ -12,6 +12,11 @@ enum ConversationSearch {
         var caseSensitive = false
         /// 全词匹配：开着时只找独立成词的命中，“卡” 不命中 “卡片”。
         var wholeWord = false
+        /// 只看有附件（Slack 搜索按内容类型筛的思路，和全局搜索、
+        /// 收藏一览、交接面板只看有附件同一条线）：记得某句话是
+        /// 跟着截图或文件一起发的时，只在带了附件的消息里找；
+        /// 附件为空数组不算带了，默认关着，和以前一样。
+        var attachmentsOnly = false
     }
 
     /// 搜附件名用的正文：正文后面拼上附件名——只记得文件名、不记得正文
@@ -28,15 +33,18 @@ enum ConversationSearch {
                         text: (RelayMessage) -> String, options: Options = Options()) -> [RelayMessage] {
         let needle = query.trimmed
         guard !needle.isEmpty else { return [] }
+        let pool = options.attachmentsOnly
+            ? messages.filter { !($0.attachments?.isEmpty ?? true) }
+            : messages
         if options.wholeWord {
-            return messages.filter { containsWholeWord(text($0), needle: needle,
+            return pool.filter { containsWholeWord(text($0), needle: needle,
                                                       caseSensitive: options.caseSensitive) }
         }
         if options.caseSensitive {
-            return messages.filter { text($0).contains(needle) }
+            return pool.filter { text($0).contains(needle) }
         }
         let lower = needle.lowercased()
-        return messages.filter { text($0).lowercased().contains(lower) }
+        return pool.filter { text($0).lowercased().contains(lower) }
     }
 
     /// 全词命中：针的左右两边都不是“词字符”（字母、数字、下划线）才算；
