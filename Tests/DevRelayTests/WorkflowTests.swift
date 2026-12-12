@@ -47,6 +47,7 @@ struct WorkflowTests {
         try tests.conversationSearchOptionsMatchCaseAndWholeWord()
         try tests.conversationSearchAttachmentsOnly()
         try tests.conversationSearchCancelledOnly()
+        try tests.conversationSearchOptionsHasActiveOptionDetectsSwitches()
         try tests.globalSearchOptionsMatchCaseAndWholeWord()
         try tests.globalSearchHighlightAndSnippetRespectOptions()
         try tests.globalSearchPreferencesRoundTripAndFallback()
@@ -147,6 +148,7 @@ struct WorkflowTests {
         try tests.adapterDiagnosticsKeepsRecentEntries()
         try tests.adapterDiagnosticsFiltersBySource()
         try tests.adapterDiagnosticsFiltersByKeyword()
+        try tests.adapterDiagnosticsHasActiveFilterDetectsSource()
         try tests.diagnosticExportTextAndFilename()
         try tests.projectAdjacentIndexWrapsAround()
         try tests.projectSwitchShortcutsMoveBetweenProjects()
@@ -219,6 +221,7 @@ struct WorkflowTests {
         try tests.sessionChoiceSortedByRecency()
         try tests.sessionChoiceBoundFirstPinsCurrentBinding()
         try tests.sessionChoiceFilterByTimeRange()
+        try tests.sessionChoiceHasActiveFilterDetectsTimeRange()
         try tests.composerDraftMarksUnsentText()
         try tests.recentSearchesKeepMostRecentFive()
         try tests.recentSearchesRemoveSingleTerm()
@@ -351,7 +354,7 @@ struct WorkflowTests {
         try tests.sidebarWidthClampsAndPersists()
         try tests.handoffPaneWidthClampsAndPersists()
         try tests.claudeSessionsCarryLastActive()
-        print("工作流、模型、项目设置、附件与 Markdown 665 项检查通过。")
+        print("工作流、模型、项目设置、附件与 Markdown 680 项检查通过。")
     }
 
     func routesApprovedTaskAndResult() async throws {
@@ -1698,6 +1701,19 @@ struct WorkflowTests {
         try check(ConversationSearch.matches(in: messages, query: "登录页", text: \.text,
                                              options: both)
             .map(\.text) == ["登录页带截图中止"])
+    }
+
+    func conversationSearchOptionsHasActiveOptionDetectsSwitches() throws {
+        // 对话内搜索一键清除选项：四个选项全关时不给入口，任一
+        // 开着就算有筛选，和待处理总览、全局搜索同一口径。
+        try check(!ConversationSearch.Options().hasActiveOption)
+        try check(ConversationSearch.Options(caseSensitive: true).hasActiveOption)
+        try check(ConversationSearch.Options(wholeWord: true).hasActiveOption)
+        try check(ConversationSearch.Options(attachmentsOnly: true).hasActiveOption)
+        try check(ConversationSearch.Options(cancelledOnly: true).hasActiveOption)
+        try check(ConversationSearch.Options(caseSensitive: true, wholeWord: true,
+                                             attachmentsOnly: true,
+                                             cancelledOnly: true).hasActiveOption)
     }
 
     func globalSearchOptionsMatchCaseAndWholeWord() throws {
@@ -3510,6 +3526,15 @@ struct WorkflowTests {
         try check(AdapterDiagnostics.filtered(entries, source: "Codex", query: "usage").isEmpty)
         try check(AdapterDiagnostics.filtered(entries, source: nil, query: "  ").count == 3)
         try check(AdapterDiagnostics.filtered(entries, source: nil, query: "没有这个词").isEmpty)
+    }
+
+    func adapterDiagnosticsHasActiveFilterDetectsSource() throws {
+        // 诊断日志一键清除筛选：来源是全部时不给入口，选了某家
+        // 才算有筛选，和待处理总览、全局搜索同一口径。
+        try check(!AdapterDiagnostics.hasActiveFilter())
+        try check(!AdapterDiagnostics.hasActiveFilter(source: nil))
+        try check(AdapterDiagnostics.hasActiveFilter(source: "Codex"))
+        try check(AdapterDiagnostics.hasActiveFilter(source: "自配模型"))
     }
 
     func diagnosticExportTextAndFilename() throws {
@@ -5333,6 +5358,16 @@ struct WorkflowTests {
         try check(SessionChoiceFilter.filter(
             SessionChoiceFilter.filter(sessions, query: "登录"),
             range: .last30Days, now: now).map(\.id) == ["today", "three-days"])
+    }
+
+    func sessionChoiceHasActiveFilterDetectsTimeRange() throws {
+        // 会话选择器一键清除筛选：全部时间时不给入口，限了范围
+        // 才算有筛选，和待处理总览、全局搜索同一口径。
+        try check(!SessionChoiceFilter.hasActiveFilter())
+        try check(!SessionChoiceFilter.hasActiveFilter(range: .all))
+        try check(SessionChoiceFilter.hasActiveFilter(range: .today))
+        try check(SessionChoiceFilter.hasActiveFilter(range: .last7Days))
+        try check(SessionChoiceFilter.hasActiveFilter(range: .last30Days))
     }
 
     func composerDraftMarksUnsentText() throws {

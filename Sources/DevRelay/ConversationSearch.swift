@@ -21,6 +21,15 @@ enum ConversationSearch {
         /// 跑一半中止后只留了半截回复，复盘时想找当时中止在哪
         /// 一句，只在中止过的消息里找；默认关着，和以前一样。
         var cancelledOnly = false
+
+        /// 是否有搜索选项开着（Linear 清除筛选的思路，和待处理
+        /// 总览、全局搜索、⌘K 一键清除筛选同一条线）：四个选项
+        /// 叠着开时想回到全看，一个一个点回去太绕；任一开着就给
+        /// “清除选项”入口，点一下全关。搜索词有自己的清空按钮，
+        /// 不算在这里，清除选项也不动搜索词。纯函数，方便测试。
+        var hasActiveOption: Bool {
+            caseSensitive || wholeWord || attachmentsOnly || cancelledOnly
+        }
     }
 
     /// 搜附件名用的正文：正文后面拼上附件名——只记得文件名、不记得正文
