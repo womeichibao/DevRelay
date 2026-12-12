@@ -514,6 +514,54 @@ struct DevRelayApp: App {
                        : "导出当前项目有备注待确认清单为 Markdown 文件…") { exportCurrentProjectNotedPending() }
                 .keyboardShortcut("p", modifiers: [.command, .control, .option, .shift])
                 .disabled(store.currentProjectNotedMarkdown == nil)
+                // 复制当前分支有备注待确认清单（Linear
+                // 私人备注按接收方收窄的键盘思路）：只
+                // 想把派给这一支、审卡时写下顾虑的卡贴
+                // 进复盘时 ⌃⌥⌘B 直接进剪贴板，不用先
+                // 开待处理总览按接收分支筛完再只看有
+                // 备注复制；菜单里写清几张，这一支没有
+                // 这样的卡时禁用。⌃⌥⌘P 是当前项目清
+                // 单，这个键是当前分支。
+                Button(store.currentRoleNotedCount > 0
+                       ? "复制当前分支有备注待确认清单（\(store.currentRoleNotedCount) 张）"
+                       : "复制当前分支有备注待确认清单") {
+                    if let text = store.currentRoleNotedMarkdown {
+                        _ = copyMessageText(text)
+                    }
+                }
+                .keyboardShortcut("b", modifiers: [.command, .control, .option])
+                .disabled(store.currentRoleNotedMarkdown == nil)
+                // 导出当前分支有备注待确认清单为
+                // Markdown 文件（Linear 私人备注按接收
+                // 方导出归档的键盘思路）：派给这一支、
+                // 审卡时写下顾虑的卡清单要存档或发给
+                // 别人时 ⌃⌥⌘⇧B 直接弹保存面板导走，
+                // 不用先开待处理总览按接收分支筛完再
+                // 只看有备注导出；菜单里写清几张，这一
+                // 支没有这样的卡时禁用。⌃⌥⌘B 是复制
+                // 清单，多按一个 ⇧ 是导出成文件。
+                Button(store.currentRoleNotedCount > 0
+                       ? "导出当前分支有备注待确认清单为 Markdown 文件（\(store.currentRoleNotedCount) 张）…"
+                       : "导出当前分支有备注待确认清单为 Markdown 文件…") { exportCurrentRoleNotedPending() }
+                .keyboardShortcut("b", modifiers: [.command, .control, .option, .shift])
+                .disabled(store.currentRoleNotedMarkdown == nil)
+                // 复制全部有附件待确认清单（Slack 搜索
+                // 按内容类型筛的键盘思路）：卡跟着截图
+                // 或文件一起派的散在几个项目里，复盘时
+                // ⌃⌥⌘A 直接进剪贴板，不用先开待处理
+                // 总览只看有附件再复制；菜单里写清几
+                // 张，没有带了附件的卡时禁用。⌘⌥⇧'
+                // 是全部待确认清单，这个键只抄带了附
+                // 件的。
+                Button(store.attachmentCardTotal > 0
+                       ? "复制全部有附件待确认清单（\(store.attachmentCardTotal) 张）"
+                       : "复制全部有附件待确认清单") {
+                    if let text = store.allAttachmentPendingMarkdown {
+                        _ = copyMessageText(text)
+                    }
+                }
+                .keyboardShortcut("a", modifiers: [.command, .control, .option])
+                .disabled(store.allAttachmentPendingMarkdown == nil)
                 // 复制全部收藏清单（Slack Saved Items 导出
                 // 的键盘思路）：星标攒的是要点，整份贴进复
                 // 盘时 ⌘⇧; 直接进剪贴板，不用先开收藏一览
@@ -706,6 +754,34 @@ struct DevRelayApp: App {
                 }
                     .keyboardShortcut("z", modifiers: [.command, .control, .shift])
                     .disabled(store.currentProjectNextUncheckedAcceptanceCardTarget == nil)
+                // 审下一张有备注待确认卡（Linear 私人备
+                // 注巡视的思路）：审卡时写下的顾虑散在
+                // 几个项目里时，⌃⌥⌘I 直接打开放最久
+                // 的一张，审完关掉再按接着审下一张，不
+                // 用先开待处理总览只看有备注再点；菜单
+                // 里写清几张，没有时禁用。⌃⌘I 只审超
+                // 期的，这个键只审写了备注的。
+                Button(store.notedCardTotal > 0
+                       ? "审下一张有备注待确认卡（\(store.notedCardTotal) 张）"
+                       : "审下一张有备注待确认卡") {
+                    store.reviewNextNotedCard()
+                }
+                    .keyboardShortcut("i", modifiers: [.command, .control, .option])
+                    .disabled(store.nextNotedCardTarget == nil)
+                // 审本项目下一张有备注待确认卡（Linear
+                // 私人备注巡视按项目收窄的思路）：只想
+                // 先清完手头项目写下顾虑的卡时
+                // ⌃⌥⌘⇧I 直接打开本项目放最久的一
+                // 张，不会被别项目更老的卡带走；菜单里
+                // 写清本项目几张，没有时禁用。⌃⌥⌘I
+                // 是全部项目，多按一个 ⇧ 只审本项目。
+                Button(store.currentProjectNotedCount > 0
+                       ? "审本项目下一张有备注待确认卡（\(store.currentProjectNotedCount) 张）"
+                       : "审本项目下一张有备注待确认卡") {
+                    store.reviewNextNotedCardInCurrentProject()
+                }
+                    .keyboardShortcut("i", modifiers: [.command, .control, .option, .shift])
+                    .disabled(store.currentProjectNextNotedCardTarget == nil)
                 Button("收藏一览…") { store.showStarredOverview = true }
                     .keyboardShortcut("s", modifiers: [.command, .shift])
                 // 跳到下一个未读分支（Slack 跳到下一个未读频道的思路）：
@@ -2260,6 +2336,17 @@ struct DevRelayApp: App {
     /// 到这里。
     private func exportCurrentProjectNotedPending() {
         guard let text = store.currentProjectNotedMarkdown else { return }
+        exportMarkdown(text, base: "有备注待确认清单")
+    }
+
+    /// 导出当前分支有备注待确认清单为 Markdown 文
+    /// 件（Linear 私人备注按接收方导出归档的键盘
+    /// 思路）：和 ⌃⌥⌘B 复制的是同一份清单，只留
+    /// 派给这一支且写了备注的卡；默认文件名带日
+    /// 期，这一支没有这样的卡时菜单项禁用，走不
+    /// 到这里。
+    private func exportCurrentRoleNotedPending() {
+        guard let text = store.currentRoleNotedMarkdown else { return }
         exportMarkdown(text, base: "有备注待确认清单")
     }
 

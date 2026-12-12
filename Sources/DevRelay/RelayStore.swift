@@ -1497,6 +1497,64 @@ final class RelayStore {
                                            notedOnly: true))
     }
 
+    /// 派给当前分支、写了备注的待确认卡数：「文
+    /// 件」菜单里写出来，复制清单前知道会抄走几
+    /// 张；没选分支时是 0。备注只有空白的不算，和
+    /// 总览只看有备注同一条线。
+    var currentRoleNotedCount: Int {
+        guard let project, let role else { return 0 }
+        return project.cards.count {
+            $0.status == .pending && $0.target == role.id
+                && !$0.note.trimmed.isEmpty
+        }
+    }
+
+    /// 当前分支的有备注待确认清单 Markdown
+    /// （Linear 私人备注按接收方收窄的键盘思
+    /// 路）：只想把派给这一支、审卡时写下顾虑的
+    /// 卡贴进复盘时 ⌃⌥⌘B 直接进剪贴板，不用先
+    /// 开待处理总览按接收分支筛完再只看有备注复
+    /// 制；和总览同一份 PendingOverview
+    /// .markdown，只留派给这一支且写了备注的。
+    /// 没有这样的卡时为 nil，菜单项跟着禁用。
+    /// ⌃⌥⌘P 是当前项目清单，这个键是当前分支；
+    /// B 记分支（Branch）。
+    var currentRoleNotedMarkdown: String? {
+        guard let project, let role, currentRoleNotedCount > 0 else { return nil }
+        return PendingOverview.markdown(
+            groups: PendingOverview.groups(projects: [project],
+                                           targetID: role.id,
+                                           notedOnly: true))
+    }
+
+    /// 全部项目里带了附件的待确认卡总数：「文件」
+    /// 菜单里写出来，复制清单前知道会抄走几张；附
+    /// 件为空数组的不算，和总览只看有附件同一条
+    /// 线。
+    var attachmentCardTotal: Int {
+        data.projects.reduce(0) { total, project in
+            total + project.cards.count {
+                $0.status == .pending && !($0.attachments?.isEmpty ?? true)
+            }
+        }
+    }
+
+    /// 全部有附件待确认清单 Markdown（Slack 搜索
+    /// 按内容类型筛的键盘思路）：卡是跟着截图或
+    /// 文件一起派的，散在几个项目里，复盘时
+    /// ⌃⌥⌘A 直接进剪贴板，不用先开待处理总览只
+    /// 看有附件再复制；和总览只看有附件复制同一
+    /// 份 PendingOverview.markdown，全部项目都
+    /// 写。没有带了附件的卡时为 nil，菜单项跟着
+    /// 禁用。⌘⌥⇧' 是全部待确认清单，这个键只抄
+    /// 带了附件的；A 记附件（Attachment）。
+    var allAttachmentPendingMarkdown: String? {
+        guard attachmentCardTotal > 0 else { return nil }
+        return PendingOverview.markdown(
+            groups: PendingOverview.groups(projects: data.projects,
+                                           attachmentsOnly: true))
+    }
+
     /// 全部项目的收藏总数：「文件」菜单里写出来，复制
     /// 清单前知道会抄走几条；已归档分支的收藏也算，
     /// 和收藏一览同一口径。
@@ -1876,6 +1934,70 @@ final class RelayStore {
     func reviewNextUncheckedAcceptanceCardInCurrentProject() -> Bool {
         guard let project,
               let target = currentProjectNextUncheckedAcceptanceCardTarget else { return false }
+        select(projectID: project.id, roleID: target.roleID)
+        pendingCardJump = target.cardID
+        return true
+    }
+
+    /// 下一张要审的有备注待确认卡（Linear 私人备
+    /// 注巡视的思路）：全部项目里写了备注的待确
+    /// 认卡放最久的一张先审，没写备注、备注只有
+    /// 空白的不混进来；没有时为 nil，菜单项禁
+    /// 用。口径和总览只看有备注同一条线。
+    var nextNotedCardTarget: (projectID: UUID, roleID: UUID, cardID: UUID)? {
+        var best: (projectID: UUID, roleID: UUID, cardID: UUID, created: Date)?
+        for project in data.projects {
+            for card in project.cards
+            where card.status == .pending && !card.note.trimmed.isEmpty {
+                if best == nil || card.created < best!.created {
+                    best = (project.id, card.target, card.id, card.created)
+                }
+            }
+        }
+        guard let best else { return nil }
+        return (best.projectID, best.roleID, best.cardID)
+    }
+
+    /// 审下一张有备注待确认卡（⌃⌥⌘I）：切到它所
+    /// 在的项目和接收分支，记下要打开的卡，工作
+    /// 台看到 pendingCardJump 就弹详情；审完关掉
+    /// 再按一次，接着审下一张放最久的写了备注的
+    /// 卡，不用先开总览只看有备注再点。⌃⌘I 只审
+    /// 超期的、⌃⌘Z 只审验收没勾完的，这个键只审
+    /// 写了备注的；没有时什么都不做、返回
+    /// false。
+    @discardableResult
+    func reviewNextNotedCard() -> Bool {
+        guard let target = nextNotedCardTarget else { return false }
+        select(projectID: target.projectID, roleID: target.roleID)
+        pendingCardJump = target.cardID
+        return true
+    }
+
+    /// 本项目下一张要审的有备注待确认卡（Linear
+    /// 私人备注巡视按项目收窄的思路）：只取当前
+    /// 项目里写了备注的待确认卡放最久的一张，别
+    /// 项目更老的卡不混进来；本项目没有这样的卡
+    /// 时为 nil，菜单项禁用。
+    var currentProjectNextNotedCardTarget: (roleID: UUID, cardID: UUID)? {
+        guard let project else { return nil }
+        let noted = project.cards.filter {
+            $0.status == .pending && !$0.note.trimmed.isEmpty
+        }
+        guard let oldest = noted.min(by: { $0.created < $1.created }) else { return nil }
+        return (oldest.target, oldest.id)
+    }
+
+    /// 审本项目下一张有备注待确认卡（⌃⌥⌘⇧I）：
+    /// 切到它所在的接收分支，记下要打开的卡，工
+    /// 作台看到 pendingCardJump 就弹详情；只想先
+    /// 清完手头项目写下顾虑的卡时不用被别项目更
+    /// 老的卡带走。⌃⌥⌘I 是全部项目放最久的一
+    /// 张，多按一个 ⇧ 只审本项目；没有时什么都
+    /// 不做、返回 false。
+    @discardableResult
+    func reviewNextNotedCardInCurrentProject() -> Bool {
+        guard let project, let target = currentProjectNextNotedCardTarget else { return false }
         select(projectID: project.id, roleID: target.roleID)
         pendingCardJump = target.cardID
         return true
