@@ -26,4 +26,18 @@ enum SessionChoiceFilter {
             }
         }.map(\.element)
     }
+
+    /// 当前绑定的会话置顶（VS Code 已选标记的思路）：第三十四轮行尾
+    /// 已标“当前绑定”，但会话多了、绑定的是个旧会话时，它沉在列表
+    /// 下面，打开选择器先得翻半天才确认现在绑的是哪个；置顶后第一眼
+    /// 就看到，其余会话保持传入的顺序（搜索筛完、按最近活动排完再置顶）。
+    /// 没绑定、或绑定的不在列表里时原样返回。
+    static func boundFirst(_ sessions: [SessionChoice], boundID: String?) -> [SessionChoice] {
+        guard let boundID,
+              let index = sessions.firstIndex(where: { $0.id == boundID }),
+              index > 0 else { return sessions }
+        var next = sessions
+        next.insert(next.remove(at: index), at: 0)
+        return next
+    }
 }
