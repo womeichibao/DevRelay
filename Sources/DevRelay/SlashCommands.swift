@@ -58,15 +58,33 @@ enum SlashCommands {
         return (NSRange(slash..<end, in: text), typed)
     }
 
+    /// 建议列表最多露几行：内置指令 5 条，常用口令攒多了敲 `/` 时
+    /// 不能把输入框顶到没地方看对话；敲几个字筛下去就都找得到。
+    static let maximumSuggestions = 8
+
     /// 按斜杠后已敲的词过滤指令：空词返回全部，前缀匹配优先，其次是名字里包含。
-    static func matching(_ query: String) -> [SlashCommand] {
+    /// 常用口令模板也一起进建议（Raycast / Slack Snippets 进斜杠菜单的
+    /// 思路）：模板以前只能点输入框旁的菜单插入，键盘流敲 `/` 选不到；
+    /// 现在按模板标题筛，选一条把正文填进输入框，和内置指令同一条路。
+    /// 内置指令排在前面，模板跟在后面，总数封顶，免得列表太长。
+    static func matching(_ query: String, templates: [PromptTemplate] = []) -> [SlashCommand] {
         let needle = query.trimmed.lowercased()
-        guard !needle.isEmpty else { return all }
-        let byPrefix = all.filter { $0.name.dropFirst().lowercased().hasPrefix(needle) }
-        let byContains = all.filter {
-            !$0.name.dropFirst().lowercased().hasPrefix(needle)
-                && ($0.name.lowercased().contains(needle) || $0.hint.contains(query))
+        let builtIns: [SlashCommand]
+        if needle.isEmpty {
+            builtIns = all
+        } else {
+            let byPrefix = all.filter { $0.name.dropFirst().lowercased().hasPrefix(needle) }
+            let byContains = all.filter {
+                !$0.name.dropFirst().lowercased().hasPrefix(needle)
+                    && ($0.name.lowercased().contains(needle) || $0.hint.contains(query))
+            }
+            builtIns = byPrefix + byContains
         }
-        return byPrefix + byContains
+        let templateCommands = templates
+            .filter { needle.isEmpty || $0.title.lowercased().contains(needle) }
+            .map { SlashCommand(id: "template-\($0.id.uuidString)",
+                                name: "/\($0.title)", hint: "常用口令",
+                                template: $0.body) }
+        return Array((builtIns + templateCommands).prefix(maximumSuggestions))
     }
 }

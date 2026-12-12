@@ -2481,16 +2481,17 @@ private struct ConversationView: View {
     }
 
     /// 光标前的 `/xxx` 对应的指令列表；斜杠不在行首或空白后、或斜杠后带空白时不唤出。
+    /// 常用口令模板也一起进建议，敲 `/` 加标题里的词就能选，不用摸鼠标点模板菜单。
     private var activeSlash: (range: NSRange, commands: [SlashCommand])? {
         guard !hideSlash,
               let found = SlashCommands.query(in: prompt, at: cursor) else { return nil }
-        let commands = SlashCommands.matching(found.query)
+        let commands = SlashCommands.matching(found.query, templates: store.data.promptTemplates)
         return commands.isEmpty ? nil : (found.range, commands)
     }
 
     private func slashSuggestions(_ commands: [SlashCommand], range: NSRange) -> some View {
         VStack(alignment: .leading, spacing: 3) {
-            Text("快捷指令：选一个把模板填进输入框")
+            Text("快捷指令与常用口令：选一个把模板填进输入框")
                 .font(.system(size: 11, weight: .medium))
                 .foregroundStyle(RelayPalette.muted)
                 .padding(.horizontal, 7)
@@ -2789,6 +2790,27 @@ private struct ConversationView: View {
                         .lineLimit(1)
                         .font(.system(size: 12))
                     Spacer()
+                    // 调序（Slack / Telegram 排队消息调序的思路）：最要紧的
+                    // 那句排在最后时挪到前面先发，不用撤回重发；只有一条
+                    // 时不显示，头尾挪不动的那边禁用。
+                    if queued.count > 1 {
+                        Button { store.moveQueuedMessage(at: index, by: -1, for: role.id) } label: {
+                            Label("上移", systemImage: "chevron.up").labelStyle(.iconOnly)
+                        }
+                        .buttonStyle(.plain)
+                        .foregroundStyle(RelayPalette.muted)
+                        .disabled(index == 0)
+                        .help("把这条排队的消息往前挪一位，先发它")
+                        .accessibilityLabel("上移排队消息")
+                        Button { store.moveQueuedMessage(at: index, by: 1, for: role.id) } label: {
+                            Label("下移", systemImage: "chevron.down").labelStyle(.iconOnly)
+                        }
+                        .buttonStyle(.plain)
+                        .foregroundStyle(RelayPalette.muted)
+                        .disabled(index == queued.count - 1)
+                        .help("把这条排队的消息往后挪一位")
+                        .accessibilityLabel("下移排队消息")
+                    }
                     // 填回输入框改（Slack / Telegram 排队消息可编辑的思路）：
                     // 排队时发现写错了，填回去改几个字再发，不用撤回重敲；
                     // 带附件、@ 交接目标或引用的填回去会丢东西，只给撤回。
@@ -3261,6 +3283,16 @@ private struct HandoffPane: View {
             || filterKind != nil || !filterQuery.trimmed.isEmpty
     }
 
+    /// 面板现在列出来的卡：筛选和排序都算完的那一份，列表和导出
+    /// 当前筛选共用，导出去的和屏幕上看到的一致。
+    private var visibleCards: [RelayCard] {
+        CardFilter.visible(cards: showingHistory ? history : awaiting,
+                           status: filterStatus, target: filterTarget,
+                           source: filterSource, kind: filterKind,
+                           query: filterQuery, sortOrder: sortOrder,
+                           roleName: { project.role($0)?.name })
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack {
@@ -3275,6 +3307,15 @@ private struct HandoffPane: View {
                     Button("导出待处理交接") { exportCards(awaiting, filename: "\(project.name)-待处理交接.md") }
                     Button("导出全部交接记录") {
                         exportCards(awaiting + history, filename: "\(project.name)-交接记录.md")
+                    }
+                    // 导出当前筛选（和待处理总览、收藏一览导出筛出来的同一条
+                    // 线）：筛了状态、类型或关键字时，只导屏幕上这几张，
+                    // 不用整份导出来再删；没筛选时不显示。
+                    if filtering {
+                        Button("导出当前筛选（\(visibleCards.count) 张）") {
+                            exportCards(visibleCards, filename: "\(project.name)-筛选交接.md")
+                        }
+                        .disabled(visibleCards.isEmpty)
                     }
                 } label: {
                     Label("导出交接记录", systemImage: "square.and.arrow.up").labelStyle(.iconOnly)
@@ -3324,11 +3365,7 @@ private struct HandoffPane: View {
                 .padding(.horizontal, 16)
                 .padding(.top, 10)
 
-            let base = showingHistory ? history : awaiting
-            let visible = CardGrouping.sorted(cards: CardFilter.apply(cards: base, status: filterStatus, target: filterTarget,
-                                               source: filterSource, kind: filterKind,
-                                               query: filterQuery, roleName: { project.role($0)?.name }),
-                                              order: sortOrder)
+            let visible = visibleCards
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 9) {
                     if visible.isEmpty {
