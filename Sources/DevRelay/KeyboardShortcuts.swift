@@ -112,6 +112,11 @@ enum KeyboardShortcuts {
         KeyboardShortcutItem(id: "escape", keys: "Esc", action: "关闭搜索或建议列表"),
         KeyboardShortcutItem(id: "next-model", keys: "⌘⌥M", action: "切换到下一个模型"),
         KeyboardShortcutItem(id: "prev-model", keys: "⌘⌥-", action: "切换到上一个模型"),
+        KeyboardShortcutItem(id: "copy-role-model", keys: "⌘⇧B", action: "复制当前分支模型名"),
+        KeyboardShortcutItem(id: "mark-current-read", keys: "⌘⌥⇧I", action: "把当前分支标为已读"),
+        KeyboardShortcutItem(id: "copy-current-draft", keys: "⌘⌥⇧G", action: "复制当前分支草稿"),
+        KeyboardShortcutItem(id: "export-handoff-records", keys: "⌘⇧O", action: "导出全部交接记录"),
+        KeyboardShortcutItem(id: "clear-current-conversation", keys: "⌘⌥⇧Z", action: "清空当前对话"),
     ]
 
     /// 按按键或动作筛（Raycast 命令面板的搜索思路）：快捷键攒到二十多条，

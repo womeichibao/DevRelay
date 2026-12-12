@@ -193,6 +193,11 @@ struct WorkflowTests {
         try tests.toggleEnterSendsShortcut()
         try await tests.copyLastReplyPlainShortcut()
         try tests.exportConversationPDFShortcut()
+        try tests.copyRoleModelShortcut()
+        try await tests.markCurrentReadShortcut()
+        try tests.copyCurrentDraftShortcut()
+        try tests.exportHandoffRecordsShortcut()
+        try await tests.clearCurrentConversationShortcut()
         try tests.messageDaysJumpTargetsListDays()
         try tests.dayCollapseTogglesExceptToday()
         try tests.dayCollapseCollapseAllExcludesToday()
@@ -428,7 +433,7 @@ struct WorkflowTests {
         try tests.sidebarWidthClampsAndPersists()
         try tests.handoffPaneWidthClampsAndPersists()
         try tests.claudeSessionsCarryLastActive()
-        print("工作流、模型、项目设置、附件与 Markdown 1229 项检查通过。")
+        print("工作流、模型、项目设置、附件与 Markdown 1273 项检查通过。")
     }
 
     func routesApprovedTaskAndResult() async throws {
@@ -4734,6 +4739,133 @@ struct WorkflowTests {
         try check(store.exportConversationPDFRequest == 1)
         try check(KeyboardShortcuts.all.contains { $0.id == "export-conversation-pdf" && $0.keys == "⌘⌥⇧Y" })
         try check(KeyboardShortcuts.filter(query: "导出当前对话为 PDF").contains { $0.id == "export-conversation-pdf" })
+    }
+
+    func copyRoleModelShortcut() throws {
+        // ⌘⇧B 复制当前分支模型名：没建项目或模型为空时
+        // 没有可复制的；设上模型后给出的就是去掉首尾空白
+        // 的模型名。快捷键已登记，敲“模型名”能查到。
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = RelayStore(dataURL: directory.appending(path: "local.json")) { _, _, _, _, _ in
+            AgentReply(text: "好的。")
+        }
+        try check(store.currentRoleModelName == nil)
+        store.addProject(name: "示例", directory: directory.path)
+        try check(store.currentRoleModelName == nil)
+        try store.saveNativeModels(["gpt-5"], for: .codex)
+        var business = try require(store.role)
+        business.model = " gpt-5 "
+        try check(store.saveRole(business))
+        try check(store.currentRoleModelName == "gpt-5")
+        try check(KeyboardShortcuts.all.contains { $0.id == "copy-role-model" && $0.keys == "⌘⇧B" })
+        try check(KeyboardShortcuts.filter(query: "模型名").contains { $0.id == "copy-role-model" })
+    }
+
+    func markCurrentReadShortcut() async throws {
+        // ⌘⌥⇧I 把当前分支标为已读：没未读时什么都不做；
+        // 标成未读后能一次清掉，只清这一支。快捷键已
+        // 登记，敲“标为已读”能查到。
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = RelayStore(dataURL: directory.appending(path: "local.json")) { _, _, _, _, _ in
+            AgentReply(text: "好的。")
+        }
+        try check(!store.canMarkCurrentRead)
+        try check(!store.markCurrentRead())
+        store.addProject(name: "示例", directory: directory.path)
+        try check(store.send("汇报一下"))
+        try await waitForTurns(store)
+        try check(!store.canMarkCurrentRead)
+        try check(store.markCurrentUnread())
+        try check(store.canMarkCurrentRead)
+        try check(store.markCurrentRead())
+        try check(store.role?.unreadCount == 0)
+        try check(!store.markCurrentRead())
+        try check(KeyboardShortcuts.all.contains { $0.id == "mark-current-read" && $0.keys == "⌘⌥⇧I" })
+        try check(KeyboardShortcuts.filter(query: "标为已读").contains { $0.id == "mark-current-read" })
+    }
+
+    func copyCurrentDraftShortcut() throws {
+        // ⌘⌥⇧G 复制当前分支草稿：没草稿或只有空白时没有
+        // 可复制的；存了草稿后给出的就是原文、不 trim。
+        // 快捷键已登记，敲“草稿”能查到。测完恢复原草稿。
+        let original = UserDefaults.standard.dictionary(forKey: ComposerDrafts.defaultsKey)
+        defer {
+            if let original {
+                UserDefaults.standard.set(original, forKey: ComposerDrafts.defaultsKey)
+            } else {
+                UserDefaults.standard.removeObject(forKey: ComposerDrafts.defaultsKey)
+            }
+        }
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = RelayStore(dataURL: directory.appending(path: "local.json")) { _, _, _, _, _ in
+            AgentReply(text: "好的。")
+        }
+        ComposerDrafts.save([:])
+        try check(store.currentDraftText == nil)
+        store.addProject(name: "示例", directory: directory.path)
+        let business = try require(store.role)
+        try check(store.currentDraftText == nil)
+        ComposerDrafts.save([business.id: "   "])
+        try check(store.currentDraftText == nil)
+        ComposerDrafts.save([business.id: " 先查第一阶段 "])
+        try check(store.currentDraftText == " 先查第一阶段 ")
+        try check(KeyboardShortcuts.all.contains { $0.id == "copy-current-draft" && $0.keys == "⌘⌥⇧G" })
+        try check(KeyboardShortcuts.filter(query: "草稿").contains { $0.id == "copy-current-draft" })
+    }
+
+    func exportHandoffRecordsShortcut() throws {
+        // ⌘⇧O 导出全部交接记录：没建项目或一张卡都没有
+        // 时请求不发；有卡后请求计数加一，对话视图看到就
+        // 弹保存面板。快捷键已登记，敲“交接记录”能查到。
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = RelayStore(dataURL: directory.appending(path: "local.json")) { _, _, _, _, _ in
+            AgentReply(text: "好的。")
+        }
+        try check(store.handoffRecordCount == 0)
+        try check(!store.requestExportHandoffRecords())
+        store.addProject(name: "示例", directory: directory.path)
+        try check(!store.requestExportHandoffRecords())
+        try check(store.exportHandoffRecordsRequest == 0)
+        let business = try require(store.project?.business)
+        let developer = try require(store.project?.roles.first { $0.kind == .developer })
+        store.saveCard(RelayCard(source: business.id, target: developer.id,
+                                 title: "落地登录", brief: "实现登录表单"))
+        try check(store.handoffRecordCount == 1)
+        try check(store.requestExportHandoffRecords())
+        try check(store.exportHandoffRecordsRequest == 1)
+        try check(KeyboardShortcuts.all.contains { $0.id == "export-handoff-records" && $0.keys == "⌘⇧O" })
+        try check(KeyboardShortcuts.filter(query: "交接记录").contains { $0.id == "export-handoff-records" })
+    }
+
+    func clearCurrentConversationShortcut() async throws {
+        // ⌘⌥⇧Z 清空当前对话：没建项目或没消息时请求不发；
+        // 发过一轮后能请求，对话视图看到就弹确认框，确认
+        // 后走 clearMessages 真的清掉。快捷键已登记，敲
+        // “清空当前对话”能查到。
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = RelayStore(dataURL: directory.appending(path: "local.json")) { _, _, _, _, _ in
+            AgentReply(text: "好的。")
+        }
+        try check(!store.canClearCurrentConversation)
+        try check(!store.requestClearCurrentConversation())
+        store.addProject(name: "示例", directory: directory.path)
+        try check(!store.canClearCurrentConversation)
+        try check(store.send("汇报一下"))
+        try await waitForTurns(store)
+        try check(store.canClearCurrentConversation)
+        try check(store.requestClearCurrentConversation())
+        try check(store.clearCurrentConversationRequest == 1)
+        let business = try require(store.role)
+        try check(store.clearMessages(for: business.id))
+        try check(store.role?.messages.isEmpty == true)
+        try check(!store.canClearCurrentConversation)
+        try check(KeyboardShortcuts.all.contains { $0.id == "clear-current-conversation" && $0.keys == "⌘⌥⇧Z" })
+        try check(KeyboardShortcuts.filter(query: "清空当前对话").contains { $0.id == "clear-current-conversation" })
     }
 
     func dayCollapseTogglesExceptToday() throws {
