@@ -243,9 +243,23 @@ struct ModelSettingsSheet: View {
         let visible = snapshot.models.filter { filter.trimmed.isEmpty || $0.localizedCaseInsensitiveContains(filter.trimmed) }
         return VStack(alignment: .leading, spacing: 6) {
             if snapshot.models.count > 8 {
-                TextField("搜索模型", text: $filter)
-                    .relayInput()
-                    .accessibilityLabel("搜索模型")
+                HStack(spacing: 6) {
+                    TextField("搜索模型", text: $filter)
+                        .relayInput()
+                        .accessibilityLabel("搜索模型")
+                    // 搜索框清空（和全局搜索、会话选择器同一条线）：模型
+                    // 一多搜完一轮想换个词，点一下叉号清空，不用按住
+                    // 删除键一个个删；没敲字时不占位。
+                    if !filter.isEmpty {
+                        Button { filter = "" } label: {
+                            Label("清空搜索", systemImage: "xmark.circle.fill").labelStyle(.iconOnly)
+                        }
+                        .buttonStyle(.plain)
+                        .foregroundStyle(RelayPalette.muted)
+                        .help("清空搜索")
+                        .accessibilityLabel("清空搜索")
+                    }
+                }
             }
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
@@ -260,6 +274,12 @@ struct ModelSettingsSheet: View {
                         .padding(.vertical, 4)
                         .padding(.horizontal, 10)
                         .frame(maxWidth: .infinity, alignment: .leading)
+                        // 复制模型 ID（VS Code 复制模型标识的思路，和侧边栏
+                        // 右键复制模型名同一条线）：配置里对着一长串模型 ID，
+                        // 写口令或查文档时右键直接抄，不用在等宽字里逐字选。
+                        .contextMenu {
+                            Button("复制模型 ID") { _ = copyMessageText(model) }
+                        }
                     }
                     if visible.isEmpty {
                         Text("没有匹配的模型")
