@@ -108,6 +108,7 @@ struct WorkflowTests {
         try tests.keyboardShortcutsList()
         try tests.keyboardShortcutsFilterMatchesKeysAndAction()
         try tests.keyboardShortcutsTextListsKeysAndActions()
+        try tests.keyboardShortcutsLineMatchesText()
         try tests.promptTemplatesSaveDeleteAndInsert()
         try tests.promptTemplateSavedFromSentMessage()
         try tests.promptTemplateDuplicateInsertsCopyAfterOriginal()
@@ -117,6 +118,7 @@ struct WorkflowTests {
         try tests.acceptanceChecklistProgressIsRatio()
         try tests.acceptanceChecklistUncheckedTextListsOnlyUnchecked()
         try tests.acceptanceChecklistAllTextKeepsCheckedState()
+        try tests.acceptanceChecklistLineKeepsCheckedState()
         try tests.acceptanceChecklistTogglePersists()
         try tests.acceptanceChecklistToggleAllSelectsAndClears()
         try tests.conversationExportPlainTextAndJSON()
@@ -354,7 +356,7 @@ struct WorkflowTests {
         try tests.sidebarWidthClampsAndPersists()
         try tests.handoffPaneWidthClampsAndPersists()
         try tests.claudeSessionsCarryLastActive()
-        print("工作流、模型、项目设置、附件与 Markdown 682 项检查通过。")
+        print("工作流、模型、项目设置、附件与 Markdown 687 项检查通过。")
     }
 
     func routesApprovedTaskAndResult() async throws {
@@ -3037,6 +3039,16 @@ struct WorkflowTests {
         try check(AcceptanceChecklist.allText(items: []).isEmpty)
     }
 
+    func acceptanceChecklistLineKeepsCheckedState() throws {
+        // 复制单条验收项：和复制全部同一口径，勾没勾都带上；
+        // 整份文本就是单行拼起来的，两处不会对不上。
+        let items = AcceptanceChecklist.items(from: "- 一\n- 二", checked: [1])
+        try check(AcceptanceChecklist.line(item: items[0]) == "- [ ] 一")
+        try check(AcceptanceChecklist.line(item: items[1]) == "- [x] 二")
+        try check(AcceptanceChecklist.allText(items: items)
+            == items.map { AcceptanceChecklist.line(item: $0) }.joined(separator: "\n"))
+    }
+
     func acceptanceChecklistTogglePersists() throws {
         // 验收清单勾选进磁盘：点一下勾上，再点一下取消，越界下标忽略，重启后还在。
         let directory = try fixture()
@@ -3749,6 +3761,15 @@ struct WorkflowTests {
         let subset = KeyboardShortcuts.text(items: KeyboardShortcuts.filter(query: "停止"))
         try check(subset == "DevRelay 快捷键一览\n⌘. — 停止当前轮次")
         try check(KeyboardShortcuts.text(items: []) == "DevRelay 快捷键一览")
+    }
+
+    func keyboardShortcutsLineMatchesText() throws {
+        // 复制单条快捷键：和整份表同一口径，“按键 — 动作”一行；
+        // 整份表就是标题行加单行拼起来的，两处不会对不上。
+        let item = KeyboardShortcuts.all[0]
+        try check(KeyboardShortcuts.line(item: item) == "⌘F — 在对话内搜索")
+        try check(KeyboardShortcuts.text(items: [item])
+            == "DevRelay 快捷键一览\n" + KeyboardShortcuts.line(item: item))
     }
 
     func projectAdjacentIndexWrapsAround() throws {

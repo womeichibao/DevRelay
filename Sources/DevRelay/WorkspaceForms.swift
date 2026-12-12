@@ -1432,6 +1432,14 @@ struct CardReviewSheet: View {
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel("\(item.checked ? "已完成" : "未完成")：\(item.text)")
+                    // 右键复制这一条（GitHub 任务清单的思路）：只有
+                    // 这一项没过时贴回对话催改，不用复制全部再删其余
+                    // 几项；勾选状态一起带上，和复制全部同一口径。
+                    .contextMenu {
+                        Button("复制这一条") {
+                            _ = copyMessageText(AcceptanceChecklist.line(item: item))
+                        }
+                    }
                 }
             }
         }
@@ -2320,6 +2328,14 @@ struct ShortcutsSheet: View {
                     }
                     .padding(.horizontal, 24)
                     .padding(.vertical, 5)
+                    // 右键复制这一条（Raycast 命令面板复制清单的
+                    // 思路）：只想把某一个键贴进笔记时不用复制整份
+                    // 再删其余二十多条；和复制全部同一口径。
+                    .contextMenu {
+                        Button("复制这一条") {
+                            _ = copyMessageText(KeyboardShortcuts.line(item: item))
+                        }
+                    }
                 }
             }
             .padding(.vertical, 12)
@@ -3488,6 +3504,10 @@ struct GlobalSearchSheet: View {
                                     } else if hit.card.status == .cancelled {
                                         Button("恢复为待确认") { store.restoreCard(hit.card.id, in: hit.projectID) }
                                     }
+                                    // 复制标题（Linear / GitHub 复制议题标题
+                                    // 的思路，和交接面板卡片行同一条线）：
+                                    // 搜到这张卡想列进汇报时右键直接抄。
+                                    Button("复制标题") { _ = copyMessageText(hit.card.title) }
                                     if let project = store.data.projects.first(where: { $0.id == hit.projectID }) {
                                         Button("复制口令") {
                                             _ = copyMessageText(RelayProtocol.delivery(
@@ -3572,6 +3592,12 @@ struct GlobalSearchSheet: View {
                                             GlobalSearch.searchableText(hit.message)
                                         }
                                         _ = copyMessageText(text)
+                                    }
+                                    // 复制发送时刻（Slack 复制消息时间的思路，
+                                    // 和对话里消息右键同一条线）：搜到这句想
+                                    // 写清是什么时候说的，右键直接抄完整时刻。
+                                    Button("复制发送时刻") {
+                                        _ = copyMessageText(RelayTime.fullString(from: hit.message.created))
                                     }
                                     Button(hit.message.starred ? "取消收藏" : "收藏消息") {
                                         store.toggleStarred(messageID: hit.message.id,
@@ -4314,6 +4340,10 @@ struct PendingOverviewSheet: View {
                                                 Button("确认发送") { store.confirmCard(card.id, in: group.project.id) }
                                                     .disabled(store.isRunning(card.target))
                                                 Button("撤销") { store.cancelCard(card.id, in: group.project.id) }
+                                                // 复制标题（Linear / GitHub 复制议题标题
+                                                // 的思路，和交接面板卡片行同一条线）：
+                                                // 总览里列这张卡时右键直接抄标题。
+                                                Button("复制标题") { _ = copyMessageText(card.title) }
                                                 Button("复制口令") {
                                                     _ = copyMessageText(RelayProtocol.delivery(
                                                         card, project: group.project,
@@ -4971,6 +5001,13 @@ struct StarredOverviewSheet: View {
                                                     store.toggleStarred(messageID: entry.message.id,
                                                                         for: entry.roleID,
                                                                         in: entry.projectID)
+                                                }
+                                                // 复制发送时刻（Slack 复制消息时间的
+                                                // 思路，和对话里消息右键同一条线）：
+                                                // 收藏的这句是什么时候说的，右键
+                                                // 直接抄完整时刻进汇报。
+                                                Button("复制发送时刻") {
+                                                    _ = copyMessageText(RelayTime.fullString(from: entry.message.created))
                                                 }
                                                 Button("复制消息") {
                                                     // 复制显示口径的正文（和全局搜索消息行同一条
