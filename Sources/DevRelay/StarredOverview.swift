@@ -133,6 +133,22 @@ enum StarredOverview {
         }
     }
 
+    /// 是否有筛选动过默认（Linear 清除筛选的思路，和待处理总览、
+    /// 交接面板一键清除同一条线）：一览的筛选叠了八处，回看完
+    /// 一轮想回到全看时一个一个点回去太绕；任一处不是默认就给
+    /// “清除筛选”入口，点一下全回默认。关键字有自己的清空
+    /// 按钮，不算在这里，清除筛选也不动关键字。纯函数，方便测试。
+    static func hasActiveFilter(sender: Sender = .all, projectID: UUID? = nil,
+                                sort: Sort = .newestFirst, roleID: UUID? = nil,
+                                range: GlobalSearch.TimeRange = .all,
+                                attachmentsOnly: Bool = false,
+                                model: String? = nil,
+                                cancelledOnly: Bool = false) -> Bool {
+        sender != .all || projectID != nil || sort != .newestFirst
+            || roleID != nil || range != .all || attachmentsOnly
+            || model != nil || cancelledOnly
+    }
+
     /// 全部项目收藏总数：侧边栏一览按钮旁的角标用它。
     static func totalStarred(in projects: [RelayProject]) -> Int {
         projects.reduce(0) { total, project in
