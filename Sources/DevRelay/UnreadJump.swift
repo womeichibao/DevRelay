@@ -982,4 +982,108 @@ enum EmptyConversationJump {
         }
         return nil
     }
+
+    static func previousEmptyConversation(projects: [RelayProject],
+                                          currentProjectID: UUID?,
+                                          currentRoleID: UUID?) -> (projectID: UUID, roleID: UUID)? {
+        let ordered = UnreadJump.ordered(projects: projects)
+        guard !ordered.isEmpty else { return nil }
+        let start = ordered.firstIndex {
+            $0.projectID == currentProjectID && $0.role.id == currentRoleID
+        }.map { $0 - 1 } ?? ordered.count - 1
+        for offset in 0..<ordered.count {
+            let entry = ordered[((start - offset) % ordered.count + ordered.count) % ordered.count]
+            if entry.projectID == currentProjectID && entry.role.id == currentRoleID { continue }
+            if entry.role.messages.isEmpty {
+                return (projectID: entry.projectID, roleID: entry.role.id)
+            }
+        }
+        return nil
+    }
+}
+
+/// 跳开发分支（Linear 按角色巡视的思路）：几个
+/// 项目各有一支开发分支时，之前只能挨个项目翻侧
+/// 边栏找那一行；现在挨个落到各项目的开发分支上
+/// 巡视。已归档分支不参与摊平顺序，当前分支不原
+/// 地打转。纯函数，方便测试。
+enum DeveloperJump {
+    static func nextDeveloper(projects: [RelayProject],
+                       currentProjectID: UUID?,
+                       currentRoleID: UUID?) -> (projectID: UUID, roleID: UUID)? {
+        let ordered = UnreadJump.ordered(projects: projects)
+        guard !ordered.isEmpty else { return nil }
+        let start = ordered.firstIndex {
+            $0.projectID == currentProjectID && $0.role.id == currentRoleID
+        }.map { $0 + 1 } ?? 0
+        for offset in 0..<ordered.count {
+            let entry = ordered[(start + offset) % ordered.count]
+            if entry.projectID == currentProjectID && entry.role.id == currentRoleID { continue }
+            if entry.role.kind == .developer {
+                return (projectID: entry.projectID, roleID: entry.role.id)
+            }
+        }
+        return nil
+    }
+
+    static func previousDeveloper(projects: [RelayProject],
+                       currentProjectID: UUID?,
+                       currentRoleID: UUID?) -> (projectID: UUID, roleID: UUID)? {
+        let ordered = UnreadJump.ordered(projects: projects)
+        guard !ordered.isEmpty else { return nil }
+        let start = ordered.firstIndex {
+            $0.projectID == currentProjectID && $0.role.id == currentRoleID
+        }.map { $0 - 1 } ?? ordered.count - 1
+        for offset in 0..<ordered.count {
+            let entry = ordered[((start - offset) % ordered.count + ordered.count) % ordered.count]
+            if entry.projectID == currentProjectID && entry.role.id == currentRoleID { continue }
+            if entry.role.kind == .developer {
+                return (projectID: entry.projectID, roleID: entry.role.id)
+            }
+        }
+        return nil
+    }
+}
+
+/// 跳测试分支（Linear 按角色巡视的思路）：几个
+/// 项目各有一支测试分支时，之前只能挨个项目翻侧
+/// 边栏找那一行；现在挨个落到各项目的测试分支上
+/// 巡视。已归档分支不参与摊平顺序，当前分支不原
+/// 地打转。纯函数，方便测试。
+enum TesterJump {
+    static func nextTester(projects: [RelayProject],
+                       currentProjectID: UUID?,
+                       currentRoleID: UUID?) -> (projectID: UUID, roleID: UUID)? {
+        let ordered = UnreadJump.ordered(projects: projects)
+        guard !ordered.isEmpty else { return nil }
+        let start = ordered.firstIndex {
+            $0.projectID == currentProjectID && $0.role.id == currentRoleID
+        }.map { $0 + 1 } ?? 0
+        for offset in 0..<ordered.count {
+            let entry = ordered[(start + offset) % ordered.count]
+            if entry.projectID == currentProjectID && entry.role.id == currentRoleID { continue }
+            if entry.role.kind == .tester {
+                return (projectID: entry.projectID, roleID: entry.role.id)
+            }
+        }
+        return nil
+    }
+
+    static func previousTester(projects: [RelayProject],
+                       currentProjectID: UUID?,
+                       currentRoleID: UUID?) -> (projectID: UUID, roleID: UUID)? {
+        let ordered = UnreadJump.ordered(projects: projects)
+        guard !ordered.isEmpty else { return nil }
+        let start = ordered.firstIndex {
+            $0.projectID == currentProjectID && $0.role.id == currentRoleID
+        }.map { $0 - 1 } ?? ordered.count - 1
+        for offset in 0..<ordered.count {
+            let entry = ordered[((start - offset) % ordered.count + ordered.count) % ordered.count]
+            if entry.projectID == currentProjectID && entry.role.id == currentRoleID { continue }
+            if entry.role.kind == .tester {
+                return (projectID: entry.projectID, roleID: entry.role.id)
+            }
+        }
+        return nil
+    }
 }

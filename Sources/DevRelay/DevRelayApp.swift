@@ -1196,6 +1196,40 @@ struct DevRelayApp: App {
                 Button("下一个空对话分支") { store.jumpToNextEmptyConversationRole() }
                     .keyboardShortcut("x", modifiers: [.command, .control, .option])
                     .disabled(store.nextEmptyConversationRoleTarget == nil)
+                // 上一个空对话分支：⌃⌥⌘X 跳过头了
+                // ⌃⌥⌘⇧X 直接退回去，不用绕一整圈；
+                // 没有别的空对话分支时同样禁用。
+                Button("上一个空对话分支") { store.jumpToPreviousEmptyConversationRole() }
+                    .keyboardShortcut("x", modifiers: [.command, .control, .option, .shift])
+                    .disabled(store.previousEmptyConversationRoleTarget == nil)
+                // 下一个开发分支（Linear 按角色巡视的思
+                // 路）：开发分支散在几个项目里时，
+                // ⌃⌥⌘Y 挨个落过去巡视；没有别的
+                // 开发分支时禁用。
+                Button("下一个开发分支") { store.jumpToNextDeveloperRole() }
+                    .keyboardShortcut("y", modifiers: [.command, .control, .option])
+                    .disabled(store.nextDeveloperRoleTarget == nil)
+                // 上一个开发分支（Linear 按角色巡视的思
+                // 路）：开发分支散在几个项目里时，
+                // ⌃⌥⌘⇧Y 挨个落过去巡视；没有别的
+                // 开发分支时禁用。
+                Button("上一个开发分支") { store.jumpToPreviousDeveloperRole() }
+                    .keyboardShortcut("y", modifiers: [.command, .control, .option, .shift])
+                    .disabled(store.previousDeveloperRoleTarget == nil)
+                // 下一个测试分支（Linear 按角色巡视的思
+                // 路）：测试分支散在几个项目里时，
+                // ⌃⌥⌘Z 挨个落过去巡视；没有别的
+                // 测试分支时禁用。
+                Button("下一个测试分支") { store.jumpToNextTesterRole() }
+                    .keyboardShortcut("z", modifiers: [.command, .control, .option])
+                    .disabled(store.nextTesterRoleTarget == nil)
+                // 上一个测试分支（Linear 按角色巡视的思
+                // 路）：测试分支散在几个项目里时，
+                // ⌃⌥⌘⇧Z 挨个落过去巡视；没有别的
+                // 测试分支时禁用。
+                Button("上一个测试分支") { store.jumpToPreviousTesterRole() }
+                    .keyboardShortcut("z", modifiers: [.command, .control, .option, .shift])
+                    .disabled(store.previousTesterRoleTarget == nil)
                 Divider()
                 // 后退 / 前进到看过的分支（浏览器 / VS Code 的思路）：
                 // 在几个项目、几个分支之间来回跳着看时 ⌘[ 直接退回
