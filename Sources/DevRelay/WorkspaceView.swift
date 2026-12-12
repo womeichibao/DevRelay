@@ -1031,6 +1031,14 @@ struct WorkspaceView: View {
             if !role.note.trimmed.isEmpty {
                 Button("复制分支备注") { _ = copyMessageText(role.note.trimmed) }
             }
+            // 复制草稿（Slack 草稿汇总的思路，和复制分支名、备注
+            // 同一条线）：切走的分支里留着半句没发的话，想贴到
+            // 别的分支或文档里接着写，以前得切过去全选复制，切
+            // 过去还会把未读清掉；右键直接复制原文，没草稿或
+            // 只有空白时不给这一项。
+            if ComposerDrafts.hasDraft(for: role.id, in: composerDrafts) {
+                Button("复制草稿") { _ = copyMessageText(composerDrafts[role.id] ?? "") }
+            }
             // 复制会话 ID（VS Code 复制会话标识的思路）：去终端里按
             // ID 恢复 Codex / Claude 会话时，分支设置里能复制，侧边栏
             // 右键也能直接复制，不用先进设置页；没绑会话时不给。
@@ -1872,7 +1880,15 @@ private struct ConversationView: View {
                 .onExitCommand { searching = false }
                 .onChange(of: searchText) { _, newValue in
                     matchIndex = 0
-                    let found = ConversationSearch.matches(in: messages, query: newValue, text: searchableMessageText)
+                    // 跳转和计数同一口径：只在屏幕上显示的消息里找，
+                    // 带上区分大小写、全词、只看有附件三个选项；
+                    // 以前这里搜全部消息又不带选项，计数说第一条
+                    // 在这、却滚到另一条被筛掉的消息上。
+                    let found = ConversationSearch.matches(
+                        in: displayedMessages, query: newValue, text: searchableMessageText,
+                        options: ConversationSearch.Options(caseSensitive: searchCaseSensitive,
+                                                            wholeWord: searchWholeWord,
+                                                            attachmentsOnly: searchAttachmentsOnly))
                     if let first = found.first { scrollToMessage(first.id, proxy: proxy) }
                 }
             if !searchText.trimmed.isEmpty {
@@ -1961,10 +1977,21 @@ private struct ConversationView: View {
         .padding(.horizontal, 18)
         .padding(.top, 10)
         .onAppear { searchFocused = true }
-        // 切搜索选项后匹配变了，从第一条重数，和改搜索词是同一条路。
-        .onChange(of: searchCaseSensitive) { _, _ in matchIndex = 0 }
-        .onChange(of: searchWholeWord) { _, _ in matchIndex = 0 }
-        .onChange(of: searchAttachmentsOnly) { _, _ in matchIndex = 0 }
+        // 切搜索选项后匹配变了，从第一条重数并滚到新的第一条，
+        // 和改搜索词是同一条路；以前只归零不滚动，计数变了
+        // 画面还停在旧匹配上。
+        .onChange(of: searchCaseSensitive) { _, _ in
+            matchIndex = 0
+            if let first = searchMatches.first { scrollToMessage(first.id, proxy: proxy) }
+        }
+        .onChange(of: searchWholeWord) { _, _ in
+            matchIndex = 0
+            if let first = searchMatches.first { scrollToMessage(first.id, proxy: proxy) }
+        }
+        .onChange(of: searchAttachmentsOnly) { _, _ in
+            matchIndex = 0
+            if let first = searchMatches.first { scrollToMessage(first.id, proxy: proxy) }
+        }
     }
 
     private func jumpToMatch(proxy: ScrollViewProxy, direction: Int) {
@@ -3448,6 +3475,10 @@ private struct HandoffPane: View {
     // 收藏一览只看有附件同一条线）：口令跟着截图或文件一起
     // 派的卡，审之前先挑出来对着图看；临时口径，不记进偏好。
     @State private var filterAttachmentsOnly = false
+    // 只看验收未完成（Linear / GitHub 任务清单只看未完成项的
+    // 思路）：审卡前先把验收还没勾完的卡挑出来，没写验收
+    // 条件的卡不算；临时口径，不记进偏好。
+    @State private var filterUncheckedAcceptanceOnly = false
     @State private var filterQuery = ""
     // 交接卡分组（Linear 的分组视图）：待处理卡多时按接收分支或按状态分段列出，
     // 找某个分支或某类状态的卡不用在整列里扫；分组在筛选之后做，只分筛出来的卡。
@@ -3474,7 +3505,7 @@ private struct HandoffPane: View {
     private var filtering: Bool {
         filterStatus != .all || filterTarget != nil || filterSource != nil
             || filterKind != nil || filterRange != .all || filterNotedOnly
-            || filterAttachmentsOnly
+            || filterAttachmentsOnly || filterUncheckedAcceptanceOnly
             || !filterQuery.trimmed.isEmpty
     }
 
@@ -3487,6 +3518,7 @@ private struct HandoffPane: View {
                            query: filterQuery, range: filterRange,
                            notedOnly: filterNotedOnly,
                            attachmentsOnly: filterAttachmentsOnly,
+                           uncheckedAcceptanceOnly: filterUncheckedAcceptanceOnly,
                            sortOrder: sortOrder,
                            roleName: { project.role($0)?.name })
     }
@@ -3830,6 +3862,7 @@ private struct HandoffPane: View {
                         filterRange = .all
                         filterNotedOnly = false
                         filterAttachmentsOnly = false
+                        filterUncheckedAcceptanceOnly = false
                         filterQuery = ""
                         grouping = .none
                         sortOrder = .oldestFirst
@@ -3963,6 +3996,23 @@ private struct HandoffPane: View {
                 .fixedSize()
                 .help("只看带了附件的交接卡")
                 .accessibilityLabel("只看有附件的交接卡")
+                // 只看验收未完成药丸：审卡前先把验收还没勾完的卡
+                // 挑出来，没写验收条件的卡不算，和状态、类型、
+                // 时间、备注、附件、关键字叠加筛，导出跟着走；
+                // 开关状态写在药丸上，忘了开过也看得出来。
+                Button { filterUncheckedAcceptanceOnly.toggle() } label: {
+                    Text("验收未完")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(filterUncheckedAcceptanceOnly ? RelayPalette.paper : RelayPalette.muted)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(filterUncheckedAcceptanceOnly ? RelayPalette.ink : Color.clear, in: Capsule())
+                        .overlay { Capsule().strokeBorder(RelayPalette.line).allowsHitTesting(false) }
+                }
+                .buttonStyle(.plain)
+                .fixedSize()
+                .help("只看验收清单还没勾完的交接卡")
+                .accessibilityLabel("只看验收未完成的交接卡")
             }
         }
     }
