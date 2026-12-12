@@ -8627,8 +8627,8 @@ struct WorkflowTests {
     func jumpNextArchivedRoleShortcut() throws {
         // ⌃⌥⌘O 跳下一个已归档分支：没归档任何分支
         // 时没有落点、菜单项禁用；两个项目各归档
-        // 一支开发时，从乙的主业务下一个绕回甲的
-        // 开发，再下一个到乙的开发。快捷键已登记，
+        // 一支开发时，从乙的主业务下一个先到乙的
+        // 开发，再下一个绕回甲的开发。快捷键已登记，
         // 敲“下一个已归档”能查到。
         let directory = try fixture()
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -8650,11 +8650,11 @@ struct WorkflowTests {
         try check(store.archiveRole(developerB.id))
         try check(store.selectedRoleID == businessB.id)
         try check(store.jumpToNextArchivedRole())
-        try check(store.selectedProjectID == projectA.id)
-        try check(store.selectedRoleID == developerA.id)
-        try check(store.jumpToNextArchivedRole())
         try check(store.selectedProjectID == projectB.id)
         try check(store.selectedRoleID == developerB.id)
+        try check(store.jumpToNextArchivedRole())
+        try check(store.selectedProjectID == projectA.id)
+        try check(store.selectedRoleID == developerA.id)
         try check(KeyboardShortcuts.all.contains { $0.id == "next-archived-role" && $0.keys == "⌃⌥⌘O" })
         try check(KeyboardShortcuts.filter(query: "下一个已归档").contains { $0.id == "next-archived-role" })
     }
