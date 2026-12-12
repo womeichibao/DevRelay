@@ -265,6 +265,18 @@ struct WorkspaceView: View {
         .onChange(of: store.showRoleSettingsRequest) { _, _ in
             if let role = store.role { sheet = .settings(role) }
         }
+        // ⌘⌥⇧, 打开当前项目设置：同当前分支设置，菜单在
+        // App 层、表单在工作台层，请求次数变了就弹当前
+        // 项目的设置表单，和项目菜单“项目设置…”同一张。
+        .onChange(of: store.showProjectSettingsRequest) { _, _ in
+            if let project = store.project { sheet = .projectSettings(project) }
+        }
+        // ⌘⌥⇧X 导出整个项目为 Markdown：同项目设置，菜单
+        // 在 App 层、保存面板在工作台层，请求次数变了就走
+        // 现成的导出，和项目菜单同一份内容。
+        .onChange(of: store.exportProjectRequest) { _, _ in
+            if let project = store.project { exportProject(project) }
+        }
         // 全局搜索跳到交接卡：搜索面板关掉后，再把卡片详情页弹出来；
         // 面板还开着时直接弹会被 SwiftUI 拦掉，所以等它关掉再弹。
         .onChange(of: store.showGlobalSearch) { _, shown in
