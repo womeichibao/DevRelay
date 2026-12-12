@@ -52,6 +52,12 @@ struct WorkspaceView: View {
     @State private var sidebarWidth = SidebarWidth.load()
     @State private var sidebarHovering = false
     @GestureState private var sidebarDragOffset: CGFloat = 0
+    // 交接面板宽度（VS Code / Finder 的分隔线拖拽思路）：和侧边栏
+    // 同一条线，拖的过程中只改显示宽度，松手才写盘。面板在右边，
+    // 往左拖是变宽，偏移要反着算。
+    @State private var handoffPaneWidth = HandoffPaneWidth.load()
+    @State private var handoffPaneHovering = false
+    @GestureState private var handoffPaneDragOffset: CGFloat = 0
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     // body 链太长编译器类型推断超时（第十七轮新增的 onChange 后报
@@ -90,20 +96,22 @@ struct WorkspaceView: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .animation(reduceMotion ? nil : .easeOut(duration: 0.24), value: store.selectedRoleID)
-                // 交接面板可以藏起来：14 英寸屏幕上对话区窄了就把 302 宽的面板收掉，
+                // 交接面板可以藏起来：14 英寸屏幕上对话区窄了就把面板收掉，
                 // 要审卡时从对话头或“显示”菜单再打开，偏好存在 UserDefaults。
+                // 面板宽度也能拖：审长口令时往左拖宽一点，看对话时收窄。
                 if store.showHandoffPane {
-                    Divider()
+                    handoffPaneResizeHandle
                     HandoffPane(store: store, project: project, openCard: { sheet = .review($0) }, newCard: {
                         if let role = store.role ?? project.business, !role.archived { newDraft(source: role) }
                     }, canCreate: store.role.map { !$0.archived } ?? (project.business != nil))
-                    .frame(width: 302)
+                    .frame(width: displayedHandoffPaneWidth)
                 }
             } else {
                 emptyWorkspace
             }
         }
         .foregroundStyle(RelayPalette.ink)
+        .navigationTitle(windowTitle)
         .onAppear { composerDrafts = ComposerDrafts.load() }
         .onChange(of: composerDrafts) { _, drafts in ComposerDrafts.save(drafts) }
         // Dock 徽标（Mail / Messages 的思路）：待确认卡数写在 Dock 图标上，
@@ -152,9 +160,18 @@ struct WorkspaceView: View {
         for id in finishedIDs {
             guard let project = store.data.projects.first(where: { $0.roles.contains { $0.id == id } }),
                   let role = project.role(id) else { continue }
+            // 成功时把回复首行带进横幅正文（Slack 通知带消息预览的
+            // 思路）：扫一眼就知道跑出了什么，不用点进去才知道；
+            // 走对话显示同一份正文，交接块不进横幅。
+            let summary = outcome == .success
+                ? role.messages.last(where: { !$0.isUser }).map {
+                    ConversationExport.displayText(for: $0, from: role, in: project)
+                }
+                : nil
             TurnNotification.post(roleName: role.name, projectName: project.name,
                                   projectID: project.id, roleID: id,
-                                  outcome: outcome, error: errors[id])
+                                  outcome: outcome, error: errors[id],
+                                  summary: summary)
         }
     }
 
@@ -587,6 +604,15 @@ struct WorkspaceView: View {
 
     private var totalStarred: Int { StarredOverview.totalStarred(in: store.data.projects) }
 
+    /// 窗口标题写当前项目和分支（VS Code 窗口标题写当前文件的思路）：
+    /// 标题栏、窗口菜单、调度中心里一眼看出正看的是哪个项目的哪条
+    /// 分支，不用切回来看侧边栏；没选项目时退回应用名。
+    private var windowTitle: String {
+        guard let project = store.project else { return "DevRelay" }
+        guard let role = store.role else { return "\(project.name) — DevRelay" }
+        return "\(project.name) · \(role.name) — DevRelay"
+    }
+
     /// Dock 徽标（Mail / Messages 的思路）：待确认卡数写在 Dock 图标上，
     /// 应用不在前台时也不会漏掉要审的卡；没有待确认时清掉徽标。
     private func updateDockBadge() {
@@ -626,6 +652,43 @@ struct WorkspaceView: View {
                     }
             )
             .accessibilityLabel("拖拽调整侧边栏宽度")
+    }
+
+    /// 拖拽中显示的交接面板宽度：面板在右边，往左拖（偏移为负）是
+    /// 变宽，所以起始宽度减偏移，夹在 240 到 460 之间；没拖的时候
+    /// 就是存下来的宽度。
+    private var displayedHandoffPaneWidth: CGFloat {
+        HandoffPaneWidth.clamped(handoffPaneWidth - handoffPaneDragOffset)
+    }
+
+    /// 对话区和交接面板之间的拖拽手柄（VS Code / Finder 的分隔线
+    /// 拖拽思路）：和侧边栏手柄同一款，7 宽透明热区、中间 1 宽的线，
+    /// 悬停时变暖橙加粗；拖的过程中只改显示宽度，松手才写盘。光标
+    /// 不改，避免 NSCursor 的 push/pop 配对失衡。
+    private var handoffPaneResizeHandle: some View {
+        Rectangle()
+            .fill(Color.clear)
+            .frame(width: 7)
+            .overlay(alignment: .center) {
+                Rectangle()
+                    .fill(handoffPaneHovering ? RelayPalette.accent : RelayPalette.line)
+                    .frame(width: handoffPaneHovering ? 2 : 1)
+            }
+            .contentShape(Rectangle())
+            .onHover { hovering in handoffPaneHovering = hovering }
+            .gesture(
+                DragGesture()
+                    .updating($handoffPaneDragOffset) { value, state, _ in
+                        state = value.translation.width
+                    }
+                    .onEnded { value in
+                        let next = HandoffPaneWidth.clamped(
+                            handoffPaneWidth - value.translation.width)
+                        handoffPaneWidth = next
+                        HandoffPaneWidth.save(next)
+                    }
+            )
+            .accessibilityLabel("拖拽调整交接面板宽度")
     }
 
     /// 导出整个项目：全部支的对话写进一个 Markdown 文件；文件名带导出
@@ -3826,6 +3889,14 @@ private struct HandoffPane: View {
                 _ = copyMessageText(RelayProtocol.delivery(
                     card, project: project,
                     nickname: project.role(card.target)?.name ?? "接收分支"))
+            }
+            // 复制整张卡：标题、状态、路由、口令、验收一起进剪贴板，
+            // 贴到别处核对不用点开详情再抄，和卡片详情同一条线。
+            Button("复制整张卡") {
+                _ = copyMessageText(CardExport.cardMarkdown(
+                    card: card,
+                    sourceName: project.role(card.source)?.name ?? "来源分支",
+                    targetName: project.role(card.target)?.name ?? "接收分支"))
             }
         }
     }

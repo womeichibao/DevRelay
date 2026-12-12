@@ -197,6 +197,7 @@ struct WorkflowTests {
         try tests.globalSearchFindsCardsByNote()
         try tests.globalSearchFindsRolesByNote()
         try tests.globalSearchFindsRolesByProjectName()
+        try tests.globalSearchFindsRolesByProjectNote()
         try tests.globalSearchRoleHitShowsPendingCount()
         try tests.globalSearchRoleHitShowsRunning()
         try tests.globalSearchRoleHitShowsUnreadCount()
@@ -236,6 +237,7 @@ struct WorkflowTests {
         try await tests.toggleStarredAcrossProjects()
         try await tests.clearFinishedCardsKeepsAwaitingAndSent()
         try tests.quickSwitchFiltersByNote()
+        try tests.quickSwitchFiltersByProjectNote()
         try await tests.duplicateCardCopiesTaskAsPending()
         try tests.sendKeyPreferencePersists()
         try tests.cardGroupingSortsOldestAndNewestFirst()
@@ -286,6 +288,7 @@ struct WorkflowTests {
         try tests.turnNotificationTargetRoundTripsThroughPendingTarget()
         try tests.turnNotificationContentForSuccessAndFailure()
         try tests.turnNotificationContentIncludesProjectName()
+        try tests.turnNotificationSuccessBodyShowsReplyPreview()
         try tests.turnNotificationPreferencePersists()
         try tests.turnNotificationFailureOnlyPreference()
         try await tests.recentTurnsRecordSuccessAndFailure()
@@ -303,8 +306,9 @@ struct WorkflowTests {
         try tests.globalSearchMarkdownExportsShownResults()
         try tests.appearancePreferenceMapsAndPersists()
         try tests.sidebarWidthClampsAndPersists()
+        try tests.handoffPaneWidthClampsAndPersists()
         try tests.claudeSessionsCarryLastActive()
-        print("工作流、模型、项目设置、附件与 Markdown 346 项检查通过。")
+        print("工作流、模型、项目设置、附件与 Markdown 372 项检查通过。")
     }
 
     func routesApprovedTaskAndResult() async throws {
@@ -4588,6 +4592,28 @@ struct WorkflowTests {
                   == ["主业务", "开发"])
     }
 
+    func globalSearchFindsRolesByProjectNote() throws {
+        // 全局搜索按项目备注搜分支：只记得项目是干嘛的、忘了叫什么时，
+        // 敲备注里的词把那个项目的分支都列出来挑；别的项目不混进来，
+        // 已归档的分支照样不搜，和按项目名搜同一条线。
+        var projectA = RelayProject(name: "甲项目", directory: "/tmp/a")
+        projectA.note = "大众三期数据管理"
+        var projectB = RelayProject(name: "乙项目", directory: "/tmp/b")
+        projectB.note = "埃泰克需求模块"
+        let hits = GlobalSearch.searchRoles(in: [projectA, projectB], query: "数据管理")
+        try check(hits.map(\.roleName) == ["主业务", "开发", "测试"])
+        try check(hits.allSatisfy { $0.projectName == "甲项目" })
+        let hitsB = GlobalSearch.searchRoles(in: [projectA, projectB], query: "需求模块")
+        try check(hitsB.count == 3)
+        try check(hitsB.allSatisfy { $0.projectName == "乙项目" })
+        try check(GlobalSearch.searchRoles(in: [projectA, projectB], query: "不存在的备注").isEmpty)
+        var archivedTester = try require(projectA.roles.first { $0.kind == .tester })
+        archivedTester.archived = true
+        projectA.roles.replaceByID(archivedTester)
+        try check(GlobalSearch.searchRoles(in: projectA, query: "数据管理").map(\.roleName)
+                  == ["主业务", "开发"])
+    }
+
     func globalSearchRoleHitShowsPendingCount() throws {
         // 全局搜索分支结果行显示待确认数：搜到分支、准备跳过去之前就知道
         // 有没有卡等着审；只数发给该分支、等审核的待确认卡，已发送的不算。
@@ -5650,6 +5676,32 @@ struct WorkflowTests {
         try check(QuickSwitch.filter(items, query: "").count == 3)
     }
 
+    func quickSwitchFiltersByProjectNote() throws {
+        // ⌘K 按项目备注找分支：只记得项目是干嘛的、忘了叫什么时，敲
+        // 项目备注里的词把那个项目的分支都列出来挑；别的项目不混进来，
+        // 分支备注和名字的老口径不变。
+        let projectA = UUID()
+        let projectB = UUID()
+        let items = [
+            QuickSwitchItem(id: UUID(), name: "开发", project: "甲项目", projectID: projectA,
+                            model: "gpt-5", pending: 0, archived: false,
+                            projectNote: "大众三期数据管理"),
+            QuickSwitchItem(id: UUID(), name: "测试", project: "甲项目", projectID: projectA,
+                            model: "claude", pending: 0, archived: false,
+                            projectNote: "大众三期数据管理"),
+            QuickSwitchItem(id: UUID(), name: "开发", project: "乙项目", projectID: projectB,
+                            model: "gpt-5", pending: 0, archived: false,
+                            projectNote: "埃泰克需求模块"),
+        ]
+        let hits = QuickSwitch.filter(items, query: "数据管理")
+        try check(hits.count == 2)
+        try check(Set(hits.map(\.name)) == ["开发", "测试"])
+        try check(hits.allSatisfy { $0.projectID == projectA })
+        try check(QuickSwitch.filter(items, query: "需求模块").map(\.project) == ["乙项目"])
+        try check(QuickSwitch.filter(items, query: "不存在的备注").isEmpty)
+        try check(QuickSwitch.filter(items, query: "开发").count == 2)
+    }
+
     func duplicateCardCopiesTaskAsPending() async throws {
         // 复制一张任务卡：副本是新的待确认卡，口令、验收、备注照搬，
         // 验收勾选清零，原卡不动；回传卡不复制，绑着原任务关联会串账。
@@ -6561,6 +6613,32 @@ struct WorkflowTests {
         try check(SidebarWidth.load() == 224)
     }
 
+    func handoffPaneWidthClampsAndPersists() throws {
+        // 交接面板宽度：夹在 240 到 460 之间，太窄卡片标题和口令首行
+        // 全被截断，太宽对话区没地方；宽度存在 UserDefaults，重启后
+        // 还在，存超了范围的值读回来也夹回去，没存过时是默认的 302，
+        // 和以前写死的宽度一致，老用户打开不会突然变样。
+        try check(HandoffPaneWidth.clamped(100) == 240)
+        try check(HandoffPaneWidth.clamped(302) == 302)
+        try check(HandoffPaneWidth.clamped(600) == 460)
+        let previous = UserDefaults.standard.object(forKey: HandoffPaneWidth.defaultsKey)
+        defer {
+            if let previous {
+                UserDefaults.standard.set(previous, forKey: HandoffPaneWidth.defaultsKey)
+            } else {
+                UserDefaults.standard.removeObject(forKey: HandoffPaneWidth.defaultsKey)
+            }
+        }
+        HandoffPaneWidth.save(380)
+        try check(HandoffPaneWidth.load() == 380)
+        HandoffPaneWidth.save(999)
+        try check(HandoffPaneWidth.load() == 460)
+        HandoffPaneWidth.save(10)
+        try check(HandoffPaneWidth.load() == 240)
+        UserDefaults.standard.removeObject(forKey: HandoffPaneWidth.defaultsKey)
+        try check(HandoffPaneWidth.load() == 302)
+    }
+
     func conversationExportProjectMarkdown() throws {
         // 导出整个项目：项目名、工作目录打头，全部支按分支分节；
         // 用户消息去掉 “[DevRelay 角色]” 前缀只留真正请求，AI 回复
@@ -6875,6 +6953,33 @@ struct WorkflowTests {
         let blank = TurnNotification.content(roleName: "开发", projectName: "  ",
                                              outcome: .success)
         try check(blank.title == "开发 已完成一轮")
+    }
+
+    func turnNotificationSuccessBodyShowsReplyPreview() throws {
+        // 成功通知正文带回复首行：扫一眼就知道跑出了什么，不用点进去；
+        // 首行是 Markdown 标题、列表、引用标记时把标记去掉，空行跳过，
+        // 太长截到 80 字；没摘要或摘要只有标记时退回“点击查看回复”；
+        // 失败和中止不带摘要，正文口径不变。
+        let plain = TurnNotification.content(roleName: "开发", outcome: .success,
+                                             summary: "登录接口已完成，回归全过。\n第二行细节")
+        try check(plain.body == "登录接口已完成，回归全过。")
+        let heading = TurnNotification.content(roleName: "开发", outcome: .success,
+                                               summary: "\n\n## 结论：可以合并\n正文")
+        try check(heading.body == "结论：可以合并")
+        let list = TurnNotification.content(roleName: "测试", outcome: .success,
+                                            summary: "- 三条用例全过")
+        try check(list.body == "三条用例全过")
+        let long = TurnNotification.content(roleName: "开发", outcome: .success,
+                                            summary: String(repeating: "好", count: 100))
+        try check(long.body.count == 80)
+        let empty = TurnNotification.content(roleName: "开发", outcome: .success,
+                                             summary: "  \n## \n")
+        try check(empty.body == "点击查看回复")
+        let none = TurnNotification.content(roleName: "开发", outcome: .success)
+        try check(none.body == "点击查看回复")
+        let failed = TurnNotification.content(roleName: "测试", outcome: .failed,
+                                              error: "连接超时", summary: "不该露出来")
+        try check(failed.body == "连接超时")
     }
 
     func turnNotificationPreferencePersists() throws {
