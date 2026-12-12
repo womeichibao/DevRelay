@@ -16,6 +16,13 @@ enum RecentSearches {
         return Array(([term] + recents.filter { $0 != term }).prefix(maximumCount))
     }
 
+    /// 删掉一条最近搜索（Raycast / Safari 最近搜索单条删除的思路）：
+    /// 敲错的词、一次性的词混在最近里，以前只能全清、好词一起没；
+    /// 只删这一条，其余顺序不变，删不存在的词原样返回。
+    static func removing(_ term: String, from recents: [String]) -> [String] {
+        recents.filter { $0 != term }
+    }
+
     static func load() -> [String] {
         UserDefaults.standard.stringArray(forKey: defaultsKey) ?? []
     }
