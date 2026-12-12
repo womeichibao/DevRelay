@@ -14,7 +14,7 @@ enum UnreadJump {
 
     /// 全部项目按项目顺序、项目内侧边栏顺序（置顶在前）摊平的
     /// 没归档分支：下一个/上一个未读共用同一份顺序。
-    private static func ordered(projects: [RelayProject]) -> [(projectID: UUID, role: RelayRole)] {
+    static func ordered(projects: [RelayProject]) -> [(projectID: UUID, role: RelayRole)] {
         projects.flatMap { project in
             RoleOrdering.sorted(project.roles.filter { !$0.archived })
                 .map { (projectID: project.id, role: $0) }
@@ -58,6 +58,52 @@ enum UnreadJump {
             let entry = ordered[((start - offset) % ordered.count + ordered.count) % ordered.count]
             if entry.projectID == currentProjectID && entry.role.id == currentRoleID { continue }
             if entry.role.unreadCount > 0 {
+                return (projectID: entry.projectID, roleID: entry.role.id)
+            }
+        }
+        return nil
+    }
+}
+
+/// 正在执行的分支之间跳转（Slack 跳到下一个未读频道
+/// 的同款思路，用在执行中）：几个项目、几个分支同时
+/// 在跑时，想挨个看它们跑到哪了，只能在侧边栏和项目
+/// 菜单里翻“执行中”标记；按项目顺序、项目内侧边栏
+/// 顺序（置顶在前）从当前分支往后/往前找下一个正在
+/// 执行的，找不到绕回开头/末尾。已归档分支不算（侧
+/// 边栏收在已归档里），当前分支本身不算（正在看的这
+/// 支在跑也不原地打转）。纯函数，方便测试。
+enum RunningJump {
+    static func nextRunning(projects: [RelayProject], running: Set<UUID>,
+                            currentProjectID: UUID?,
+                            currentRoleID: UUID?) -> (projectID: UUID, roleID: UUID)? {
+        let ordered = UnreadJump.ordered(projects: projects)
+        guard !ordered.isEmpty else { return nil }
+        let start = ordered.firstIndex {
+            $0.projectID == currentProjectID && $0.role.id == currentRoleID
+        }.map { $0 + 1 } ?? 0
+        for offset in 0..<ordered.count {
+            let entry = ordered[(start + offset) % ordered.count]
+            if entry.projectID == currentProjectID && entry.role.id == currentRoleID { continue }
+            if running.contains(entry.role.id) {
+                return (projectID: entry.projectID, roleID: entry.role.id)
+            }
+        }
+        return nil
+    }
+
+    static func previousRunning(projects: [RelayProject], running: Set<UUID>,
+                                currentProjectID: UUID?,
+                                currentRoleID: UUID?) -> (projectID: UUID, roleID: UUID)? {
+        let ordered = UnreadJump.ordered(projects: projects)
+        guard !ordered.isEmpty else { return nil }
+        let start = ordered.firstIndex {
+            $0.projectID == currentProjectID && $0.role.id == currentRoleID
+        }.map { $0 - 1 } ?? ordered.count - 1
+        for offset in 0..<ordered.count {
+            let entry = ordered[((start - offset) % ordered.count + ordered.count) % ordered.count]
+            if entry.projectID == currentProjectID && entry.role.id == currentRoleID { continue }
+            if running.contains(entry.role.id) {
                 return (projectID: entry.projectID, roleID: entry.role.id)
             }
         }
