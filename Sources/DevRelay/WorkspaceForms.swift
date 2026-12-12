@@ -871,6 +871,13 @@ private struct SessionPickerSheet: View {
                             // 抄，右键直接复制。
                             .contextMenu {
                                 Button("复制会话 ID") { _ = copyMessageText(session.id) }
+                                // 复制会话标题（Finder / VS Code 复制名称的思路，
+                                // 和复制分支名同一条线）：汇报里写这次接的是哪个
+                                // 会话时右键直接抄标题，不用对着行里的字敲；
+                                // 标题为空时行里显示的是 ID，不再给这一项。
+                                if !session.title.trimmed.isEmpty {
+                                    Button("复制会话标题") { _ = copyMessageText(session.title.trimmed) }
+                                }
                             }
                         }
                     }
@@ -1135,6 +1142,13 @@ struct CardReviewSheet: View {
                     .help(card.title)
                     .textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)
+                    // 复制标题（Linear / GitHub 复制议题标题的思路，和复制
+                    // 口令、复制卡片同一条线）：汇报里只写这张卡叫什么时
+                    // 右键直接抄，不用在标题上拖选；标题截断成两行时也
+                    // 抄得到全文。
+                    .contextMenu {
+                        Button("复制标题") { _ = copyMessageText(card.title) }
+                    }
                 Label {
                     Text(card.status.title)
                         .font(.system(size: 11, weight: .semibold))
@@ -2459,6 +2473,15 @@ struct DiagnosticsSheet: View {
                                     .padding(.horizontal, 12)
                                     .padding(.vertical, 7)
                                     .background(RelayPalette.paper.opacity(0.75), in: RoundedRectangle(cornerRadius: 10))
+                                    // 复制这一条（VS Code 输出面板复制单行的思路）：
+                                    // 只想把某条未知字段贴进 issue 时右键直接抄，
+                                    // 不用复制全部再删掉其余几十行；文案和复制
+                                    // 全部、导出文件同一口径。
+                                    .contextMenu {
+                                        Button("复制这一条") {
+                                            _ = copyMessageText(DiagnosticExport.line(entry: entry))
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -2473,7 +2496,7 @@ struct DiagnosticsSheet: View {
                 .relayAction()
                 .disabled(entries == AdapterDiagnostics.entries())
             Button(copied ? "已复制" : (isFiltering ? "复制筛出的" : "复制全部")) {
-                copied = copyMessageText(filteredEntries.map { "\(RelayTime.clockString(from: $0.date)) \($0.label)" }.joined(separator: "\n"))
+                copied = copyMessageText(DiagnosticExport.text(entries: filteredEntries))
             }
             .relayAction()
             .disabled(filteredEntries.isEmpty)
