@@ -53,6 +53,7 @@ struct WorkflowTests {
         try tests.handoffPanePreferencesRoundTripAndFallback()
         try tests.attachmentListPreferencesRoundTripAndFallback()
         try tests.branchAttachmentsFilterByTimeRange()
+        try tests.branchAttachmentsHasActiveFilterDetectsNonDefaults()
         try tests.slashCommandsMatchAndExpand()
         try tests.slashMatchingIncludesPromptTemplates()
         try tests.slashTemplateHintShowsBodyPreview()
@@ -236,6 +237,7 @@ struct WorkflowTests {
         try tests.pendingOverviewGroupsFilterNotedOnly()
         try tests.pendingOverviewGroupsFilterUncheckedAcceptanceOnly()
         try tests.pendingOverviewGroupsFilterAttachmentsOnly()
+        try tests.pendingOverviewHasActiveFilterDetectsNonDefaults()
         try tests.pendingOverviewFlattenedFollowsScreenOrder()
         try tests.pendingOverviewMarkdownExportsShownCards()
         try tests.pendingOverviewOverduePreferencePersists()
@@ -253,6 +255,7 @@ struct WorkflowTests {
         try tests.starredOverviewGroupsFilterAttachmentsOnly()
         try tests.starredOverviewGroupsFilterByModel()
         try tests.starredOverviewGroupsFilterCancelledOnly()
+        try tests.starredOverviewHasActiveFilterDetectsNonDefaults()
         try tests.starredOverviewFlattenedFollowsScreenOrder()
         try tests.starredOverviewMarkdownExportsShownEntries()
         try tests.starredOverviewSortOldestFirstReversesEntries()
@@ -266,6 +269,7 @@ struct WorkflowTests {
         try tests.quickSwitchFiltersDraftOnly()
         try tests.quickSwitchFiltersPinnedOnly()
         try tests.quickSwitchFiltersArchivedOnly()
+        try tests.quickSwitchHasActiveOnlyFilterDetectsSwitches()
         try await tests.duplicateCardCopiesTaskAsPending()
         try tests.sendKeyPreferencePersists()
         try tests.cardGroupingSortsOldestAndNewestFirst()
@@ -341,12 +345,13 @@ struct WorkflowTests {
         try tests.globalSearchFiltersCardsNotedOnly()
         try tests.globalSearchFiltersCardsAttachmentsOnly()
         try tests.globalSearchFiltersCardsUncheckedAcceptanceOnly()
+        try tests.globalSearchHasActiveFilterDetectsNonDefaults()
         try tests.globalSearchMarkdownExportsShownResults()
         try tests.appearancePreferenceMapsAndPersists()
         try tests.sidebarWidthClampsAndPersists()
         try tests.handoffPaneWidthClampsAndPersists()
         try tests.claudeSessionsCarryLastActive()
-        print("工作流、模型、项目设置、附件与 Markdown 617 项检查通过。")
+        print("工作流、模型、项目设置、附件与 Markdown 665 项检查通过。")
     }
 
     func routesApprovedTaskAndResult() async throws {
@@ -5174,6 +5179,17 @@ struct WorkflowTests {
                   == AttachmentListPreferences())
     }
 
+    func branchAttachmentsHasActiveFilterDetectsNonDefaults() throws {
+        // 附件一览一键清除筛选：全是默认时不给入口，任一处
+        // 动过默认就算有筛选；文件名搜索不算在这里，它有自
+        // 己的清空按钮，清除筛选也不动它。
+        try check(BranchAttachments.hasActiveFilter() == false)
+        try check(BranchAttachments.hasActiveFilter(kind: .images))
+        try check(BranchAttachments.hasActiveFilter(sender: .ai))
+        try check(BranchAttachments.hasActiveFilter(sort: .size))
+        try check(BranchAttachments.hasActiveFilter(range: .last7Days))
+    }
+
     func globalSearchNavigationFlattensSectionsInPanelOrder() throws {
         // 全局搜索键盘导航：四类结果按面板顺序拼成一列，分支、卡片、
         // 消息、附件；上下键越过头尾循环，和对话内搜索同一条线。
@@ -5832,6 +5848,23 @@ struct WorkflowTests {
         try check(queried.first?.cards.map(\.title) == ["带日志卡"])
     }
 
+    func pendingOverviewHasActiveFilterDetectsNonDefaults() throws {
+        // 待处理总览一键清除筛选：全是默认时不给入口，任一处
+        // 动过默认就算有筛选；关键字不算在这里，它有自己的
+        // 清空按钮，清除筛选也不动它。
+        try check(PendingOverview.hasActiveFilter() == false)
+        try check(PendingOverview.hasActiveFilter(overdueOnly: true))
+        try check(PendingOverview.hasActiveFilter(kind: .result))
+        try check(PendingOverview.hasActiveFilter(projectID: UUID()))
+        try check(PendingOverview.hasActiveFilter(sort: .newestFirst))
+        try check(PendingOverview.hasActiveFilter(targetID: UUID()))
+        try check(PendingOverview.hasActiveFilter(sourceID: UUID()))
+        try check(PendingOverview.hasActiveFilter(range: .last7Days))
+        try check(PendingOverview.hasActiveFilter(notedOnly: true))
+        try check(PendingOverview.hasActiveFilter(uncheckedAcceptanceOnly: true))
+        try check(PendingOverview.hasActiveFilter(attachmentsOnly: true))
+    }
+
     func pendingOverviewFlattenedFollowsScreenOrder() throws {
         // 待处理总览键盘导航：扁平列按屏幕上的顺序排——项目、接收分支
         // 段（按分支顺序，不是卡的创建时间交错）、段内最老优先；每行
@@ -6437,6 +6470,21 @@ struct WorkflowTests {
                                          cancelledOnly: true, now: now).isEmpty)
     }
 
+    func starredOverviewHasActiveFilterDetectsNonDefaults() throws {
+        // 收藏一览一键清除筛选：全是默认时不给入口，任一处
+        // 动过默认就算有筛选；关键字不算在这里，它有自己的
+        // 清空按钮，清除筛选也不动它。
+        try check(StarredOverview.hasActiveFilter() == false)
+        try check(StarredOverview.hasActiveFilter(sender: .ai))
+        try check(StarredOverview.hasActiveFilter(projectID: UUID()))
+        try check(StarredOverview.hasActiveFilter(sort: .oldestFirst))
+        try check(StarredOverview.hasActiveFilter(roleID: UUID()))
+        try check(StarredOverview.hasActiveFilter(range: .today))
+        try check(StarredOverview.hasActiveFilter(attachmentsOnly: true))
+        try check(StarredOverview.hasActiveFilter(model: "gpt-5"))
+        try check(StarredOverview.hasActiveFilter(cancelledOnly: true))
+    }
+
     func starredOverviewFlattenedFollowsScreenOrder() throws {
         // 收藏一览键盘导航：扁平列按屏幕上的顺序排——项目、分支段
         // （按分支顺序，不是收藏时间交错）、段内最新在上；每行带
@@ -6850,6 +6898,19 @@ struct WorkflowTests {
         // 和只看未读叠加：已归档又有未读的只剩甲项目旧需求。
         try check(QuickSwitch.filter(items, query: "", unreadOnly: true,
                                      archivedOnly: true).map(\.name) == ["旧需求"])
+    }
+
+    func quickSwitchHasActiveOnlyFilterDetectsSwitches() throws {
+        // ⌘K 一键清除筛选：六个只看开关全关时不给入口，任一
+        // 开着就算有筛选；查询词不算在这里，它有自己的清空
+        // 按钮，清除筛选也不动它。
+        try check(QuickSwitch.hasActiveOnlyFilter() == false)
+        try check(QuickSwitch.hasActiveOnlyFilter(unreadOnly: true))
+        try check(QuickSwitch.hasActiveOnlyFilter(pendingOnly: true))
+        try check(QuickSwitch.hasActiveOnlyFilter(runningOnly: true))
+        try check(QuickSwitch.hasActiveOnlyFilter(draftOnly: true))
+        try check(QuickSwitch.hasActiveOnlyFilter(pinnedOnly: true))
+        try check(QuickSwitch.hasActiveOnlyFilter(archivedOnly: true))
     }
 
     func duplicateCardCopiesTaskAsPending() async throws {
@@ -7944,6 +8005,30 @@ struct WorkflowTests {
             GlobalSearch.filtered(hits, attachmentsOnly: true),
             uncheckedAcceptanceOnly: true)
         try check(both.map(\.card.title) == ["登录勾一半"])
+    }
+
+    func globalSearchHasActiveFilterDetectsNonDefaults() throws {
+        // 全局搜索一键清除筛选：全是默认时不给入口，任一处
+        // 动过默认就算有筛选；查询词不算在这里，它有自己的
+        // 清空按钮，清除筛选也不动它。
+        try check(GlobalSearch.hasActiveFilter() == false)
+        try check(GlobalSearch.hasActiveFilter(sort: .newestFirst))
+        try check(GlobalSearch.hasActiveFilter(kind: .cards))
+        try check(GlobalSearch.hasActiveFilter(timeRange: .last30Days))
+        try check(GlobalSearch.hasActiveFilter(
+            options: GlobalSearch.Options(caseSensitive: true)))
+        try check(GlobalSearch.hasActiveFilter(
+            options: GlobalSearch.Options(wholeWord: true)))
+        try check(GlobalSearch.hasActiveFilter(currentProjectOnly: true))
+        try check(GlobalSearch.hasActiveFilter(speaker: .assistant))
+        try check(GlobalSearch.hasActiveFilter(starredOnly: true))
+        try check(GlobalSearch.hasActiveFilter(attachmentsOnly: true))
+        try check(GlobalSearch.hasActiveFilter(model: "gpt-5"))
+        try check(GlobalSearch.hasActiveFilter(cardNotedOnly: true))
+        try check(GlobalSearch.hasActiveFilter(cardAttachmentsOnly: true))
+        try check(GlobalSearch.hasActiveFilter(cardUncheckedAcceptanceOnly: true))
+        try check(GlobalSearch.hasActiveFilter(cancelledOnly: true))
+        try check(GlobalSearch.hasActiveFilter(attachmentKind: .images))
     }
 
     func globalSearchMarkdownExportsShownResults() throws {

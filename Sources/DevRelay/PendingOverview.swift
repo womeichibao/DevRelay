@@ -96,6 +96,23 @@ enum PendingOverview {
         }
     }
 
+    /// 是否有筛选动过默认（Linear 收件箱清除筛选的思路，和交接面板
+    /// 一键清除同一条线）：总览的筛选叠了十来处，审完一轮想回到
+    /// 全看时一个一个点回去太绕；任一处不是默认就给“清除筛选”
+    /// 入口，点一下全回默认。关键字有自己的清空按钮，不算在这里，
+    /// 清除筛选也不动关键字。纯函数，方便测试。
+    static func hasActiveFilter(overdueOnly: Bool = false, kind: CardKind? = nil,
+                                projectID: UUID? = nil, sort: Sort = .oldestFirst,
+                                targetID: UUID? = nil, sourceID: UUID? = nil,
+                                range: GlobalSearch.TimeRange = .all,
+                                notedOnly: Bool = false,
+                                uncheckedAcceptanceOnly: Bool = false,
+                                attachmentsOnly: Bool = false) -> Bool {
+        overdueOnly || kind != nil || projectID != nil || sort != .oldestFirst
+            || targetID != nil || sourceID != nil || range != .all
+            || notedOnly || uncheckedAcceptanceOnly || attachmentsOnly
+    }
+
     private static func matches(_ card: RelayCard, in project: RelayProject, query: String) -> Bool {
         let fields = [project.name, card.title, card.brief, card.acceptance, card.note,
                       project.role(card.source)?.name ?? "",

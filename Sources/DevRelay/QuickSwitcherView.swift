@@ -60,6 +60,28 @@ struct QuickSwitcherSheet: View {
                            archivedOnly: archivedOnly)
     }
 
+    /// 是否有只看开关开着：开着才给“清除筛选”入口，和待处理
+    /// 总览同一口径；查询词有自己的清空按钮，不算在这里。
+    private var filtering: Bool {
+        QuickSwitch.hasActiveOnlyFilter(unreadOnly: unreadOnly,
+                                        pendingOnly: pendingOnly,
+                                        runningOnly: runningOnly,
+                                        draftOnly: draftOnly,
+                                        pinnedOnly: pinnedOnly,
+                                        archivedOnly: archivedOnly)
+    }
+
+    /// 一键清除筛选：六个只看开关全关，查询词不动；选中行
+    /// 跟着 onChange 回到第一行。
+    private func clearFilters() {
+        unreadOnly = false
+        pendingOnly = false
+        runningOnly = false
+        draftOnly = false
+        pinnedOnly = false
+        archivedOnly = false
+    }
+
     /// 最近用过的分支（Raycast / Linear 的最近使用思路）：没敲字时放面板顶部，
     /// 刚点过的直接点一下就跳过去，不用再敲字找。只看未读、只看
     /// 待确认、只看执行中、只看草稿、只看置顶或只看已归档开着时最近里也按同一口径筛，和下面的
@@ -94,6 +116,20 @@ struct QuickSwitcherSheet: View {
                     }
                     .buttonStyle(.plain)
                     .foregroundStyle(RelayPalette.muted)
+                }
+                // 一键清除筛选（Linear 清除筛选的思路，和待处理
+                // 总览同一条线）：六个只看开关叠着开，清完一轮
+                // 想回到全部时点一下全关，不用一个一个点回去；
+                // 查询词不动，它有自己的清空按钮。放搜索行是
+                // 因为底部六个药丸加提示文案已经排满了。
+                if filtering {
+                    Button("清除筛选") { clearFilters() }
+                        .buttonStyle(.plain)
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(RelayPalette.accent)
+                        .fixedSize()
+                        .help("关掉全部只看开关，查询词不动")
+                        .accessibilityLabel("清除筛选")
                 }
             }
             .padding(.horizontal, 14)
