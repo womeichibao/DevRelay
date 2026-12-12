@@ -1,7 +1,8 @@
 import Foundation
 
 /// 待处理卡片的筛选（Linear 的 F 过滤）：按状态、接收分支和关键字
-/// 缩小交接列表，卡多的时候不用一眼一眼翻。纯函数，方便测试。
+/// （标题、口令、验收、备注、分支名）缩小交接列表，卡多的时候
+/// 不用一眼一眼翻。纯函数，方便测试。
 enum CardFilterStatus: String, CaseIterable, Sendable {
     case all
     case pending
@@ -34,7 +35,8 @@ enum CardFilterStatus: String, CaseIterable, Sendable {
 enum CardFilter {
     /// 对传入的卡片列表做筛选：状态、接收分支、来源分支（nil 为全部）、类型
     /// （派单 / 回传 / 子需求合并，nil 为全部）、关键字
-    /// （标题、口令、来源或接收分支名，忽略大小写）。空查询不限制。
+    /// （标题、口令、验收、备注、来源或接收分支名，忽略大小写，
+    /// 和待处理总览关键字、全局搜索搜卡片同一口径）。空查询不限制。
     /// 超期只留待确认里放超过一天的卡，超期多久以 now 为准，默认现在。
     static func apply(cards: [RelayCard], status: CardFilterStatus, target: UUID?,
                       source: UUID? = nil, kind: CardKind? = nil, query: String,
@@ -49,7 +51,7 @@ enum CardFilter {
             if let kind, card.kind != kind { return false }
             guard !needle.isEmpty else { return true }
             let haystack = [
-                card.title, card.brief,
+                card.title, card.brief, card.acceptance, card.note,
                 roleName(card.source) ?? "", roleName(card.target) ?? "",
             ].joined(separator: " ").lowercased()
             return haystack.contains(needle)

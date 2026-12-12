@@ -340,6 +340,16 @@ struct WorkspaceView: View {
                             // 写进一个 Markdown 文件，归档留底或发给别人看，不用一个
                             // 分支一个分支导；数据备份是 JSON、只给恢复用。
                             Button("导出整个项目为 Markdown…") { exportProject(project) }
+                            // 复制整个项目（Notion 复制整个工作区的思路，
+                            // 和第六十一轮各面板复制当前筛选同一条线）：
+                            // 整份贴进周报或复盘只要剪贴板，不用先走
+                            // 保存面板存文件再打开抄；复制的就是导出
+                            // 的同一份 Markdown，菜单点完即关、没有
+                            // 已复制反馈，和复制项目名同一口径。
+                            Button("复制整个项目为 Markdown") {
+                                _ = copyMessageText(
+                                    ConversationExport.projectMarkdown(project: project))
+                            }
                             Divider()
                             // 项目排序（Linear / Slack 工作区排序的思路）：顺序
                             // 决定菜单列法和 ⌘⌥←/→ 循环走法，天天用的项目
@@ -3770,7 +3780,7 @@ private struct HandoffPane: View {
                         .font(.system(size: 11, weight: .medium))
                         .foregroundStyle(RelayPalette.muted)
                         .accessibilityHidden(true)
-                    TextField("按标题、口令或分支搜…", text: $filterQuery)
+                    TextField("按标题、口令、验收、备注或分支搜…", text: $filterQuery)
                         .textFieldStyle(.plain)
                         .font(.system(size: 12))
                     if !filterQuery.isEmpty {
