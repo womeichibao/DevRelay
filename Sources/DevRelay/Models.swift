@@ -534,10 +534,18 @@ enum AdapterDiagnostics {
     static func entries() -> [DiagnosticEntry] { log.snapshot() }
 
     /// 按来源筛选：Codex、Claude、自配模型的未知内容混在一起时，只看其中
-    /// 一家的；nil 为全部。纯函数，方便测试。
-    static func filtered(_ entries: [DiagnosticEntry], source: String?) -> [DiagnosticEntry] {
-        guard let source else { return entries }
-        return entries.filter { $0.source == source }
+    /// 一家的；nil 为全部。再叠加关键字搜索（Xcode 控制台的过滤框思路）：
+    /// 记下某个未知字段名时直接搜它，不用一百条一行行扫；不区分大小写，
+    /// 来源名也参与匹配。纯函数，方便测试。
+    static func filtered(_ entries: [DiagnosticEntry], source: String?, query: String = "") -> [DiagnosticEntry] {
+        var result = entries
+        if let source { result = result.filter { $0.source == source } }
+        let keyword = query.trimmed
+        guard !keyword.isEmpty else { return result }
+        return result.filter {
+            $0.label.localizedCaseInsensitiveContains(keyword)
+                || $0.source.localizedCaseInsensitiveContains(keyword)
+        }
     }
 
     static func clear() {

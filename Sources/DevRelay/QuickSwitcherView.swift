@@ -11,6 +11,8 @@ struct QuickSwitcherSheet: View {
     // 各分支没发出去的草稿：行里标出来，跳过去之前就知道哪句还留着
     // 半截，和侧边栏分支行的草稿标记同一条线。打开面板时读一次。
     @State private var drafts: [UUID: String] = ComposerDrafts.load()
+    // 最近分支的 id 列表：打开面板时读一次，单条移除后靠它刷新画面。
+    @State private var recentIDs: [UUID] = RecentRoles.load()
     @Environment(\.dismiss) private var dismiss
 
     private var items: [QuickSwitchItem] {
@@ -33,7 +35,7 @@ struct QuickSwitcherSheet: View {
     /// 刚点过的直接点一下就跳过去，不用再敲字找。
     private var recent: [QuickSwitchItem] {
         guard query.trimmed.isEmpty else { return [] }
-        return RecentRoles.recentItems(items, ids: RecentRoles.load())
+        return RecentRoles.recentItems(items, ids: recentIDs)
     }
 
     var body: some View {
@@ -72,6 +74,14 @@ struct QuickSwitcherSheet: View {
                         }
                         .buttonStyle(.plain)
                         .padding(.horizontal, 6)
+                        // 单条移除（Raycast 最近列表可删单条的思路）：一次性的
+                        // 分支占着最近位置时右键拿掉，不影响分支本身。
+                        .contextMenu {
+                            Button("从最近中移除") {
+                                recentIDs = RecentRoles.removing(recentIDs, id: item.id)
+                                RecentRoles.save(recentIDs)
+                            }
+                        }
                     }
                 }
                 Divider()

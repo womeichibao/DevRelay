@@ -987,6 +987,16 @@ final class RelayStore {
         }
     }
 
+    /// 单个分支标为已读（Slack 右键标为已读的思路）：只想清掉某一个分支的
+    /// 未读角标、别的分支还留着提醒时，侧边栏右键直接清，不用点进去再退出来。
+    func markRead(_ roleID: UUID) {
+        guard let project else { return }
+        _ = update(project.id) { current in
+            guard let index = current.roles.firstIndex(where: { $0.id == roleID }) else { return }
+            current.roles[index].readCount = current.roles[index].messages.count
+        }
+    }
+
     /// 导出整份数据备份：和磁盘保存用同一份编码，导出的文件能直接恢复。
     func exportBackup() throws -> Data {
         try DataBackup.export(data)

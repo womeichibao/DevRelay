@@ -99,6 +99,7 @@ struct WorkflowTests {
         try tests.conversationExportPlainTextAndJSON()
         try tests.branchAttachmentsCollectInOrder()
         try tests.recentRolesRecordAndLoad()
+        try tests.recentRolesRemoveSingleEntry()
         try tests.messageDaysGroupsByDayAndLabels()
         try tests.messageDaysJumpTargetsListDays()
         try tests.dayCollapseTogglesExceptToday()
@@ -123,6 +124,7 @@ struct WorkflowTests {
         try tests.cardGroupingGroupsByStatusInOrder()
         try tests.adapterDiagnosticsKeepsRecentEntries()
         try tests.adapterDiagnosticsFiltersBySource()
+        try tests.adapterDiagnosticsFiltersByKeyword()
         try tests.diagnosticExportTextAndFilename()
         try tests.projectAdjacentIndexWrapsAround()
         try tests.projectSwitchShortcutsMoveBetweenProjects()
@@ -155,6 +157,7 @@ struct WorkflowTests {
         try await tests.queuedMessageCanBeTakenBackForEditing()
         try tests.roleStatusShowsQueuedWhenNotRunning()
         try await tests.markAllReadClearsUnreadForEveryRole()
+        try await tests.markReadClearsUnreadForSingleRole()
         try tests.cardFilterAppliesSource()
         try tests.globalSearchFindsAcrossRoles()
         try tests.globalSearchSnippetTrimsAroundMatch()
@@ -252,7 +255,7 @@ struct WorkflowTests {
         try tests.appearancePreferenceMapsAndPersists()
         try tests.sidebarWidthClampsAndPersists()
         try tests.claudeSessionsCarryLastActive()
-        print("工作流、模型、项目设置、附件与 Markdown 246 项检查通过。")
+        print("工作流、模型、项目设置、附件与 Markdown 249 项检查通过。")
     }
 
     func routesApprovedTaskAndResult() async throws {
@@ -2474,6 +2477,18 @@ struct WorkflowTests {
         try check(RecentRoles.recentItems(items, ids: [second, first, UUID()]).map(\.id) == [second, first])
     }
 
+    func recentRolesRemoveSingleEntry() throws {
+        // ⌘K 最近分支单条移除：只拿掉这一条，其余顺序不变；不在列表里
+        // 时原样返回；全拿掉后是空列表。
+        let first = UUID()
+        let second = UUID()
+        let third = UUID()
+        try check(RecentRoles.removing([first, second, third], id: second) == [first, third])
+        try check(RecentRoles.removing([first, second], id: third) == [first, second])
+        try check(RecentRoles.removing([first], id: first).isEmpty)
+        try check(RecentRoles.removing([], id: first).isEmpty)
+    }
+
     func messageDaysGroupsByDayAndLabels() throws {
         // 消息按天分组：同一天进同一组，跨天另起一组；今天、昨天写中文，
         // 同年写月日，跨年写完整年份。
@@ -2858,6 +2873,24 @@ struct WorkflowTests {
         try check(AdapterDiagnostics.filtered(entries, source: "Claude").map(\.label) == ["Claude 未知 B"])
         try check(AdapterDiagnostics.filtered(entries, source: nil).count == 3)
         try check(AdapterDiagnostics.filtered(entries, source: "没有这个来源").isEmpty)
+    }
+
+    func adapterDiagnosticsFiltersByKeyword() throws {
+        // 诊断日志关键字搜索：搜未知字段名直接定位，不区分大小写，来源名
+        // 也能搜；和来源筛选叠加；空关键字或纯空白等于不筛。
+        AdapterDiagnostics.clear()
+        defer { AdapterDiagnostics.clear() }
+        AdapterDiagnostics.note("Codex 未知字段 threadGoal", source: "Codex")
+        AdapterDiagnostics.note("Claude 未知事件 GoalUpdated", source: "Claude")
+        AdapterDiagnostics.note("SSE 未知字段 usage", source: "自配模型")
+        let entries = AdapterDiagnostics.entries()
+        try check(AdapterDiagnostics.filtered(entries, source: nil, query: "goal").count == 2)
+        try check(AdapterDiagnostics.filtered(entries, source: nil, query: " usage ").map(\.source) == ["自配模型"])
+        try check(AdapterDiagnostics.filtered(entries, source: nil, query: "claude").map(\.label) == ["Claude 未知事件 GoalUpdated"])
+        try check(AdapterDiagnostics.filtered(entries, source: "Codex", query: "goal").map(\.source) == ["Codex"])
+        try check(AdapterDiagnostics.filtered(entries, source: "Codex", query: "usage").isEmpty)
+        try check(AdapterDiagnostics.filtered(entries, source: nil, query: "  ").count == 3)
+        try check(AdapterDiagnostics.filtered(entries, source: nil, query: "没有这个词").isEmpty)
     }
 
     func diagnosticExportTextAndFilename() throws {
@@ -3652,6 +3685,31 @@ struct WorkflowTests {
         store.markAllRead()
         try check(store.project?.role(business.id)?.unreadCount == 0)
         try check(store.project?.role(developer.id)?.unreadCount == 0)
+    }
+
+    func markReadClearsUnreadForSingleRole() async throws {
+        // 单个分支标为已读：只清这一个分支的未读角标，别的分支的提醒留着；
+        // 不存在的分支 id 什么都不做，不报错。
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let storage = directory.appending(path: "local.json")
+        let store = RelayStore(dataURL: storage) { _, _, _, _, _ in AgentReply(text: "已核对。") }
+        store.addProject(name: "样本项目", directory: directory.path)
+        let business = try require(store.project?.business)
+        let developer = try require(store.project?.roles.first { $0.kind == .developer })
+        let tester = try require(store.project?.roles.first { $0.kind == .tester })
+        store.selectRole(developer.id)
+        store.saveCard(RelayCard(source: developer.id, target: business.id, title: "核对", brief: "核对一下"))
+        store.saveCard(RelayCard(source: developer.id, target: tester.id, title: "复查", brief: "复查一下"))
+        for card in store.project?.cards ?? [] { store.confirmCard(card.id) }
+        try await waitForTurns(store)
+        try check((store.project?.role(business.id)?.unreadCount ?? 0) > 0)
+        try check((store.project?.role(tester.id)?.unreadCount ?? 0) > 0)
+        store.markRead(business.id)
+        try check(store.project?.role(business.id)?.unreadCount == 0)
+        try check((store.project?.role(tester.id)?.unreadCount ?? 0) > 0)
+        store.markRead(UUID())
+        try check((store.project?.role(tester.id)?.unreadCount ?? 0) > 0)
     }
 
     func cardFilterAppliesSource() throws {
