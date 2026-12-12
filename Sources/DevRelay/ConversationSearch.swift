@@ -17,6 +17,10 @@ enum ConversationSearch {
         /// 跟着截图或文件一起发的时，只在带了附件的消息里找；
         /// 附件为空数组不算带了，默认关着，和以前一样。
         var attachmentsOnly = false
+        /// 只看已中止（ChatGPT / Linear 按状态回看的思路）：一轮
+        /// 跑一半中止后只留了半截回复，复盘时想找当时中止在哪
+        /// 一句，只在中止过的消息里找；默认关着，和以前一样。
+        var cancelledOnly = false
     }
 
     /// 搜附件名用的正文：正文后面拼上附件名——只记得文件名、不记得正文
@@ -33,9 +37,12 @@ enum ConversationSearch {
                         text: (RelayMessage) -> String, options: Options = Options()) -> [RelayMessage] {
         let needle = query.trimmed
         guard !needle.isEmpty else { return [] }
-        let pool = options.attachmentsOnly
+        var pool = options.attachmentsOnly
             ? messages.filter { !($0.attachments?.isEmpty ?? true) }
             : messages
+        if options.cancelledOnly {
+            pool = pool.filter { $0.cancelled }
+        }
         if options.wholeWord {
             return pool.filter { containsWholeWord(text($0), needle: needle,
                                                       caseSensitive: options.caseSensitive) }
