@@ -163,6 +163,11 @@ struct WorkflowTests {
         try await tests.expandLongMessagesShortcut()
         try tests.collapseOldDaysShortcut()
         try await tests.copyConversationShortcut()
+        try tests.addAttachmentShortcut()
+        try tests.composerPreviewShortcut()
+        try tests.clearDraftAttachmentsShortcut()
+        try await tests.clearQueueShortcut()
+        try tests.refreshSessionShortcut()
         try tests.messageDaysJumpTargetsListDays()
         try tests.dayCollapseTogglesExceptToday()
         try tests.dayCollapseCollapseAllExcludesToday()
@@ -398,7 +403,7 @@ struct WorkflowTests {
         try tests.sidebarWidthClampsAndPersists()
         try tests.handoffPaneWidthClampsAndPersists()
         try tests.claudeSessionsCarryLastActive()
-        print("工作流、模型、项目设置、附件与 Markdown 956 项检查通过。")
+        print("工作流、模型、项目设置、附件与 Markdown 1025 项检查通过。")
     }
 
     func routesApprovedTaskAndResult() async throws {
@@ -3957,6 +3962,159 @@ struct WorkflowTests {
         try check(store.conversationHeaderRequest.action == .copyConversation)
         try check(KeyboardShortcuts.all.contains { $0.id == "copy-conversation" && $0.keys == "⌘⌥⇧W" })
         try check(KeyboardShortcuts.filter(query: "复制当前对话").contains { $0.id == "copy-conversation" })
+    }
+
+    func addAttachmentShortcut() throws {
+        // ⌘⌥⇧B 添加附件：没建项目时没有可添加的、菜单项
+        // 禁用；建好后请求一次计数加一、动作记成添加附件；
+        // 草稿附件满 8 个后不能再加、请求计数不动。快捷键
+        // 已登记，敲“添加附件”能查到。
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = RelayStore(dataURL: directory.appending(path: "local.json")) { _, _, _, _, _ in
+            AgentReply(text: "好的。")
+        }
+        try check(!store.canAddAttachment)
+        try check(!store.requestAddAttachment())
+        try check(store.composerRequest.counter == 0)
+        try check(store.composerRequest.action == nil)
+        store.addProject(name: "示例", directory: directory.path)
+        try check(store.canAddAttachment)
+        try check(store.requestAddAttachment())
+        try check(store.composerRequest.counter == 1)
+        try check(store.composerRequest.action == .addAttachment)
+        let roleID = try require(store.role?.id)
+        for index in 1...AttachmentDraft.maximumCount {
+            try store.addAttachment(to: roleID) {
+                try AttachmentDraft(name: "附件\(index).txt", data: Data("x".utf8))
+            }
+        }
+        try check(!store.canAddAttachment)
+        try check(!store.requestAddAttachment())
+        try check(store.composerRequest.counter == 1)
+        try check(KeyboardShortcuts.all.contains { $0.id == "add-attachment" && $0.keys == "⌘⌥⇧B" })
+        try check(KeyboardShortcuts.filter(query: "添加附件").contains { $0.id == "add-attachment" })
+    }
+
+    func composerPreviewShortcut() throws {
+        // ⌘⌥V 预览 / 编辑输入框 Markdown：没建项目时没有
+        // 可切换的、菜单项禁用；建好后请求一次计数加一、
+        // 动作记成预览，连按两次计数接着加（对话视图靠
+        // 计数变化触发）。快捷键已登记，敲“预览”能查到。
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = RelayStore(dataURL: directory.appending(path: "local.json")) { _, _, _, _, _ in
+            AgentReply(text: "好的。")
+        }
+        try check(!store.canToggleComposerPreview)
+        try check(!store.requestToggleComposerPreview())
+        try check(store.composerRequest.counter == 0)
+        try check(store.composerRequest.action == nil)
+        store.addProject(name: "示例", directory: directory.path)
+        try check(store.canToggleComposerPreview)
+        try check(store.requestToggleComposerPreview())
+        try check(store.composerRequest.counter == 1)
+        try check(store.composerRequest.action == .composerPreview)
+        try check(store.requestToggleComposerPreview())
+        try check(store.composerRequest.counter == 2)
+        try check(KeyboardShortcuts.all.contains { $0.id == "composer-preview" && $0.keys == "⌘⌥V" })
+        try check(KeyboardShortcuts.filter(query: "预览").contains { $0.id == "composer-preview" })
+    }
+
+    func clearDraftAttachmentsShortcut() throws {
+        // ⌘⌥⇧⌫ 移除全部草稿附件：没建项目、或一张草稿
+        // 都没有时没有可移除的、菜单项禁用；贴了两张后
+        // 计数对得上、能请求，动作记成移除草稿附件（真正
+        // 清掉由对话视图做，发送中会拦）。快捷键已登记，
+        // 敲“草稿附件”能查到。
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = RelayStore(dataURL: directory.appending(path: "local.json")) { _, _, _, _, _ in
+            AgentReply(text: "好的。")
+        }
+        try check(!store.canClearDraftAttachments)
+        try check(!store.requestClearDraftAttachments())
+        try check(store.composerRequest.counter == 0)
+        store.addProject(name: "示例", directory: directory.path)
+        try check(store.draftAttachmentCount == 0)
+        try check(!store.canClearDraftAttachments)
+        try check(!store.requestClearDraftAttachments())
+        let roleID = try require(store.role?.id)
+        try store.addAttachment(to: roleID) { try AttachmentDraft(name: "a.txt", data: Data("a".utf8)) }
+        try store.addAttachment(to: roleID) { try AttachmentDraft(name: "b.txt", data: Data("b".utf8)) }
+        try check(store.draftAttachmentCount == 2)
+        try check(store.canClearDraftAttachments)
+        try check(store.requestClearDraftAttachments())
+        try check(store.composerRequest.counter == 1)
+        try check(store.composerRequest.action == .clearDraftAttachments)
+        try check(KeyboardShortcuts.all.contains { $0.id == "clear-draft-attachments" && $0.keys == "⌘⌥⇧⌫" })
+        try check(KeyboardShortcuts.filter(query: "草稿附件").contains { $0.id == "clear-draft-attachments" })
+    }
+
+    func clearQueueShortcut() async throws {
+        // ⌘⌥⇧K 清空排队消息：没建项目、或一条都没排时
+        // 没有可清空的、菜单项禁用；第一轮跑着时排两句，
+        // 计数对得上、一次全清掉，本轮结束也不会再发。
+        // 快捷键已登记，敲“排队”能查到。
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let attempts = Attempts()
+        let store = RelayStore(dataURL: directory.appending(path: "local.json")) { _, _, _, _, _ in
+            if await attempts.next() == 1 { try await Task.sleep(for: .milliseconds(300)) }
+            return AgentReply(text: "已完成。")
+        }
+        try check(store.currentQueuedCount == 0)
+        try check(!store.canClearQueue)
+        try check(!store.clearCurrentQueue())
+        store.addProject(name: "示例", directory: directory.path)
+        try check(store.currentQueuedCount == 0)
+        let roleID = try require(store.role?.id)
+        try check(store.send("第一句"))
+        try check(store.send("第二句"))
+        try check(store.send("第三句"))
+        try check(store.currentQueuedCount == 2)
+        try check(store.canClearQueue)
+        try check(store.clearCurrentQueue())
+        try check(store.currentQueuedCount == 0)
+        try check(!store.clearCurrentQueue())
+        try await waitForTurns(store)
+        let userMessages = store.project?.role(roleID)?.messages.filter(\.isUser) ?? []
+        try check(userMessages.map(\.text) == ["第一句"])
+        try check(KeyboardShortcuts.all.contains { $0.id == "clear-queue" && $0.keys == "⌘⌥⇧K" })
+        try check(KeyboardShortcuts.filter(query: "排队").contains { $0.id == "clear-queue" })
+    }
+
+    func refreshSessionShortcut() throws {
+        // ⌘⌥R 刷新当前分支会话：没建项目、或还没绑原生
+        // 会话时没有可刷的、菜单项禁用；绑上会话后能
+        // 请求，动作记成刷新会话；解除绑定后又不能刷、
+        // 请求计数不动。快捷键已登记，敲“刷新”能查到。
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = RelayStore(dataURL: directory.appending(path: "local.json")) { _, _, _, _, _ in
+            AgentReply(text: "好的。")
+        }
+        try check(!store.canRefreshSession)
+        try check(!store.requestRefreshSession())
+        try check(store.composerRequest.counter == 0)
+        store.addProject(name: "示例", directory: directory.path)
+        try check(!store.canRefreshSession)
+        try check(!store.requestRefreshSession())
+        var role = try require(store.role)
+        role.sessionID = UUID().uuidString
+        try check(store.saveRole(role))
+        try check(store.canRefreshSession)
+        try check(store.requestRefreshSession())
+        try check(store.composerRequest.counter == 1)
+        try check(store.composerRequest.action == .refreshSession)
+        role = try require(store.role)
+        role.sessionID = nil
+        try check(store.saveRole(role))
+        try check(!store.canRefreshSession)
+        try check(!store.requestRefreshSession())
+        try check(store.composerRequest.counter == 1)
+        try check(KeyboardShortcuts.all.contains { $0.id == "refresh-session" && $0.keys == "⌘⌥R" })
+        try check(KeyboardShortcuts.filter(query: "刷新").contains { $0.id == "refresh-session" })
     }
 
     func dayCollapseTogglesExceptToday() throws {
@@ -9190,7 +9348,7 @@ struct WorkflowTests {
         // 敲“附件”也能搜到这一条。
         let shortcuts = KeyboardShortcuts.all
         try check(shortcuts.contains { $0.id == "attachments" && $0.keys == "⌘⇧A" })
-        try check(KeyboardShortcuts.filter(query: "附件").map(\.id) == ["attachments", "next-attachment", "prev-attachment"])
+        try check(KeyboardShortcuts.filter(query: "附件").map(\.id) == ["attachments", "next-attachment", "prev-attachment", "add-attachment", "clear-draft-attachments"])
     }
 
     func findShortcutsAreListed() throws {

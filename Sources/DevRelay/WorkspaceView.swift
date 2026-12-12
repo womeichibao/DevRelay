@@ -1558,7 +1558,7 @@ private struct ConversationView: View {
                 }
                 .relayAction()
                 .disabled(refreshing || store.isRunning(role.id))
-                .help("刷新会话")
+                .help("刷新会话 (⌘⌥R)")
             }
             Button { showingStarredOnly.toggle() } label: {
                 Label("只看收藏", systemImage: showingStarredOnly ? "star.fill" : "star").labelStyle(.iconOnly)
@@ -1895,6 +1895,12 @@ private struct ConversationView: View {
                     .onChange(of: store.conversationHeaderRequest) { _, request in
                         handleConversationHeaderAction(request.action)
                     }
+                    // 输入框与会话操作快捷键（⌘⌥⇧B 添加附件等）：
+                    // 菜单经 store 发请求，这里分发到输入框按钮
+                    // 同一套动作；几项共用一个 onChange。
+                    .onChange(of: store.composerRequest) { _, request in
+                        handleComposerAction(request.action)
+                    }
                     .onChange(of: outer.size.height) { _, height in viewportHeight = height }
                     .onPreferenceChange(ScrollEndKey.self) { maxY in
                         isNearBottom = ConversationScroll.isNearBottom(
@@ -1942,6 +1948,30 @@ private struct ConversationView: View {
             toggleCollapseOldDays()
         case .copyConversation:
             copyConversation()
+        case nil:
+            break
+        }
+    }
+
+    /// 输入框与会话操作快捷键的分发：和点输入框旁的按钮
+    /// 同一套动作，只是入口换成菜单快捷键；action 为 nil
+    /// 时什么都不做。正在发送附件时不重复弹面板，和回形针
+    /// 按钮禁用同一口径。
+    private func handleComposerAction(_ action: ComposerAction?) {
+        switch action {
+        case .addAttachment:
+            if !sendingAttachments { chooseAttachments() }
+        case .composerPreview:
+            if !sendingAttachments {
+                showingComposerPreview.toggle()
+                // 回到编辑时把键盘焦点交回输入框接着打字，
+                // 不用再按一次 ⌘L 或摸鼠标点回去。
+                if !showingComposerPreview { focusRequest += 1 }
+            }
+        case .clearDraftAttachments:
+            if !sendingAttachments { store.clearAttachments(for: role.id) }
+        case .refreshSession:
+            if !refreshing, !store.isRunning(role.id) { historyReload += 1 }
         case nil:
             break
         }

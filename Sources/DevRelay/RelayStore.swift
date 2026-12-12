@@ -81,6 +81,29 @@ struct ConversationHeaderRequest: Equatable, Sendable {
     }
 }
 
+/// 输入框与会话操作（Slack / ChatGPT 输入框按钮的键盘入口）：
+/// 添加附件、预览 Markdown 这类状态和动作在对话视图里，菜单
+/// 快捷键只能经 store 发请求；几项共用一个请求通道，对话视图
+/// 只多一个 onChange 分发，不把已经很长的修饰链再拉长。
+/// counter 每请求一次加一，同一动作连按两次也能触发；
+/// action 为 nil 表示还没请求过。
+enum ComposerAction: Equatable, Sendable {
+    case addAttachment
+    case composerPreview
+    case clearDraftAttachments
+    case refreshSession
+}
+
+struct ComposerRequest: Equatable, Sendable {
+    var counter: Int
+    var action: ComposerAction?
+
+    init(counter: Int = 0, action: ComposerAction? = nil) {
+        self.counter = counter
+        self.action = action
+    }
+}
+
 @MainActor @Observable
 final class RelayStore {
     private(set) var data = RelayData()
@@ -277,6 +300,96 @@ final class RelayStore {
         guard canCopyConversation else { return false }
         conversationHeaderRequest = ConversationHeaderRequest(
             counter: conversationHeaderRequest.counter + 1, action: .copyConversation)
+        return true
+    }
+    /// 输入框与会话操作的请求（只记内存）：由应用“对话”菜单的
+    /// ⌘⌥⇧B 等快捷键控制，对话视图看到请求变了就做对应动作，
+    /// 和点输入框旁的按钮同一条路。
+    var composerRequest = ComposerRequest()
+
+    /// 当前分支还能不能添加附件：没选分支、已归档（输入框
+    /// 不在）或草稿附件已满 8 个时菜单项禁用，和输入框旁
+    /// 回形针按钮同一口径；正在发送附件时对话视图还会再拦。
+    var canAddAttachment: Bool {
+        guard let role, !role.archived else { return false }
+        return (attachmentDrafts[role.id]?.count ?? 0) < AttachmentDraft.maximumCount
+    }
+
+    /// 请求添加附件（Slack / ChatGPT 添加附件的键盘入口）：
+    /// 截图和日志贴进任务卡是每天的事，⌘⌥⇧B 直接弹文件
+    /// 选择面板，不用摸到输入框旁的回形针；⌘⇧A 是附件
+    /// 一览，多按一个 ⌥ 换成 B 是往输入框里加。不能添加
+    /// 时什么都不做、返回 false。
+    @discardableResult
+    func requestAddAttachment() -> Bool {
+        guard canAddAttachment else { return false }
+        composerRequest = ComposerRequest(
+            counter: composerRequest.counter + 1, action: .addAttachment)
+        return true
+    }
+    /// 当前分支能不能切换输入框 Markdown 预览：没选分支或
+    /// 已归档（输入框不在）时菜单项禁用；正在发送附件时
+    /// 对话视图还会再拦，和预览按钮同一口径。
+    var canToggleComposerPreview: Bool {
+        guard let role else { return false }
+        return !role.archived
+    }
+
+    /// 请求切换输入框 Markdown 预览（GitHub 评论框预览的
+    /// 键盘入口）：口令里的代码块和列表发出前 ⌘⌥V 看一眼
+    /// 渲染效果，再按回到编辑，不用摸到输入框旁的预览
+    /// 按钮；⌘⌥⇧V 是发言人筛选，少按一个 ⇧ 是预览。
+    /// 不能切换时什么都不做、返回 false。
+    @discardableResult
+    func requestToggleComposerPreview() -> Bool {
+        guard canToggleComposerPreview else { return false }
+        composerRequest = ComposerRequest(
+            counter: composerRequest.counter + 1, action: .composerPreview)
+        return true
+    }
+    /// 当前分支草稿附件有几张：「对话」菜单里写出来，
+    /// 清之前知道会清掉几张；没选分支时是 0。
+    var draftAttachmentCount: Int {
+        role.map { attachmentDrafts[$0.id]?.count ?? 0 } ?? 0
+    }
+
+    /// 当前分支有没有可移除的草稿附件：一张都没有时
+    /// 菜单项禁用，和草稿附件条的“全部移除”同一口径。
+    var canClearDraftAttachments: Bool { draftAttachmentCount > 0 }
+
+    /// 请求移除全部草稿附件（Slack 清空待发附件的键盘
+    /// 入口）：贴了多张截图又都不想要时 ⌘⌥⇧⌫ 一次清掉，
+    /// 不用一张张点 ×、也不用摸到草稿条尾的“全部移除”；
+    /// 只清草稿，已发出去的附件不受影响。正在发送附件
+    /// 时对话视图会拦住，免得发送失败后草稿也没了。
+    /// 没有草稿时什么都不做、返回 false。
+    @discardableResult
+    func requestClearDraftAttachments() -> Bool {
+        guard canClearDraftAttachments else { return false }
+        composerRequest = ComposerRequest(
+            counter: composerRequest.counter + 1, action: .clearDraftAttachments)
+        return true
+    }
+    /// 当前分支能不能刷新原生会话：绑了 Codex / Claude
+    /// 会话、且没在执行时才有可刷的，和对话头刷新按钮
+    /// 同一口径；自配模型没有原生会话历史，不给刷。
+    var canRefreshSession: Bool {
+        guard let role, role.provider != .compatible,
+              role.sessionID?.trimmed.isEmpty == false else { return false }
+        return !isRunning(role.id)
+    }
+
+    /// 请求刷新当前分支会话（VS Code 刷新视图的键盘
+    /// 入口）：在终端里接着这个会话聊了几句、或怀疑
+    /// 历史没同步时，⌘⌥R 重新读一遍原生历史，不用
+    /// 摸到对话头的刷新按钮；正在执行或正在刷新时
+    /// 对话视图会拦住。不能刷新时什么都不做、返回
+    /// false。
+    @discardableResult
+    func requestRefreshSession() -> Bool {
+        guard canRefreshSession else { return false }
+        composerRequest = ComposerRequest(
+            counter: composerRequest.counter + 1, action: .refreshSession)
         return true
     }
     /// 打开当前分支设置的请求次数（只记内存）：由应用“对话”
@@ -1640,6 +1753,29 @@ final class RelayStore {
     /// 清空一个分支排队的消息：本轮结束也不会再发。
     func clearQueue(for roleID: UUID) {
         queuedMessages[roleID] = nil
+    }
+
+    /// 当前分支排了几条等着发的消息：「对话」菜单里写
+    /// 出来，清之前知道会清掉几条；没选分支时是 0。
+    var currentQueuedCount: Int {
+        role.map { queuedCount(for: $0.id) } ?? 0
+    }
+
+    /// 当前分支有没有可清空的排队消息：一条都没有时
+    /// 菜单项禁用。
+    var canClearQueue: Bool { currentQueuedCount > 0 }
+
+    /// 清空当前分支排队的消息（Slack / Telegram 撤回
+    /// 排队消息的键盘入口）：排了几句发现方向不对时
+    /// ⌘⌥⇧K 一次全撤回，本轮结束也不会再发，不用摸到
+    /// 输入框上方的排队条逐条撤；只有一条时排队条不给
+    /// “清空”按钮，这里照样能清。没有排队时什么都不
+    /// 做、返回 false。
+    @discardableResult
+    func clearCurrentQueue() -> Bool {
+        guard canClearQueue, let role else { return false }
+        clearQueue(for: role.id)
+        return true
     }
 
     /// 本轮结束时把排在第一位的消息发出去：口令、附件、@提及目标都在入队时
