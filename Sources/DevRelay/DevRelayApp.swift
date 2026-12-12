@@ -562,6 +562,81 @@ struct DevRelayApp: App {
                 }
                 .keyboardShortcut("a", modifiers: [.command, .control, .option])
                 .disabled(store.allAttachmentPendingMarkdown == nil)
+                // 导出全部有附件待确认清单为 Markdown 文
+                // 件（Slack 搜索按内容类型筛导出归档的键
+                // 盘思路）：跟着截图或文件一起派的卡清单
+                // 要存档或发给别人时 ⌃⌥⌘⇧A 直接弹保存
+                // 面板导走，不用先开待处理总览只看有附
+                // 件再导出；菜单里写清几张，没有带了附
+                // 件的卡时禁用。⌃⌥⌘A 是复制清单，多按
+                // 一个 ⇧ 是导出成文件。
+                Button(store.attachmentCardTotal > 0
+                       ? "导出全部有附件待确认清单为 Markdown 文件（\(store.attachmentCardTotal) 张）…"
+                       : "导出全部有附件待确认清单为 Markdown 文件…") { exportAllAttachmentPending() }
+                .keyboardShortcut("a", modifiers: [.command, .control, .option, .shift])
+                .disabled(store.allAttachmentPendingMarkdown == nil)
+                // 复制当前项目有附件待确认清单（Slack 搜
+                // 索按内容类型筛按项目收窄的键盘思路）：
+                // 只想把手头项目跟着截图或文件一起派的
+                // 卡贴进复盘时 ⌃⌥⌘C 直接进剪贴板，不
+                // 用先开待处理总览按项目筛完再只看有附
+                // 件复制；菜单里写清几张，本项目没有带
+                // 了附件的卡时禁用。⌃⌥⌘A 是全部项目，
+                // 这个键是当前项目。
+                Button(store.currentProjectAttachmentPendingCount > 0
+                       ? "复制当前项目有附件待确认清单（\(store.currentProjectAttachmentPendingCount) 张）"
+                       : "复制当前项目有附件待确认清单") {
+                    if let text = store.currentProjectAttachmentPendingMarkdown {
+                        _ = copyMessageText(text)
+                    }
+                }
+                .keyboardShortcut("c", modifiers: [.command, .control, .option])
+                .disabled(store.currentProjectAttachmentPendingMarkdown == nil)
+                // 导出当前项目有附件待确认清单为 Markdown
+                // 文件（Slack 搜索按内容类型筛按项目导出
+                // 归档的键盘思路）：手头项目跟着截图或文
+                // 件一起派的卡清单要存档或发给别人时
+                // ⌃⌥⌘⇧C 直接弹保存面板导走，不用先开
+                // 待处理总览按项目筛完再只看有附件导
+                // 出；菜单里写清几张，本项目没有带了附
+                // 件的卡时禁用。⌃⌥⌘C 是复制清单，多按
+                // 一个 ⇧ 是导出成文件。
+                Button(store.currentProjectAttachmentPendingCount > 0
+                       ? "导出当前项目有附件待确认清单为 Markdown 文件（\(store.currentProjectAttachmentPendingCount) 张）…"
+                       : "导出当前项目有附件待确认清单为 Markdown 文件…") { exportCurrentProjectAttachmentPending() }
+                .keyboardShortcut("c", modifiers: [.command, .control, .option, .shift])
+                .disabled(store.currentProjectAttachmentPendingMarkdown == nil)
+                // 复制当前分支有附件待确认清单（Slack 搜
+                // 索按内容类型筛按接收方收窄的键盘思
+                // 路）：只想把派给这一支、跟着截图或文件
+                // 一起派的卡贴进交接说明时 ⌃⌥⌘D 直接
+                // 进剪贴板，不用先开待处理总览按接收分
+                // 支筛完再只看有附件复制；菜单里写清几
+                // 张，这一支没有带了附件的卡时禁用。
+                // ⌃⌥⌘C 是当前项目，这个键是当前分支。
+                Button(store.currentRoleAttachmentPendingCount > 0
+                       ? "复制当前分支有附件待确认清单（\(store.currentRoleAttachmentPendingCount) 张）"
+                       : "复制当前分支有附件待确认清单") {
+                    if let text = store.currentRoleAttachmentPendingMarkdown {
+                        _ = copyMessageText(text)
+                    }
+                }
+                .keyboardShortcut("d", modifiers: [.command, .control, .option])
+                .disabled(store.currentRoleAttachmentPendingMarkdown == nil)
+                // 导出当前分支有附件待确认清单为 Markdown
+                // 文件（Slack 搜索按内容类型筛按接收方导
+                // 出归档的键盘思路）：派给这一支、跟着截
+                // 图或文件一起派的卡清单要存档或发给别
+                // 人时 ⌃⌥⌘⇧D 直接弹保存面板导走，不用
+                // 先开待处理总览按接收分支筛完再只看有
+                // 附件导出；菜单里写清几张，这一支没有
+                // 带了附件的卡时禁用。⌃⌥⌘D 是复制清
+                // 单，多按一个 ⇧ 是导出成文件。
+                Button(store.currentRoleAttachmentPendingCount > 0
+                       ? "导出当前分支有附件待确认清单为 Markdown 文件（\(store.currentRoleAttachmentPendingCount) 张）…"
+                       : "导出当前分支有附件待确认清单为 Markdown 文件…") { exportCurrentRoleAttachmentPending() }
+                .keyboardShortcut("d", modifiers: [.command, .control, .option, .shift])
+                .disabled(store.currentRoleAttachmentPendingMarkdown == nil)
                 // 复制全部收藏清单（Slack Saved Items 导出
                 // 的键盘思路）：星标攒的是要点，整份贴进复
                 // 盘时 ⌘⇧; 直接进剪贴板，不用先开收藏一览
@@ -2348,6 +2423,39 @@ struct DevRelayApp: App {
     private func exportCurrentRoleNotedPending() {
         guard let text = store.currentRoleNotedMarkdown else { return }
         exportMarkdown(text, base: "有备注待确认清单")
+    }
+
+    /// 导出全部有附件待确认清单为 Markdown 文件
+    /// （Slack 搜索按内容类型筛导出归档的键盘思
+    /// 路）：和 ⌃⌥⌘A 复制的是同一份清单，全部项
+    /// 目带了附件的卡都写，不带总览里的其它筛
+    /// 选；默认文件名带日期，没有带了附件的卡时菜
+    /// 单项禁用，走不到这里。
+    private func exportAllAttachmentPending() {
+        guard let text = store.allAttachmentPendingMarkdown else { return }
+        exportMarkdown(text, base: "有附件待确认清单")
+    }
+
+    /// 导出当前项目有附件待确认清单为 Markdown 文
+    /// 件（Slack 搜索按内容类型筛按项目导出归档的
+    /// 键盘思路）：和 ⌃⌥⌘C 复制的是同一份清单，
+    /// 只含当前项目一段、只留带了附件的卡；默认文
+    /// 件名带日期，本项目没有这样的卡时菜单项禁
+    /// 用，走不到这里。
+    private func exportCurrentProjectAttachmentPending() {
+        guard let text = store.currentProjectAttachmentPendingMarkdown else { return }
+        exportMarkdown(text, base: "有附件待确认清单")
+    }
+
+    /// 导出当前分支有附件待确认清单为 Markdown 文
+    /// 件（Slack 搜索按内容类型筛按接收方导出归档
+    /// 的键盘思路）：和 ⌃⌥⌘D 复制的是同一份清
+    /// 单，只留派给这一支且带了附件的卡；默认文件
+    /// 名带日期，这一支没有这样的卡时菜单项禁用，
+    /// 走不到这里。
+    private func exportCurrentRoleAttachmentPending() {
+        guard let text = store.currentRoleAttachmentPendingMarkdown else { return }
+        exportMarkdown(text, base: "有附件待确认清单")
     }
 
     /// 导出全部口令模板清单为 Markdown 文件：和复制

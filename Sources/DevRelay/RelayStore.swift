@@ -1555,6 +1555,64 @@ final class RelayStore {
                                            attachmentsOnly: true))
     }
 
+    /// 当前项目里带了附件的待确认卡数：「文件」菜
+    /// 单里写出来，复制清单前知道会抄走几张；没选
+    /// 项目时是 0。附件为空数组的不算，和总览只看
+    /// 有附件同一条线。
+    var currentProjectAttachmentPendingCount: Int {
+        guard let project else { return 0 }
+        return project.cards.count {
+            $0.status == .pending && !($0.attachments?.isEmpty ?? true)
+        }
+    }
+
+    /// 当前项目的有附件待确认清单 Markdown
+    /// （Slack 搜索按内容类型筛按项目收窄的键盘
+    /// 思路）：只想把手头项目跟着截图或文件一起
+    /// 派的卡贴进复盘时 ⌃⌥⌘C 直接进剪贴板，不
+    /// 用先开待处理总览按项目筛完再只看有附件复
+    /// 制；和总览同一份 PendingOverview
+    /// .markdown，只取当前项目一段、只留带了附
+    /// 件的。没有这样的卡时为 nil，菜单项跟着禁
+    /// 用。⌃⌥⌘A 是全部项目清单，这个键是当前项
+    /// 目。
+    var currentProjectAttachmentPendingMarkdown: String? {
+        guard let project, currentProjectAttachmentPendingCount > 0 else { return nil }
+        return PendingOverview.markdown(
+            groups: PendingOverview.groups(projects: [project],
+                                           attachmentsOnly: true))
+    }
+
+    /// 派给当前分支、带了附件的待确认卡数：「文
+    /// 件」菜单里写出来，复制清单前知道会抄走几
+    /// 张；没选分支时是 0。附件为空数组的不算，和
+    /// 总览只看有附件同一条线。
+    var currentRoleAttachmentPendingCount: Int {
+        guard let project, let role else { return 0 }
+        return project.cards.count {
+            $0.status == .pending && $0.target == role.id
+                && !($0.attachments?.isEmpty ?? true)
+        }
+    }
+
+    /// 当前分支的有附件待确认清单 Markdown
+    /// （Slack 搜索按内容类型筛按接收方收窄的键
+    /// 盘思路）：只想把派给这一支、跟着截图或文
+    /// 件一起派的卡贴进交接说明时 ⌃⌥⌘D 直接进
+    /// 剪贴板，不用先开待处理总览按接收分支筛完
+    /// 再只看有附件复制；和总览同一份
+    /// PendingOverview.markdown，只留派给这一支
+    /// 且带了附件的。没有这样的卡时为 nil，菜单
+    /// 项跟着禁用。⌃⌥⌘C 是当前项目清单，这个键
+    /// 是当前分支。
+    var currentRoleAttachmentPendingMarkdown: String? {
+        guard let project, let role, currentRoleAttachmentPendingCount > 0 else { return nil }
+        return PendingOverview.markdown(
+            groups: PendingOverview.groups(projects: [project],
+                                           targetID: role.id,
+                                           attachmentsOnly: true))
+    }
+
     /// 全部项目的收藏总数：「文件」菜单里写出来，复制
     /// 清单前知道会抄走几条；已归档分支的收藏也算，
     /// 和收藏一览同一口径。
