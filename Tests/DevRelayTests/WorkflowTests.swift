@@ -46,6 +46,7 @@ struct WorkflowTests {
         try tests.conversationSearchFindsMatches()
         try tests.conversationSearchOptionsMatchCaseAndWholeWord()
         try tests.conversationSearchAttachmentsOnly()
+        try tests.conversationSearchCancelledOnly()
         try tests.globalSearchOptionsMatchCaseAndWholeWord()
         try tests.globalSearchHighlightAndSnippetRespectOptions()
         try tests.globalSearchPreferencesRoundTripAndFallback()
@@ -233,6 +234,7 @@ struct WorkflowTests {
         try tests.pendingOverviewGroupsFilterBySource()
         try tests.pendingOverviewGroupsFilterByTimeRange()
         try tests.pendingOverviewGroupsFilterNotedOnly()
+        try tests.pendingOverviewGroupsFilterUncheckedAcceptanceOnly()
         try tests.pendingOverviewFlattenedFollowsScreenOrder()
         try tests.pendingOverviewMarkdownExportsShownCards()
         try tests.pendingOverviewOverduePreferencePersists()
@@ -333,12 +335,13 @@ struct WorkflowTests {
         try tests.globalSearchFiltersAttachmentsByKind()
         try tests.globalSearchFiltersMessagesByModel()
         try tests.globalSearchFiltersCardsNotedOnly()
+        try tests.globalSearchFiltersCardsAttachmentsOnly()
         try tests.globalSearchMarkdownExportsShownResults()
         try tests.appearancePreferenceMapsAndPersists()
         try tests.sidebarWidthClampsAndPersists()
         try tests.handoffPaneWidthClampsAndPersists()
         try tests.claudeSessionsCarryLastActive()
-        print("工作流、模型、项目设置、附件与 Markdown 580 项检查通过。")
+        print("工作流、模型、项目设置、附件与 Markdown 592 项检查通过。")
     }
 
     func routesApprovedTaskAndResult() async throws {
@@ -1661,6 +1664,30 @@ struct WorkflowTests {
             text: { ConversationSearch.searchableText(for: $0, displayText: \.text) },
             options: only)
         try check(byName.map(\.text) == ["登录页日志"])
+    }
+
+    func conversationSearchCancelledOnly() throws {
+        // 对话内搜索只看已中止：一轮跑一半中止后只留了半截回复，
+        // 复盘时只在中止过的消息里找，跑完的同句话不算；关着时
+        // 和以前一样，和只看有附件叠加。
+        let messages = [
+            RelayMessage(isUser: true, text: "登录页改一下"),
+            RelayMessage(isUser: false, text: "登录页改到一半", cancelled: true),
+            RelayMessage(isUser: false, text: "登录页改完了"),
+            RelayMessage(isUser: false, text: "登录页带截图中止",
+                         attachments: [RelayAttachment(name: "登录页.png", isImage: true)],
+                         cancelled: true),
+        ]
+        try check(ConversationSearch.matches(in: messages, query: "登录页", text: \.text).count == 4)
+        let only = ConversationSearch.Options(cancelledOnly: true)
+        try check(ConversationSearch.matches(in: messages, query: "登录页", text: \.text,
+                                             options: only)
+            .map(\.text) == ["登录页改到一半", "登录页带截图中止"])
+        // 和只看有附件叠加：中止过的里带附件的只剩一条。
+        let both = ConversationSearch.Options(attachmentsOnly: true, cancelledOnly: true)
+        try check(ConversationSearch.matches(in: messages, query: "登录页", text: \.text,
+                                             options: both)
+            .map(\.text) == ["登录页带截图中止"])
     }
 
     func globalSearchOptionsMatchCaseAndWholeWord() throws {
@@ -5699,6 +5726,58 @@ struct WorkflowTests {
                                          notedOnly: true, now: now).isEmpty)
     }
 
+    func pendingOverviewGroupsFilterUncheckedAcceptanceOnly() throws {
+        // 待处理总览只看验收未完成：验收还没勾完的卡跨项目先
+        // 挑出来对着验收审，没写验收的不算、全勾完的不算、
+        // 没未完成的项目不成组；和只看有备注、关键字叠加，
+        // 关着时和以前一样。
+        let now = Date(timeIntervalSince1970: 1_700_000_000)
+        var projectA = RelayProject(name: "甲项目", directory: "/tmp/a")
+        let businessA = try require(projectA.business)
+        let developerA = try require(projectA.roles.first { $0.kind == .developer })
+        projectA.cards = [
+            RelayCard(source: businessA.id, target: developerA.id, title: "勾了一半卡",
+                      brief: "登录", acceptance: "- 能登录\n- 能退出",
+                      created: now.addingTimeInterval(-2 * 86400),
+                      checkedAcceptance: [0], note: "等开发回传再确认"),
+            RelayCard(source: businessA.id, target: developerA.id, title: "全勾完卡",
+                      brief: "登录", acceptance: "- 能登录",
+                      created: now.addingTimeInterval(-3600),
+                      checkedAcceptance: [0]),
+            RelayCard(source: businessA.id, target: developerA.id, title: "没验收卡",
+                      brief: "支付", created: now.addingTimeInterval(-1800)),
+            RelayCard(source: businessA.id, target: developerA.id, title: "没勾卡",
+                      brief: "支付", acceptance: "- 能支付",
+                      created: now.addingTimeInterval(-900)),
+        ]
+        var projectB = RelayProject(name: "乙项目", directory: "/tmp/b")
+        let businessB = try require(projectB.business)
+        let developerB = try require(projectB.roles.first { $0.kind == .developer })
+        projectB.cards = [
+            RelayCard(source: businessB.id, target: developerB.id, title: "乙全勾完卡",
+                      brief: "做事", acceptance: "- 做完",
+                      created: now.addingTimeInterval(-3600),
+                      checkedAcceptance: [0]),
+        ]
+        let projects = [projectA, projectB]
+        try check(PendingOverview.groups(projects: projects, now: now)
+            .map(\.cards.count) == [4, 1])
+        let unchecked = PendingOverview.groups(
+            projects: projects, uncheckedAcceptanceOnly: true, now: now)
+        try check(unchecked.count == 1)
+        try check(unchecked.first?.cards.map(\.title) == ["勾了一半卡", "没勾卡"])
+        // 和只看有备注叠加：勾了一半那张留过话，没勾那张没备注。
+        let notedUnchecked = PendingOverview.groups(
+            projects: projects, notedOnly: true,
+            uncheckedAcceptanceOnly: true, now: now)
+        try check(notedUnchecked.first?.cards.map(\.title) == ["勾了一半卡"])
+        // 和关键字叠加：搜“支付”只剩没勾的那张。
+        let queried = PendingOverview.groups(
+            projects: projects, query: "支付",
+            uncheckedAcceptanceOnly: true, now: now)
+        try check(queried.first?.cards.map(\.title) == ["没勾卡"])
+    }
+
     func pendingOverviewFlattenedFollowsScreenOrder() throws {
         // 待处理总览键盘导航：扁平列按屏幕上的顺序排——项目、接收分支
         // 段（按分支顺序，不是卡的创建时间交错）、段内最老优先；每行
@@ -7643,6 +7722,38 @@ struct WorkflowTests {
         let byNote = GlobalSearch.searchCards(in: project, query: "接口定稿")
         try check(GlobalSearch.filtered(byNote, notedOnly: true).map(\.card.title)
                   == ["登录等接口"])
+    }
+
+    func globalSearchFiltersCardsAttachmentsOnly() throws {
+        // 全局搜索卡片只看有附件：同句话在没带附件的卡上也
+        // 出现过时，只留带了附件的那几张，附件为空数组的
+        // 不算；关着时原样全留，和只看有备注叠加。
+        var project = RelayProject(name: "示例", directory: "/tmp")
+        let business = try require(project.business)
+        let developer = try require(project.roles.first { $0.kind == .developer })
+        project.cards = [
+            RelayCard(source: business.id, target: developer.id, title: "登录带截图",
+                      brief: "登录",
+                      attachments: [RelayAttachment(name: "登录页.png", isImage: true)],
+                      note: "对着截图改"),
+            RelayCard(source: business.id, target: developer.id, title: "登录没附件",
+                      brief: "登录"),
+            RelayCard(source: business.id, target: developer.id, title: "登录空附件",
+                      brief: "登录", attachments: []),
+            RelayCard(source: developer.id, target: business.id, title: "登录带日志",
+                      brief: "登录", status: .sent,
+                      attachments: [RelayAttachment(name: "日志.txt", isImage: false)]),
+        ]
+        let hits = GlobalSearch.searchCards(in: project, query: "登录")
+        try check(hits.map(\.card.title)
+                  == ["登录带截图", "登录没附件", "登录空附件", "登录带日志"])
+        try check(GlobalSearch.filtered(hits, attachmentsOnly: false).count == 4)
+        try check(GlobalSearch.filtered(hits, attachmentsOnly: true).map(\.card.title)
+                  == ["登录带截图", "登录带日志"])
+        // 和只看有备注叠加：带附件又留过话的只剩带截图那张。
+        let both = GlobalSearch.filtered(
+            GlobalSearch.filtered(hits, notedOnly: true), attachmentsOnly: true)
+        try check(both.map(\.card.title) == ["登录带截图"])
     }
 
     func globalSearchMarkdownExportsShownResults() throws {

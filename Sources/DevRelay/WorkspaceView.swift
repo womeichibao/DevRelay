@@ -344,6 +344,16 @@ struct WorkspaceView: View {
                             if !project.note.trimmed.isEmpty {
                                 Button("复制项目备注") { _ = copyMessageText(project.note.trimmed) }
                             }
+                            // 复制 Git 分支名（VS Code 状态栏点分支名的
+                            // 思路，和复制项目名同一条线）：侧边栏已经
+                            // 显示当前分支，写提交信息、提 PR、贴进
+                            // 任务卡时不用对着那行字一个字一个字敲；
+                            // 没读到分支（不是 Git 仓库）时不给这一项，
+                            // 菜单点完即关、没有已复制反馈，和复制
+                            // 项目名同一口径。
+                            if let gitBranch {
+                                Button("复制 Git 分支名") { _ = copyMessageText(gitBranch) }
+                            }
                             // 导出整个项目（Notion 的导出整个工作区思路）：全部支的对话
                             // 写进一个 Markdown 文件，归档留底或发给别人看，不用一个
                             // 分支一个分支导；数据备份是 JSON、只给恢复用。
@@ -1045,6 +1055,14 @@ struct WorkspaceView: View {
             if let sessionID = role.sessionID?.trimmed, !sessionID.isEmpty {
                 Button("复制会话 ID") { _ = copyMessageText(sessionID) }
             }
+            // 复制模型名（VS Code 复制模型标识的思路，和复制分支名、
+            // 会话 ID 同一条线）：汇报里写这一支用的什么模型、贴进
+            // 配置对照时不用先进分支设置对着模型菜单抄；模型为空
+            // 时不给这一项，菜单点完即关、没有已复制反馈，和复制
+            // 分支名同一口径。
+            if !role.model.trimmed.isEmpty {
+                Button("复制模型名") { _ = copyMessageText(role.model.trimmed) }
+            }
             // 导出对话（Slack / ChatGPT 导出对话的思路）：对话头导出菜单
             // 只能导当前打开的分支，想导别的分支得先切过去；侧边栏右键
             // 直接导这一支的 Markdown，和对话头导出同一份内容。
@@ -1238,6 +1256,10 @@ private struct ConversationView: View {
     // 对话内搜索只看有附件：记得某句话是跟着截图或文件一起
     // 发的时，只在带了附件的消息里找，默认关着。
     @State private var searchAttachmentsOnly = false
+    // 对话内搜索只看已中止：一轮跑一半中止后只留了半截回复，
+    // 复盘时想找当时中止在哪一句，只在中止过的消息里找，
+    // 默认关着。
+    @State private var searchCancelledOnly = false
     // 跳转目标高亮：全局搜索、未读分隔线、按日期跳转、附件定位跳过来时，
     // 只滚到那条消息还不够，长对话里一眼找不到它；⌘F 的当前匹配有淡色底，
     // 跳过来的目标也一样给三秒淡色底，找得到再消失。
@@ -1292,7 +1314,8 @@ private struct ConversationView: View {
         ConversationSearch.matches(in: displayedMessages, query: searchText, text: searchableMessageText,
                                    options: ConversationSearch.Options(caseSensitive: searchCaseSensitive,
                                                                        wholeWord: searchWholeWord,
-                                                                       attachmentsOnly: searchAttachmentsOnly))
+                                                                       attachmentsOnly: searchAttachmentsOnly,
+                                                                       cancelledOnly: searchCancelledOnly))
     }
 
     /// 对话内搜索用的正文：正文加附件名；复制和引用仍用 messageText，
@@ -1881,14 +1904,15 @@ private struct ConversationView: View {
                 .onChange(of: searchText) { _, newValue in
                     matchIndex = 0
                     // 跳转和计数同一口径：只在屏幕上显示的消息里找，
-                    // 带上区分大小写、全词、只看有附件三个选项；
-                    // 以前这里搜全部消息又不带选项，计数说第一条
-                    // 在这、却滚到另一条被筛掉的消息上。
+                    // 带上区分大小写、全词、只看有附件、只看已中止
+                    // 四个选项；以前这里搜全部消息又不带选项，计数
+                    // 说第一条在这、却滚到另一条被筛掉的消息上。
                     let found = ConversationSearch.matches(
                         in: displayedMessages, query: newValue, text: searchableMessageText,
                         options: ConversationSearch.Options(caseSensitive: searchCaseSensitive,
                                                             wholeWord: searchWholeWord,
-                                                            attachmentsOnly: searchAttachmentsOnly))
+                                                            attachmentsOnly: searchAttachmentsOnly,
+                                                            cancelledOnly: searchCancelledOnly))
                     if let first = found.first { scrollToMessage(first.id, proxy: proxy) }
                 }
             if !searchText.trimmed.isEmpty {
@@ -1949,6 +1973,25 @@ private struct ConversationView: View {
                 .buttonStyle(.plain)
                 .help("只在带了附件的消息里找")
                 .accessibilityLabel("只看有附件的消息")
+                // 只看已中止药丸：一轮跑一半中止后只留了半截回复，
+                // 复盘时只在中止过的消息里找，和区分大小写、全词、
+                // 只看有附件叠加，计数、跳转、高亮都跟着走；开关
+                // 状态写在药丸上。
+                Button { searchCancelledOnly.toggle() } label: {
+                    HStack(spacing: 3) {
+                        Image(systemName: "stop.circle")
+                            .font(.system(size: 9, weight: .semibold))
+                        Text("已中止")
+                    }
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(searchCancelledOnly ? RelayPalette.paper : RelayPalette.muted)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 3)
+                    .background(searchCancelledOnly ? RelayPalette.ink : Color.clear, in: Capsule())
+                }
+                .buttonStyle(.plain)
+                .help("只在中止过的消息里找")
+                .accessibilityLabel("只看已中止的消息")
                 Button { jumpToMatch(proxy: proxy, direction: -1) } label: {
                     Label("上一个匹配", systemImage: "chevron.up").labelStyle(.iconOnly)
                 }
@@ -1989,6 +2032,10 @@ private struct ConversationView: View {
             if let first = searchMatches.first { scrollToMessage(first.id, proxy: proxy) }
         }
         .onChange(of: searchAttachmentsOnly) { _, _ in
+            matchIndex = 0
+            if let first = searchMatches.first { scrollToMessage(first.id, proxy: proxy) }
+        }
+        .onChange(of: searchCancelledOnly) { _, _ in
             matchIndex = 0
             if let first = searchMatches.first { scrollToMessage(first.id, proxy: proxy) }
         }

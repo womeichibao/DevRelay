@@ -2474,6 +2474,10 @@ struct GlobalSearchSheet: View {
     // 搜词时只看当时留过话的那几张；只筛卡片区，临时口径
     // 不持久化，和按模型筛同一条线。
     @State private var cardNotedOnly = false
+    // 卡片只看有附件：卡是跟着截图或文件一起派的时，只看带了
+    // 附件的那几张；只筛卡片区，临时口径不持久化，和卡片
+    // 只看有备注同一条线。
+    @State private var cardAttachmentsOnly = false
     // 附件按类型筛：同名附件里截图和日志文件混在一起时只看
     // 图片或只看文件；只筛附件区，临时口径不持久化，和按
     // 模型筛、卡片只看有备注同一条线。
@@ -2565,9 +2569,11 @@ struct GlobalSearchSheet: View {
     private var allCardHits: [GlobalSearch.CardHit] {
         GlobalSearch.filtered(
             GlobalSearch.filtered(
-                GlobalSearch.sorted(GlobalSearch.searchCards(in: scopedProjects, query: query, options: options), by: sort),
-                range: timeRange),
-            notedOnly: cardNotedOnly)
+                GlobalSearch.filtered(
+                    GlobalSearch.sorted(GlobalSearch.searchCards(in: scopedProjects, query: query, options: options), by: sort),
+                    range: timeRange),
+                notedOnly: cardNotedOnly),
+            attachmentsOnly: cardAttachmentsOnly)
     }
 
     private var allAttachmentHits: [GlobalSearch.AttachmentHit] {
@@ -2661,6 +2667,97 @@ struct GlobalSearchSheet: View {
 
     var body: some View {
         DialogFrame(title: "全局搜索", symbol: "magnifyingglass", width: 560) {
+            searchPanel
+            .onChange(of: starredOnly) { _, _ in selectedIndex = 0; savePreferences() }
+            .onChange(of: attachmentsOnly) { _, _ in selectedIndex = 0; savePreferences() }
+            .onChange(of: filterModel) { _, _ in selectedIndex = 0 }
+            .onChange(of: cardNotedOnly) { _, _ in selectedIndex = 0 }
+            .onChange(of: cardAttachmentsOnly) { _, _ in selectedIndex = 0 }
+            .onChange(of: attachmentKind) { _, _ in selectedIndex = 0 }
+            .onKeyPress(phases: .down) { press in handleSearchKeyPress(press) }
+        } actions: {
+            // 复制结果（和导出同一份 Markdown）：搜到的相关消息、
+            // 卡片整份贴进复盘只要剪贴板，不用先存文件再打开抄；
+            // 复制的就是现在列出来的这几条，筛选都算数。
+            Button(copiedResults ? "已复制" : "复制结果为 Markdown") {
+                NSPasteboard.general.clearContents()
+                copiedResults = NSPasteboard.general.setString(
+                    GlobalSearch.markdown(query: query, roles: roleHits, cards: cardHits,
+                                          messages: hits, attachments: attachmentHits),
+                    forType: .string)
+            }
+            .relayAction()
+            .disabled(navigationItems.isEmpty)
+            .help("把现在列出来的搜索结果复制成 Markdown")
+            // 导出结果（和待处理总览、收藏一览导出同一条线）：搜到一堆
+            // 相关消息、卡片，整份贴进复盘时不用一条一条点开抄；导的
+            // 就是现在列出来的这几条，筛选都算数；没结果时不给入口。
+            Button("导出结果为 Markdown…") { exportResults() }
+                .relayAction()
+                .disabled(navigationItems.isEmpty)
+                .help("把现在列出来的搜索结果导出成 Markdown 文件")
+            Button("关闭", role: .cancel) { dismiss() }
+                .relayAction(prominent: true)
+                .keyboardShortcut(.cancelAction)
+        }
+    }
+
+    /// 全局搜索面板前半段修饰链：和 body 里的后半段分开写，
+    /// 一整条链太长编译器类型检查会超时（第六十八轮 CI 红过）。
+    private var searchPanel: some View {
+        searchContent
+            .padding(24)
+            .onChange(of: query) { _, _ in selectedIndex = 0 }
+            // 筛选一变就存盘：关掉面板再打开还是这个口径；选中下标同时
+            // 回到第一行，旧下标别指到不存在的行。
+            .onChange(of: sort) { _, _ in selectedIndex = 0; savePreferences() }
+            .onChange(of: kind) { _, _ in selectedIndex = 0; savePreferences() }
+            .onChange(of: timeRange) { _, _ in selectedIndex = 0; savePreferences() }
+            .onChange(of: options) { _, _ in selectedIndex = 0; savePreferences() }
+            .onChange(of: currentProjectOnly) { _, _ in selectedIndex = 0; savePreferences() }
+            .onChange(of: speaker) { _, _ in selectedIndex = 0; savePreferences() }
+    }
+
+    /// 键盘导航（⌘K 快速切换同款）：搜索框获焦时上下键在结果之间
+    /// 移动，回车打开当前行；没结果时不拦截，免得挡住别的按键。
+    /// 还没敲字、列着最近搜索时同一套键在最近搜索之间移动，
+    /// 回车把选中的词填进搜索框。
+    private func handleSearchKeyPress(_ press: KeyPress) -> KeyPress.Result {
+            if navigationItems.isEmpty {
+                guard isRecentsMode else { return .ignored }
+                switch press.key {
+                case .downArrow:
+                    selectedIndex = ConversationSearch.nextIndex(current: safeRecentIndex, count: recents.count)
+                    return .handled
+                case .upArrow:
+                    selectedIndex = ConversationSearch.previousIndex(current: safeRecentIndex, count: recents.count)
+                    return .handled
+                case .return:
+                    query = recents[safeRecentIndex]
+                    return .handled
+                default:
+                    return .ignored
+                }
+            }
+            switch press.key {
+            case .downArrow:
+                selectedIndex = ConversationSearch.nextIndex(current: safeSelectedIndex, count: navigationItems.count)
+                return .handled
+            case .upArrow:
+                selectedIndex = ConversationSearch.previousIndex(current: safeSelectedIndex, count: navigationItems.count)
+                return .handled
+            case .return:
+                open(navigationItems[safeSelectedIndex])
+                return .handled
+            default:
+                return .ignored
+            }
+    }
+
+    /// 全局搜索面板主体：从 body 里抽出来单独成一个表达式，
+    /// 不然主体加上一长串 onChange 修饰链，编译器类型检查会超时
+    /// （第六十八轮 CI 就是这么红的）。
+    private var searchContent: some View {
             VStack(alignment: .leading, spacing: 12) {
                 HStack(spacing: 6) {
                     Image(systemName: "magnifyingglass")
@@ -2800,6 +2897,25 @@ struct GlobalSearchSheet: View {
                         .buttonStyle(.plain)
                         .help("卡片结果只看写了备注的")
                         .accessibilityLabel("只看有备注的卡片")
+                        // 卡片只看有附件：卡是跟着截图或文件一起派
+                        // 的时，只看带了附件的那几张；只筛卡片区，
+                        // 开关状态写在药丸上。
+                        Button { cardAttachmentsOnly.toggle() } label: {
+                            HStack(spacing: 3) {
+                                Image(systemName: "paperclip")
+                                    .font(.system(size: 9, weight: .semibold))
+                                Text("卡片有附件")
+                            }
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(cardAttachmentsOnly ? RelayPalette.paper : RelayPalette.muted)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3)
+                            .background(cardAttachmentsOnly ? RelayPalette.ink : Color.clear, in: Capsule())
+                            .overlay { Capsule().strokeBorder(RelayPalette.line).allowsHitTesting(false) }
+                        }
+                        .buttonStyle(.plain)
+                        .help("卡片结果只看带了附件的")
+                        .accessibilityLabel("只看有附件的卡片")
                     }
                 }
                 if query.trimmed.isEmpty {
@@ -3361,81 +3477,6 @@ struct GlobalSearchSheet: View {
                     }
                 }
             }
-            .padding(24)
-            .onChange(of: query) { _, _ in selectedIndex = 0 }
-            // 筛选一变就存盘：关掉面板再打开还是这个口径；选中下标同时
-            // 回到第一行，旧下标别指到不存在的行。
-            .onChange(of: sort) { _, _ in selectedIndex = 0; savePreferences() }
-            .onChange(of: kind) { _, _ in selectedIndex = 0; savePreferences() }
-            .onChange(of: timeRange) { _, _ in selectedIndex = 0; savePreferences() }
-            .onChange(of: options) { _, _ in selectedIndex = 0; savePreferences() }
-            .onChange(of: currentProjectOnly) { _, _ in selectedIndex = 0; savePreferences() }
-            .onChange(of: speaker) { _, _ in selectedIndex = 0; savePreferences() }
-            .onChange(of: starredOnly) { _, _ in selectedIndex = 0; savePreferences() }
-            .onChange(of: attachmentsOnly) { _, _ in selectedIndex = 0; savePreferences() }
-            .onChange(of: filterModel) { _, _ in selectedIndex = 0 }
-            .onChange(of: cardNotedOnly) { _, _ in selectedIndex = 0 }
-            .onChange(of: attachmentKind) { _, _ in selectedIndex = 0 }
-            // 键盘导航（⌘K 快速切换同款）：搜索框获焦时上下键在结果之间
-            // 移动，回车打开当前行；没结果时不拦截，免得挡住别的按键。
-            // 还没敲字、列着最近搜索时同一套键在最近搜索之间移动，
-            // 回车把选中的词填进搜索框。
-            .onKeyPress(phases: .down) { press in
-                if navigationItems.isEmpty {
-                    guard isRecentsMode else { return .ignored }
-                    switch press.key {
-                    case .downArrow:
-                        selectedIndex = ConversationSearch.nextIndex(current: safeRecentIndex, count: recents.count)
-                        return .handled
-                    case .upArrow:
-                        selectedIndex = ConversationSearch.previousIndex(current: safeRecentIndex, count: recents.count)
-                        return .handled
-                    case .return:
-                        query = recents[safeRecentIndex]
-                        return .handled
-                    default:
-                        return .ignored
-                    }
-                }
-                switch press.key {
-                case .downArrow:
-                    selectedIndex = ConversationSearch.nextIndex(current: safeSelectedIndex, count: navigationItems.count)
-                    return .handled
-                case .upArrow:
-                    selectedIndex = ConversationSearch.previousIndex(current: safeSelectedIndex, count: navigationItems.count)
-                    return .handled
-                case .return:
-                    open(navigationItems[safeSelectedIndex])
-                    return .handled
-                default:
-                    return .ignored
-                }
-            }
-        } actions: {
-            // 复制结果（和导出同一份 Markdown）：搜到的相关消息、
-            // 卡片整份贴进复盘只要剪贴板，不用先存文件再打开抄；
-            // 复制的就是现在列出来的这几条，筛选都算数。
-            Button(copiedResults ? "已复制" : "复制结果为 Markdown") {
-                NSPasteboard.general.clearContents()
-                copiedResults = NSPasteboard.general.setString(
-                    GlobalSearch.markdown(query: query, roles: roleHits, cards: cardHits,
-                                          messages: hits, attachments: attachmentHits),
-                    forType: .string)
-            }
-            .relayAction()
-            .disabled(navigationItems.isEmpty)
-            .help("把现在列出来的搜索结果复制成 Markdown")
-            // 导出结果（和待处理总览、收藏一览导出同一条线）：搜到一堆
-            // 相关消息、卡片，整份贴进复盘时不用一条一条点开抄；导的
-            // 就是现在列出来的这几条，筛选都算数；没结果时不给入口。
-            Button("导出结果为 Markdown…") { exportResults() }
-                .relayAction()
-                .disabled(navigationItems.isEmpty)
-                .help("把现在列出来的搜索结果导出成 Markdown 文件")
-            Button("关闭", role: .cancel) { dismiss() }
-                .relayAction(prominent: true)
-                .keyboardShortcut(.cancelAction)
-        }
     }
 
     private func exportResults() {
@@ -3497,6 +3538,11 @@ struct PendingOverviewSheet: View {
     // 不确认、要等谁，跨项目审卡前先挑留过话的几张；临时
     // 口径，不持久化，和接收/来源筛选同一条线。
     @State private var filterNotedOnly = false
+    // 只看验收未完成（Linear / GitHub 任务清单只看未完成项的
+    // 思路，和交接面板只看验收未完成同一条线）：验收还没勾
+    // 完的卡跨项目先挑出来对着验收审；临时口径，不持久化，
+    // 和只看有备注同一条线。
+    @State private var filterUncheckedAcceptanceOnly = false
     // 排序（Linear 收件箱排序的思路）：默认最老优先先审等最久的，
     // 刚派完一轮想先看新回传时切最新优先；和只看超期一起记下来，
     // 下次打开接着上次的口径。
@@ -3511,7 +3557,8 @@ struct PendingOverviewSheet: View {
         PendingOverview.groups(projects: store.data.projects, overdueOnly: overdueOnly,
                                query: query, kind: filterKind, projectID: filterProjectID,
                                sort: sort, targetID: filterTargetID, sourceID: filterSourceID,
-                               range: filterRange, notedOnly: filterNotedOnly)
+                               range: filterRange, notedOnly: filterNotedOnly,
+                               uncheckedAcceptanceOnly: filterUncheckedAcceptanceOnly)
     }
 
     /// 有待确认卡的项目：项目菜单只列这些，选了没卡的项目只会
@@ -3603,7 +3650,7 @@ struct PendingOverviewSheet: View {
         DialogFrame(title: "待处理总览", symbol: "tray.full", width: 560) {
             VStack(alignment: .leading, spacing: 12) {
                 HStack(spacing: 8) {
-                    Text(!query.trimmed.isEmpty || filterKind != nil || filterProjectID != nil || filterTargetID != nil || filterSourceID != nil || filterRange != .all || filterNotedOnly
+                    Text(!query.trimmed.isEmpty || filterKind != nil || filterProjectID != nil || filterTargetID != nil || filterSourceID != nil || filterRange != .all || filterNotedOnly || filterUncheckedAcceptanceOnly
                          ? "筛出 \(shownCount) 张待确认交接，按\(sort.title)排。"
                          : overdueOnly
                          ? "全部项目共 \(shownCount) 张超期待确认交接，按\(sort.title)排。"
@@ -3869,6 +3916,23 @@ struct PendingOverviewSheet: View {
                     .fixedSize()
                     .help("只看写了备注的待确认交接")
                     .accessibilityLabel("只看有备注的待确认交接")
+                    // 只看验收未完成药丸：验收还没勾完的卡跨项目
+                    // 先挑出来对着验收审，和项目、类型、接收/
+                    // 来源、时间、只看超期、只看有备注、关键字
+                    // 叠加筛，导出跟着走；开关状态写在药丸上。
+                    Button { filterUncheckedAcceptanceOnly.toggle() } label: {
+                        Text("验收未完")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(filterUncheckedAcceptanceOnly ? RelayPalette.paper : RelayPalette.muted)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3)
+                            .background(filterUncheckedAcceptanceOnly ? RelayPalette.ink : Color.clear, in: Capsule())
+                            .overlay { Capsule().strokeBorder(RelayPalette.line).allowsHitTesting(false) }
+                    }
+                    .buttonStyle(.plain)
+                    .fixedSize()
+                    .help("只看验收还没勾完的待确认交接")
+                    .accessibilityLabel("只看验收未完成的待确认交接")
                 }
                 if groups.isEmpty {
                     VStack(spacing: 7) {
@@ -3887,6 +3951,8 @@ struct PendingOverviewSheet: View {
                              ? "暂无\(filterKind?.title ?? "")待确认交接"
                              : filterNotedOnly
                              ? "暂无写了备注的待确认交接"
+                             : filterUncheckedAcceptanceOnly
+                             ? "暂无验收未完成的待确认交接"
                              : filterRange != .all
                              ? "这个时间范围内暂无符合筛选的待确认交接"
                              : overdueOnly ? "暂无超期待确认交接" : "暂无待确认交接")
@@ -4019,6 +4085,7 @@ struct PendingOverviewSheet: View {
             .onChange(of: filterSourceID) { _, _ in selectedIndex = 0 }
             .onChange(of: filterRange) { _, _ in selectedIndex = 0 }
             .onChange(of: filterNotedOnly) { _, _ in selectedIndex = 0 }
+            .onChange(of: filterUncheckedAcceptanceOnly) { _, _ in selectedIndex = 0 }
             .onChange(of: overdueOnly) { _, _ in selectedIndex = 0 }
             .onChange(of: sort) { _, value in
                 selectedIndex = 0
