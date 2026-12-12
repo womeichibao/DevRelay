@@ -332,6 +332,11 @@ struct WorkflowTests {
         try tests.jumpNextFixerRoleShortcut()
         try tests.jumpPreviousFixerRoleShortcut()
         try tests.jumpNextClaudeRoleShortcut()
+        try tests.jumpPreviousClaudeRoleShortcut()
+        try tests.jumpNextCodexRoleShortcut()
+        try tests.jumpPreviousCodexRoleShortcut()
+        try tests.jumpNextCompatibleRoleShortcut()
+        try tests.jumpPreviousCompatibleRoleShortcut()
         try await tests.jumpAwaitingRoleShortcut()
         try await tests.exportAllStarredShortcut()
         try tests.exportAllPendingShortcut()
@@ -573,7 +578,7 @@ struct WorkflowTests {
         try tests.sidebarWidthClampsAndPersists()
         try tests.handoffPaneWidthClampsAndPersists()
         try tests.claudeSessionsCarryLastActive()
-        print("工作流、模型、项目设置、附件与 Markdown 2823 项检查通过。")
+        print("工作流、模型、项目设置、附件与 Markdown 2892 项检查通过。")
     }
 
     func routesApprovedTaskAndResult() async throws {
@@ -9600,6 +9605,219 @@ struct WorkflowTests {
         try check(KeyboardShortcuts.all.contains { $0.id == "next-claude-role" && $0.keys == "⌃⌥⌘." })
         try check(KeyboardShortcuts.filter(query: "下一个 Claude").contains { $0.id == "next-claude-role" })
     }
+
+    func jumpPreviousClaudeRoleShortcut() throws {
+        // ⌃⌥⌘⇧. 跳上一个 Claude 分支：没有分支用 Claude 时没有落点、菜单项禁用；
+        // 两个项目的开发都切到 Claude 时，从乙的主业务上一个先绕回甲的开发，
+        // 再上一个退回乙的开发。快捷键已登记，敲“上一个 Claude”能查到。
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let other = directory.appending(path: "other")
+        try FileManager.default.createDirectory(at: other, withIntermediateDirectories: true)
+        let store = RelayStore(dataURL: directory.appending(path: "local.json")) { _, _, _, _, _ in
+            AgentReply(text: "好的。")
+        }
+        try check(store.previousClaudeRoleTarget == nil)
+        try check(!store.jumpToPreviousClaudeRole())
+        store.addProject(name: "甲", directory: directory.path)
+        let projectA = try require(store.project)
+        var developerA = try require(projectA.roles.first { $0.kind == .developer })
+        developerA.provider = .claude
+        try check(store.saveRole(developerA))
+        store.addProject(name: "乙", directory: other.path)
+        let projectB = try require(store.project)
+        let businessB = try require(projectB.business)
+        var developerB = try require(projectB.roles.first { $0.kind == .developer })
+        developerB.provider = .claude
+        try check(store.saveRole(developerB))
+        store.selectRole(businessB.id)
+        try check(store.selectedRoleID == businessB.id)
+        try check(store.jumpToPreviousClaudeRole())
+        try check(store.selectedProjectID == projectA.id)
+        try check(store.selectedRoleID == developerA.id)
+        try check(store.jumpToPreviousClaudeRole())
+        try check(store.selectedProjectID == projectB.id)
+        try check(store.selectedRoleID == developerB.id)
+        try check(KeyboardShortcuts.all.contains { $0.id == "prev-claude-role" && $0.keys == "⌃⌥⌘⇧." })
+        try check(KeyboardShortcuts.filter(query: "上一个 Claude").contains { $0.id == "prev-claude-role" })
+    }
+
+    func jumpNextCodexRoleShortcut() throws {
+        // ⌃⌥⌘/ 跳下一个 Codex 分支：没建项目时没有落点、菜单项禁用；
+        // 两个项目的主业务和测试都切到 Claude、只有开发还用 Codex 时，
+        // 从乙的主业务下一个先到乙的开发，再下一个绕回甲的开发。
+        // 快捷键已登记，敲“下一个 Codex”能查到。
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let other = directory.appending(path: "other")
+        try FileManager.default.createDirectory(at: other, withIntermediateDirectories: true)
+        let store = RelayStore(dataURL: directory.appending(path: "local.json")) { _, _, _, _, _ in
+            AgentReply(text: "好的。")
+        }
+        try check(store.nextCodexRoleTarget == nil)
+        try check(!store.jumpToNextCodexRole())
+        store.addProject(name: "甲", directory: directory.path)
+        let projectA = try require(store.project)
+        let developerA = try require(projectA.roles.first { $0.kind == .developer })
+        for kind in [RoleKind.business, .tester] {
+            var role = try require(projectA.roles.first { $0.kind == kind })
+            role.provider = .claude
+            try check(store.saveRole(role))
+        }
+        store.addProject(name: "乙", directory: other.path)
+        let projectB = try require(store.project)
+        let businessB = try require(projectB.business)
+        let developerB = try require(projectB.roles.first { $0.kind == .developer })
+        for kind in [RoleKind.business, .tester] {
+            var role = try require(projectB.roles.first { $0.kind == kind })
+            role.provider = .claude
+            try check(store.saveRole(role))
+        }
+        store.selectRole(businessB.id)
+        try check(store.selectedRoleID == businessB.id)
+        try check(store.jumpToNextCodexRole())
+        try check(store.selectedProjectID == projectB.id)
+        try check(store.selectedRoleID == developerB.id)
+        try check(store.jumpToNextCodexRole())
+        try check(store.selectedProjectID == projectA.id)
+        try check(store.selectedRoleID == developerA.id)
+        try check(KeyboardShortcuts.all.contains { $0.id == "next-codex-role" && $0.keys == "⌃⌥⌘/" })
+        try check(KeyboardShortcuts.filter(query: "下一个 Codex").contains { $0.id == "next-codex-role" })
+    }
+
+    func jumpPreviousCodexRoleShortcut() throws {
+        // ⌃⌥⌘⇧/ 跳上一个 Codex 分支：没建项目时没有落点、菜单项禁用；
+        // 两个项目的主业务和测试都切到 Claude、只有开发还用 Codex 时，
+        // 从乙的主业务上一个先绕回甲的开发，再上一个退回乙的开发。
+        // 快捷键已登记，敲“上一个 Codex”能查到。
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let other = directory.appending(path: "other")
+        try FileManager.default.createDirectory(at: other, withIntermediateDirectories: true)
+        let store = RelayStore(dataURL: directory.appending(path: "local.json")) { _, _, _, _, _ in
+            AgentReply(text: "好的。")
+        }
+        try check(store.previousCodexRoleTarget == nil)
+        try check(!store.jumpToPreviousCodexRole())
+        store.addProject(name: "甲", directory: directory.path)
+        let projectA = try require(store.project)
+        let developerA = try require(projectA.roles.first { $0.kind == .developer })
+        for kind in [RoleKind.business, .tester] {
+            var role = try require(projectA.roles.first { $0.kind == kind })
+            role.provider = .claude
+            try check(store.saveRole(role))
+        }
+        store.addProject(name: "乙", directory: other.path)
+        let projectB = try require(store.project)
+        let businessB = try require(projectB.business)
+        let developerB = try require(projectB.roles.first { $0.kind == .developer })
+        for kind in [RoleKind.business, .tester] {
+            var role = try require(projectB.roles.first { $0.kind == kind })
+            role.provider = .claude
+            try check(store.saveRole(role))
+        }
+        store.selectRole(businessB.id)
+        try check(store.selectedRoleID == businessB.id)
+        try check(store.jumpToPreviousCodexRole())
+        try check(store.selectedProjectID == projectA.id)
+        try check(store.selectedRoleID == developerA.id)
+        try check(store.jumpToPreviousCodexRole())
+        try check(store.selectedProjectID == projectB.id)
+        try check(store.selectedRoleID == developerB.id)
+        try check(KeyboardShortcuts.all.contains { $0.id == "prev-codex-role" && $0.keys == "⌃⌥⌘⇧/" })
+        try check(KeyboardShortcuts.filter(query: "上一个 Codex").contains { $0.id == "prev-codex-role" })
+    }
+
+    func jumpNextCompatibleRoleShortcut() throws {
+        // ⌃⌥⌘' 跳下一个自配模型分支：没有分支用自配模型时没有落点、菜单项禁用；
+        // 两个项目的开发都切到自配模型时，从乙的主业务下一个先到乙的开发，
+        // 再下一个绕回甲的开发。快捷键已登记，敲“下一个自配模型”能查到。
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let other = directory.appending(path: "other")
+        try FileManager.default.createDirectory(at: other, withIntermediateDirectories: true)
+        let store = RelayStore(dataURL: directory.appending(path: "local.json")) { _, _, _, _, _ in
+            AgentReply(text: "好的。")
+        }
+        try check(store.nextCompatibleRoleTarget == nil)
+        try check(!store.jumpToNextCompatibleRole())
+        let connection = ModelConnection(name: "团队网关", endpoint: "https://example.com/v1",
+                                         manualModels: ["test-model"], enabledModels: ["test-model"])
+        try store.saveConnection(connection, key: "")
+        store.addProject(name: "甲", directory: directory.path)
+        let projectA = try require(store.project)
+        var developerA = try require(projectA.roles.first { $0.kind == .developer })
+        developerA.provider = .compatible
+        developerA.modelConnectionID = connection.id
+        developerA.model = "test-model"
+        try check(store.saveRole(developerA))
+        store.addProject(name: "乙", directory: other.path)
+        let projectB = try require(store.project)
+        let businessB = try require(projectB.business)
+        var developerB = try require(projectB.roles.first { $0.kind == .developer })
+        developerB.provider = .compatible
+        developerB.modelConnectionID = connection.id
+        developerB.model = "test-model"
+        try check(store.saveRole(developerB))
+        store.selectRole(businessB.id)
+        try check(store.selectedRoleID == businessB.id)
+        try check(store.jumpToNextCompatibleRole())
+        try check(store.selectedProjectID == projectB.id)
+        try check(store.selectedRoleID == developerB.id)
+        try check(store.jumpToNextCompatibleRole())
+        try check(store.selectedProjectID == projectA.id)
+        try check(store.selectedRoleID == developerA.id)
+        try check(KeyboardShortcuts.all.contains { $0.id == "next-compatible-role" && $0.keys == "⌃⌥⌘'" })
+        try check(KeyboardShortcuts.filter(query: "下一个自配模型").contains { $0.id == "next-compatible-role" })
+    }
+
+    func jumpPreviousCompatibleRoleShortcut() throws {
+        // ⌃⌥⌘⇧' 跳上一个自配模型分支：没有分支用自配模型时没有落点、菜单项禁用；
+        // 两个项目的开发都切到自配模型时，从乙的主业务上一个先绕回甲的开发，
+        // 再上一个退回乙的开发。快捷键已登记，敲“上一个自配模型”能查到。
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let other = directory.appending(path: "other")
+        try FileManager.default.createDirectory(at: other, withIntermediateDirectories: true)
+        let store = RelayStore(dataURL: directory.appending(path: "local.json")) { _, _, _, _, _ in
+            AgentReply(text: "好的。")
+        }
+        try check(store.previousCompatibleRoleTarget == nil)
+        try check(!store.jumpToPreviousCompatibleRole())
+        let connection = ModelConnection(name: "团队网关", endpoint: "https://example.com/v1",
+                                         manualModels: ["test-model"], enabledModels: ["test-model"])
+        try store.saveConnection(connection, key: "")
+        store.addProject(name: "甲", directory: directory.path)
+        let projectA = try require(store.project)
+        var developerA = try require(projectA.roles.first { $0.kind == .developer })
+        developerA.provider = .compatible
+        developerA.modelConnectionID = connection.id
+        developerA.model = "test-model"
+        try check(store.saveRole(developerA))
+        store.addProject(name: "乙", directory: other.path)
+        let projectB = try require(store.project)
+        let businessB = try require(projectB.business)
+        var developerB = try require(projectB.roles.first { $0.kind == .developer })
+        developerB.provider = .compatible
+        developerB.modelConnectionID = connection.id
+        developerB.model = "test-model"
+        try check(store.saveRole(developerB))
+        store.selectRole(businessB.id)
+        try check(store.selectedRoleID == businessB.id)
+        try check(store.jumpToPreviousCompatibleRole())
+        try check(store.selectedProjectID == projectA.id)
+        try check(store.selectedRoleID == developerA.id)
+        try check(store.jumpToPreviousCompatibleRole())
+        try check(store.selectedProjectID == projectB.id)
+        try check(store.selectedRoleID == developerB.id)
+        try check(KeyboardShortcuts.all.contains { $0.id == "prev-compatible-role" && $0.keys == "⌃⌥⌘⇧'" })
+        try check(KeyboardShortcuts.filter(query: "上一个自配模型").contains { $0.id == "prev-compatible-role" })
+    }
+
+
+
+
+
 
     func reviewProjectNextUncheckedAcceptanceCardShortcut() throws {
         // ⌃⌘⇧Z 审本项目下一张验收未完成卡：没建项

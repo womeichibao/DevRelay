@@ -1250,6 +1250,26 @@ struct DevRelayApp: App {
                 Button("下一个 Claude 分支") { store.jumpToNextClaudeRole() }
                     .keyboardShortcut(".", modifiers: [.command, .control, .option])
                     .disabled(store.nextClaudeRoleTarget == nil)
+                // 上一个 Claude 分支（Slack 按来源巡视的思路）：⌃⌥⌘⇧. 挨个落过去巡视；没有别的 Claude 分支时禁用。
+                Button("上一个 Claude 分支") { store.jumpToPreviousClaudeRole() }
+                    .keyboardShortcut(".", modifiers: [.command, .control, .option, .shift])
+                    .disabled(store.previousClaudeRoleTarget == nil)
+                // 下一个 Codex 分支（Slack 按来源巡视的思路）：⌃⌥⌘/ 挨个落过去巡视；没有别的 Codex 分支时禁用。
+                Button("下一个 Codex 分支") { store.jumpToNextCodexRole() }
+                    .keyboardShortcut("/", modifiers: [.command, .control, .option])
+                    .disabled(store.nextCodexRoleTarget == nil)
+                // 上一个 Codex 分支（Slack 按来源巡视的思路）：⌃⌥⌘⇧/ 挨个落过去巡视；没有别的 Codex 分支时禁用。
+                Button("上一个 Codex 分支") { store.jumpToPreviousCodexRole() }
+                    .keyboardShortcut("/", modifiers: [.command, .control, .option, .shift])
+                    .disabled(store.previousCodexRoleTarget == nil)
+                // 下一个自配模型分支（Slack 按来源巡视的思路）：⌃⌥⌘' 挨个落过去巡视；没有别的自配模型分支时禁用。
+                Button("下一个自配模型分支") { store.jumpToNextCompatibleRole() }
+                    .keyboardShortcut("'", modifiers: [.command, .control, .option])
+                    .disabled(store.nextCompatibleRoleTarget == nil)
+                // 上一个自配模型分支（Slack 按来源巡视的思路）：⌃⌥⌘⇧' 挨个落过去巡视；没有别的自配模型分支时禁用。
+                Button("上一个自配模型分支") { store.jumpToPreviousCompatibleRole() }
+                    .keyboardShortcut("'", modifiers: [.command, .control, .option, .shift])
+                    .disabled(store.previousCompatibleRoleTarget == nil)
                 Divider()
                 // 后退 / 前进到看过的分支（浏览器 / VS Code 的思路）：
                 // 在几个项目、几个分支之间来回跳着看时 ⌘[ 直接退回
