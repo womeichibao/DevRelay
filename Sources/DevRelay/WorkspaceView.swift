@@ -1906,25 +1906,23 @@ private struct ConversationView: View {
                     .onChange(of: store.scrollConversationBottomRequest) { _, _ in
                         proxy.scrollTo("end-of-conversation", anchor: .bottom)
                     }
-                    // ⌘⇧X 导出当前对话为 Markdown：走现成的导出保存
-                    // 面板，和对话头导出菜单同一份内容。
-                    .onChange(of: store.exportConversationRequest) { _, _ in
-                        exportConversation(format: .markdown)
-                    }
-                    // ⌘⌥⇧Y 导出当前对话为 PDF：走现成的导出保存
-                    // 面板（PDF 档），和对话头导出菜单同一份内容。
-                    .onChange(of: store.exportConversationPDFRequest) { _, _ in
-                        exportConversation(format: .pdf)
-                    }
-                    // ⌘⇧W 导出当前对话为 HTML：走现成的导出保存
-                    // 面板（HTML 档），和对话头导出菜单同一份内容。
-                    .onChange(of: store.exportConversationHTMLRequest) { _, _ in
-                        exportConversation(format: .html)
-                    }
-                    // ⌘⇧V 导出当前对话为纯文本：走现成的导出保存
-                    // 面板（纯文本档），和对话头导出菜单同一份内容。
-                    .onChange(of: store.exportConversationPlainTextRequest) { _, _ in
-                        exportConversation(format: .plainText)
+                    // 导出当前对话快捷键（⌘⇧X Markdown、⌘⌥⇧Y PDF、
+                    // ⌘⇧W HTML、⌘⇧V 纯文本）：走现成的导出保存面板，
+                    // 和对话头导出菜单同一份内容；四档共用一个
+                    // onChange，不拉长修饰链（链太长类型检查超时）。
+                    .onChange(of: [store.exportConversationRequest,
+                                   store.exportConversationPDFRequest,
+                                   store.exportConversationHTMLRequest,
+                                   store.exportConversationPlainTextRequest]) { old, new in
+                        if new[0] != old[0] {
+                            exportConversation(format: .markdown)
+                        } else if new[1] != old[1] {
+                            exportConversation(format: .pdf)
+                        } else if new[2] != old[2] {
+                            exportConversation(format: .html)
+                        } else if new[3] != old[3] {
+                            exportConversation(format: .plainText)
+                        }
                     }
                     // ⌘⇧O 导出全部交接记录：走现成的交接
                     // 导出保存面板，和交接面板“导出全部交接
