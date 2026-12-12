@@ -903,6 +903,15 @@ struct WorkspaceView: View {
         }
         .buttonStyle(RelayRowStyle(selected: selected))
         .contextMenu {
+            // 停止执行（Slack / Linear 右键直接处理的思路）：别的分支
+            // 跑太久想停，以前得先切过去点“停止”，切过去还会把未读
+            // 清掉；右键直接停，和对话里的停止同一条路。没在跑不给。
+            if running {
+                Button("停止执行") { store.cancelTurn(for: role.id) }
+            }
+            // 分支设置：改别的分支的模型、备注不用先切过去再开设置，
+            // 右键直接打开那一支的设置页，和对话头入口同一张表。
+            Button("分支设置…") { sheet = .settings(role) }
             Button(role.pinned ? "取消置顶" : "置顶分支") { store.togglePin(role.id) }
             // 标为已读（Slack 右键标为已读的思路）：只清这一个分支的未读
             // 角标，不用点进去再退出来；没未读时不给这一项。
@@ -2535,6 +2544,7 @@ private struct ConversationView: View {
                         Text(command.hint)
                             .font(.system(size: 11))
                             .foregroundStyle(RelayPalette.muted)
+                            .lineLimit(1)
                         Spacer()
                     }
                     .padding(.horizontal, 7)

@@ -83,8 +83,18 @@ enum SlashCommands {
         let templateCommands = templates
             .filter { needle.isEmpty || $0.title.lowercased().contains(needle) }
             .map { SlashCommand(id: "template-\($0.id.uuidString)",
-                                name: "/\($0.title)", hint: "常用口令",
+                                name: "/\($0.title)", hint: templateHint(body: $0.body),
                                 template: $0.body) }
         return Array((builtIns + templateCommands).prefix(maximumSuggestions))
+    }
+
+    /// 模板建议行右边的说明（Raycast Snippets 列表带正文预览的思路）：
+    /// 以前每条模板都写“常用口令”，标题相近的几条分不清选下去会填
+    /// 什么；改成正文第一行非空行，选之前先看到要填的话。太长截断，
+    /// 正文是空的退回“常用口令”，不留空白行。
+    static func templateHint(body: String) -> String {
+        let first = body.components(separatedBy: .newlines)
+            .map(\.trimmed).first { !$0.isEmpty } ?? ""
+        return first.isEmpty ? "常用口令" : first.capped(28)
     }
 }
