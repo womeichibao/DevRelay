@@ -267,3 +267,49 @@ enum AwaitingJump {
         return nil
     }
 }
+
+/// 有收藏消息的分支之间跳转（Slack Saved Items 按来源巡视的
+/// 同款思路，用在跳转上）：星标要点散在几个项目、几个分支
+/// 时，收藏一览只列要点、看不到上下文，侧边栏又没有收藏标
+/// 记；按项目顺序、项目内侧边栏顺序（置顶在前）从当前分支
+/// 往后/往前找下一个有收藏的，找不到绕回开头/末尾。已归档
+/// 分支不算（侧边栏收在已归档里，收藏一览里仍能看），当前
+/// 分支本身不算（正在看的这支有收藏也不原地打转）。纯函
+/// 数，方便测试。
+enum StarredJump {
+    static func nextStarred(projects: [RelayProject],
+                            currentProjectID: UUID?,
+                            currentRoleID: UUID?) -> (projectID: UUID, roleID: UUID)? {
+        let ordered = UnreadJump.ordered(projects: projects)
+        guard !ordered.isEmpty else { return nil }
+        let start = ordered.firstIndex {
+            $0.projectID == currentProjectID && $0.role.id == currentRoleID
+        }.map { $0 + 1 } ?? 0
+        for offset in 0..<ordered.count {
+            let entry = ordered[(start + offset) % ordered.count]
+            if entry.projectID == currentProjectID && entry.role.id == currentRoleID { continue }
+            if entry.role.messages.contains(where: \.starred) {
+                return (projectID: entry.projectID, roleID: entry.role.id)
+            }
+        }
+        return nil
+    }
+
+    static func previousStarred(projects: [RelayProject],
+                                currentProjectID: UUID?,
+                                currentRoleID: UUID?) -> (projectID: UUID, roleID: UUID)? {
+        let ordered = UnreadJump.ordered(projects: projects)
+        guard !ordered.isEmpty else { return nil }
+        let start = ordered.firstIndex {
+            $0.projectID == currentProjectID && $0.role.id == currentRoleID
+        }.map { $0 - 1 } ?? ordered.count - 1
+        for offset in 0..<ordered.count {
+            let entry = ordered[((start - offset) % ordered.count + ordered.count) % ordered.count]
+            if entry.projectID == currentProjectID && entry.role.id == currentRoleID { continue }
+            if entry.role.messages.contains(where: \.starred) {
+                return (projectID: entry.projectID, roleID: entry.role.id)
+            }
+        }
+        return nil
+    }
+}

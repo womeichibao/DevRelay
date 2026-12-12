@@ -179,6 +179,12 @@ enum KeyboardShortcuts {
         KeyboardShortcutItem(id: "copy-project-attachments", keys: "⌃⌘A", action: "复制当前项目附件清单"),
         KeyboardShortcutItem(id: "export-all-projects-overview", keys: "⌃⌘O", action: "导出全部项目概览为 Markdown 文件"),
         KeyboardShortcutItem(id: "export-recent-turns", keys: "⌃⌘T", action: "导出当前分支最近轮次记录为 Markdown 文件"),
+        KeyboardShortcutItem(id: "next-starred-role", keys: "⌃⌘J", action: "下一个有收藏消息的分支"),
+        KeyboardShortcutItem(id: "prev-starred-role", keys: "⌃⌘⇧J", action: "上一个有收藏消息的分支"),
+        KeyboardShortcutItem(id: "export-all-handoff-records", keys: "⌃⌘⇧H", action: "导出全部项目交接记录为 Markdown 文件"),
+        KeyboardShortcutItem(id: "export-project-attachments", keys: "⌃⌘⇧A", action: "导出当前项目附件清单为 Markdown 文件"),
+        KeyboardShortcutItem(id: "copy-project-recent-turns", keys: "⌃⌘R", action: "复制当前项目最近轮次记录"),
+        KeyboardShortcutItem(id: "export-project-overview", keys: "⌃⌘⇧O", action: "导出当前项目概览为 Markdown 文件"),
     ]
 
     /// 按按键或动作筛（Raycast 命令面板的搜索思路）：快捷键攒到二十多条，
