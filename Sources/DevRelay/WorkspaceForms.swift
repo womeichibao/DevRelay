@@ -1743,6 +1743,14 @@ struct AttachmentsSheet: View {
                 }
             }
             if let url {
+                // 复制图片（Slack / Telegram 的思路）：已发附件条右键能复制
+                // 图片，一览里也同款，截图想贴到别处不用先跳回消息。
+                if entry.attachment.isImage, let image = NSImage(contentsOf: url) {
+                    Button("复制图片") {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.writeObjects([image])
+                    }
+                }
                 Button("复制文件") {
                     NSPasteboard.general.clearContents()
                     NSPasteboard.general.writeObjects([url as NSURL])
@@ -1864,11 +1872,14 @@ struct DiagnosticsSheet: View {
     @State private var entries = AdapterDiagnostics.entries()
     @State private var copied = false
     @State private var sourceFilter: String? = nil
+    @State private var query = ""
 
     /// 筛过的记录：复制、计数都按筛过的来，刷新时才重新读全部。
     private var filteredEntries: [DiagnosticEntry] {
-        AdapterDiagnostics.filtered(entries, source: sourceFilter)
+        AdapterDiagnostics.filtered(entries, source: sourceFilter, query: query)
     }
+
+    private var isFiltering: Bool { sourceFilter != nil || !query.trimmed.isEmpty }
 
     /// 菜单里有的来源：只列当前日志里出现过的，固定顺序在前。
     private var availableSources: [String] {
@@ -1918,6 +1929,28 @@ struct DiagnosticsSheet: View {
                         .menuStyle(.borderlessButton)
                         .help("只看某个来源的诊断记录")
                         .accessibilityLabel("诊断日志来源筛选，当前\(sourceFilter ?? "全部")")
+                        // 关键字搜索（Xcode 控制台过滤框的思路）：记下某个未知
+                        // 字段名时直接搜它，不用一百条一行行扫。
+                        HStack(spacing: 5) {
+                            Image(systemName: "magnifyingglass")
+                                .font(.system(size: 11, weight: .medium))
+                                .foregroundStyle(RelayPalette.muted)
+                            TextField("搜关键字…", text: $query)
+                                .textFieldStyle(.plain)
+                                .font(.system(size: 12))
+                                .frame(width: 150)
+                            if !query.isEmpty {
+                                Button { query = "" } label: {
+                                    Label("清空搜索", systemImage: "xmark.circle.fill").labelStyle(.iconOnly)
+                                }
+                                .buttonStyle(.plain)
+                                .foregroundStyle(RelayPalette.muted)
+                                .help("清空关键字")
+                            }
+                        }
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 5)
+                        .background(RelayPalette.pane, in: Capsule())
                         Spacer()
                         Text("\(filteredEntries.count) 条")
                             .font(.system(size: 11, weight: .medium))
@@ -1926,7 +1959,7 @@ struct DiagnosticsSheet: View {
                     .padding(.horizontal, 24)
                     .padding(.top, 16)
                     if filteredEntries.isEmpty {
-                        Text("这个来源暂无诊断记录。")
+                        Text(query.trimmed.isEmpty ? "这个来源暂无诊断记录。" : "没有匹配「\(query.trimmed)」的诊断记录。")
                             .font(.system(size: 13))
                             .foregroundStyle(RelayPalette.muted)
                             .frame(maxWidth: .infinity, alignment: .leading)
@@ -1961,7 +1994,7 @@ struct DiagnosticsSheet: View {
             Button("刷新") { entries = AdapterDiagnostics.entries() }
                 .relayAction()
                 .disabled(entries == AdapterDiagnostics.entries())
-            Button(copied ? "已复制" : (sourceFilter == nil ? "复制全部" : "复制筛出的")) {
+            Button(copied ? "已复制" : (isFiltering ? "复制筛出的" : "复制全部")) {
                 copied = copyMessageText(filteredEntries.map { "\(RelayTime.clockString(from: $0.date)) \($0.label)" }.joined(separator: "\n"))
             }
             .relayAction()
@@ -1974,6 +2007,7 @@ struct DiagnosticsSheet: View {
                 AdapterDiagnostics.clear()
                 entries = []
                 sourceFilter = nil
+                query = ""
             }
             .relayAction()
             .disabled(entries.isEmpty)
@@ -2541,6 +2575,13 @@ struct GlobalSearchSheet: View {
                                 // 直接粘到 Finder 或别处，不用先跳过去再找。
                                 .contextMenu {
                                     if let url = store.attachmentURL(hit.attachment) {
+                                        // 复制图片：和附件一览同款，搜到截图直接进剪贴板。
+                                        if hit.attachment.isImage, let image = NSImage(contentsOf: url) {
+                                            Button("复制图片") {
+                                                NSPasteboard.general.clearContents()
+                                                NSPasteboard.general.writeObjects([image])
+                                            }
+                                        }
                                         Button("复制文件") {
                                             NSPasteboard.general.clearContents()
                                             NSPasteboard.general.writeObjects([url as NSURL])
