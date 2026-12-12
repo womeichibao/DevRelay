@@ -5299,7 +5299,7 @@ struct WorkflowTests {
         try check(try require(store.project).cards.map(\.id) == [cards[1].id])
         try check(!store.requestClearFinishedCards())
         try check(KeyboardShortcuts.all.contains { $0.id == "clear-finished-cards" && $0.keys == "⌘⌥Z" })
-        try check(KeyboardShortcuts.filter(query: "清理已完成").contains { $0.id == "clear-finished-cards" })
+        try check(KeyboardShortcuts.filter(query: "已完成的交接卡").contains { $0.id == "clear-finished-cards" })
     }
 
     func clearCurrentTurnHistoryShortcut() async throws {
