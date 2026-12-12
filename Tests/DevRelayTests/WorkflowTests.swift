@@ -228,6 +228,11 @@ struct WorkflowTests {
         try await tests.jumpCancelledShortcut()
         try await tests.copyTurnStatsShortcut()
         try await tests.copyRecentTurnsShortcut()
+        try await tests.copyAllStarredShortcut()
+        try await tests.copyRoleAttachmentsShortcut()
+        try tests.copyHandoffRecordsShortcut()
+        try tests.copyDiagnosticsShortcut()
+        try tests.copyRolePromptShortcut()
         try tests.messageDaysJumpTargetsListDays()
         try tests.dayCollapseTogglesExceptToday()
         try tests.dayCollapseCollapseAllExcludesToday()
@@ -463,7 +468,7 @@ struct WorkflowTests {
         try tests.sidebarWidthClampsAndPersists()
         try tests.handoffPaneWidthClampsAndPersists()
         try tests.claudeSessionsCarryLastActive()
-        print("工作流、模型、项目设置、附件与 Markdown 1630 项检查通过。")
+        print("工作流、模型、项目设置、附件与 Markdown 1677 项检查通过。")
     }
 
     func routesApprovedTaskAndResult() async throws {
@@ -5763,6 +5768,152 @@ struct WorkflowTests {
         try check(text == TurnLog.text(role.recentTurns))
         try check(KeyboardShortcuts.all.contains { $0.id == "copy-recent-turns" && $0.keys == "⌘⌥⇧-" })
         try check(KeyboardShortcuts.filter(query: "最近轮次记录").contains { $0.id == "copy-recent-turns" })
+    }
+
+    func copyAllStarredShortcut() async throws {
+        // ⌘⇧; 复制全部收藏清单：没有收藏时没有可复制
+        // 的、菜单项禁用；两个项目各收藏一条时给出的
+        // 清单两条都在，和收藏一览复制同一份 Markdown。
+        // 快捷键已登记，敲“全部收藏”能查到。
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let other = directory.appending(path: "other")
+        try FileManager.default.createDirectory(at: other, withIntermediateDirectories: true)
+        let store = RelayStore(dataURL: directory.appending(path: "local.json")) { _, _, _, _, _ in
+            AgentReply(text: "结论在这里。")
+        }
+        try check(store.starredTotalCount == 0)
+        try check(store.allStarredMarkdown == nil)
+        store.addProject(name: "甲", directory: directory.path)
+        try check(store.allStarredMarkdown == nil)
+        try check(store.send("甲的问题"))
+        try await waitForTurns(store)
+        let replyA = try require(store.role?.messages.last)
+        let roleA = try require(store.role)
+        store.toggleStarred(messageID: replyA.id, for: roleA.id)
+        try check(store.starredTotalCount == 1)
+        store.addProject(name: "乙", directory: other.path)
+        try check(store.send("乙的问题"))
+        try await waitForTurns(store)
+        let replyB = try require(store.role?.messages.last)
+        let roleB = try require(store.role)
+        store.toggleStarred(messageID: replyB.id, for: roleB.id)
+        try check(store.starredTotalCount == 2)
+        let markdown = try require(store.allStarredMarkdown)
+        try check(markdown.contains("共 2 条收藏"))
+        try check(markdown.contains("甲"))
+        try check(markdown.contains("乙"))
+        try check(markdown.contains("结论在这里。"))
+        try check(KeyboardShortcuts.all.contains { $0.id == "copy-all-starred" && $0.keys == "⌘⇧;" })
+        try check(KeyboardShortcuts.filter(query: "全部收藏").contains { $0.id == "copy-all-starred" })
+    }
+
+    func copyRoleAttachmentsShortcut() async throws {
+        // ⌘⇧\ 复制当前分支附件清单：没建项目、或一个
+        // 附件都没有时没有可复制的、菜单项禁用；发过
+        // 带附件的消息后给出的清单带文件名和所在消息
+        // 首行，和附件一览复制同一份 Markdown。快捷键
+        // 已登记，敲“附件清单”能查到。
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = RelayStore(dataURL: directory.appending(path: "local.json")) { _, _, _, _, _ in
+            AgentReply(text: "好的。")
+        }
+        try check(store.currentRoleAttachmentCount == 0)
+        try check(store.currentRoleAttachmentsMarkdown == nil)
+        store.addProject(name: "示例", directory: directory.path)
+        try check(store.currentRoleAttachmentsMarkdown == nil)
+        let roleID = try require(store.role?.id)
+        try store.addAttachment(to: roleID) {
+            try AttachmentDraft(name: "登录页.png", data: Data("png".utf8))
+        }
+        try check(store.send("看这张登录页"))
+        try await waitForTurns(store)
+        try check(store.currentRoleAttachmentCount == 1)
+        let markdown = try require(store.currentRoleAttachmentsMarkdown)
+        try check(markdown.contains("附件清单"))
+        try check(markdown.contains("登录页.png"))
+        try check(markdown.contains("看这张登录页"))
+        try check(KeyboardShortcuts.all.contains { $0.id == "copy-role-attachments" && $0.keys == "⌘⇧\\" })
+        try check(KeyboardShortcuts.filter(query: "附件清单").contains { $0.id == "copy-role-attachments" })
+    }
+
+    func copyHandoffRecordsShortcut() throws {
+        // ⌘⌥⇧[ 复制当前项目交接记录：没建项目、或一
+        // 张卡都没有时没有可复制的、菜单项禁用；存了
+        // 卡后给出的记录带标题、口令和路由，和导出全
+        // 部交接记录同一份 Markdown。快捷键已登记，敲
+        // “交接记录”能查到。
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = RelayStore(dataURL: directory.appending(path: "local.json")) { _, _, _, _, _ in
+            AgentReply(text: "好的。")
+        }
+        try check(store.currentProjectHandoffMarkdown == nil)
+        store.addProject(name: "示例", directory: directory.path)
+        try check(store.currentProjectHandoffMarkdown == nil)
+        let project = try require(store.project)
+        let business = try require(project.business)
+        let developer = try require(project.roles.first { $0.kind == .developer })
+        store.saveCard(RelayCard(source: business.id, target: developer.id,
+                                 title: "实现登录", brief: "按 PRD 第一阶段实现登录表单",
+                                 acceptance: "登录成功跳首页"))
+        try check(store.handoffRecordCount == 1)
+        let markdown = try require(store.currentProjectHandoffMarkdown)
+        try check(markdown.contains("示例 — 交接记录"))
+        try check(markdown.contains("实现登录"))
+        try check(markdown.contains("按 PRD 第一阶段实现登录表单"))
+        try check(markdown.contains("登录成功跳首页"))
+        try check(KeyboardShortcuts.all.contains { $0.id == "copy-handoff-records" && $0.keys == "⌘⌥⇧[" })
+        try check(KeyboardShortcuts.filter(query: "交接记录").contains { $0.id == "copy-handoff-records" })
+    }
+
+    func copyDiagnosticsShortcut() throws {
+        // ⌘⌥⇧\ 复制全部诊断日志：一条记录都没有时没
+        // 有可复制的、菜单项禁用；记了两条后给出的就
+        // 是日志页复制全部同一份文本，一行一条。快捷
+        // 键已登记，敲“诊断日志”能查到。测完清掉日志，
+        // 不影响后面的检查。
+        AdapterDiagnostics.clear()
+        defer { AdapterDiagnostics.clear() }
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = RelayStore(dataURL: directory.appending(path: "local.json")) { _, _, _, _, _ in
+            AgentReply(text: "好的。")
+        }
+        try check(store.diagnosticCount == 0)
+        try check(store.diagnosticsText == nil)
+        AdapterDiagnostics.note("未知字段甲", source: "Codex")
+        AdapterDiagnostics.note("未知事件乙", source: "Claude")
+        try check(store.diagnosticCount == 2)
+        let text = try require(store.diagnosticsText)
+        try check(text.contains("未知字段甲"))
+        try check(text.contains("未知事件乙"))
+        try check(text == DiagnosticExport.text(entries: AdapterDiagnostics.entries()))
+        try check(KeyboardShortcuts.all.contains { $0.id == "copy-diagnostics" && $0.keys == "⌘⌥⇧\\" })
+        try check(KeyboardShortcuts.filter(query: "诊断日志").contains { $0.id == "copy-diagnostics" })
+    }
+
+    func copyRolePromptShortcut() throws {
+        // ⌘⌥⇧` 复制当前分支角色提示词：没建项目时没
+        // 有可复制的、菜单项禁用；建好后给出的就是存
+        // 下来的提示词原文，改过提示词后跟着换。快捷
+        // 键已登记，敲“角色提示词”能查到。
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = RelayStore(dataURL: directory.appending(path: "local.json")) { _, _, _, _, _ in
+            AgentReply(text: "好的。")
+        }
+        try check(store.currentRolePromptText == nil)
+        store.addProject(name: "示例", directory: directory.path)
+        var role = try require(store.role)
+        try check(store.currentRolePromptText == role.instructions)
+        try check(!(store.currentRolePromptText ?? "").isEmpty)
+        role.instructions = "只维护 PRD，不写代码。"
+        try check(store.saveRole(role))
+        try check(store.currentRolePromptText == "只维护 PRD，不写代码。")
+        try check(KeyboardShortcuts.all.contains { $0.id == "copy-role-prompt" && $0.keys == "⌘⌥⇧`" })
+        try check(KeyboardShortcuts.filter(query: "角色提示词").contains { $0.id == "copy-role-prompt" })
     }
 
     func copyProjectOverviewShortcut() async throws {

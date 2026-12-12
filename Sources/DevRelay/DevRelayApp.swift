@@ -186,6 +186,20 @@ struct DevRelayApp: App {
                 }
                 .keyboardShortcut("'", modifiers: [.command, .option, .shift])
                 .disabled(store.allPendingMarkdown == nil)
+                // 复制全部收藏清单（Slack Saved Items 导出
+                // 的键盘思路）：星标攒的是要点，整份贴进复
+                // 盘时 ⌘⇧; 直接进剪贴板，不用先开收藏一览
+                // 再点复制；菜单里写清几条，没有收藏时禁
+                // 用。⌘⇧S 是打开收藏一览，⌘⇧; 是整份抄走。
+                Button(store.starredTotalCount > 0
+                       ? "复制全部收藏清单（\(store.starredTotalCount) 条）"
+                       : "复制全部收藏清单") {
+                    if let text = store.allStarredMarkdown {
+                        _ = copyMessageText(text)
+                    }
+                }
+                .keyboardShortcut(";", modifiers: [.command, .shift])
+                .disabled(store.allStarredMarkdown == nil)
                 // 删除当前项目（Linear 删除项目的键盘入口）：
                 // 项目做完了 ⌘⌥⌫ 直接弹确认框写清分支、消息、
                 // 卡数，确认后才删，不用先进项目设置找危险
@@ -684,6 +698,20 @@ struct DevRelayApp: App {
                        : "导出全部交接记录…") { store.requestExportHandoffRecords() }
                     .keyboardShortcut("o", modifiers: [.command, .shift])
                     .disabled(store.handoffRecordCount == 0)
+                // 复制当前项目交接记录（Linear / GitHub 导
+                // 出的键盘思路）：整份交接记录贴进周报时
+                // ⌘⌥⇧[ 直接进剪贴板，不用先导出成文件再打
+                // 开抄；菜单里写清几张，一张卡都没有时禁
+                // 用。⌘⇧O 是导出成文件，⌘⌥⇧[ 是直接抄走。
+                Button(store.handoffRecordCount > 0
+                       ? "复制当前项目交接记录（\(store.handoffRecordCount) 张）"
+                       : "复制当前项目交接记录") {
+                    if let text = store.currentProjectHandoffMarkdown {
+                        _ = copyMessageText(text)
+                    }
+                }
+                .keyboardShortcut("[", modifiers: [.command, .option, .shift])
+                .disabled(store.currentProjectHandoffMarkdown == nil)
                 // 清理已完成交接卡（Linear 清理已完成议题的键盘
                 // 入口）：已回传和已撤销的卡攒多了记录越来越长，
                 // ⌘⌥Z 直接弹确认框一次清掉，菜单里写清几张；
@@ -931,6 +959,19 @@ struct DevRelayApp: App {
                 Button("导出当前分支配置…") { store.requestExportCurrentRoleConfig() }
                     .keyboardShortcut("`", modifiers: [.command, .option])
                     .disabled(store.role == nil)
+                // 复制当前分支角色提示词（VS Code 复制设置
+                // 的键盘思路）：只想把这一支的提示词贴到别
+                // 的分支或文档里时 ⌘⌥⇧` 直接进剪贴板，不
+                // 用先进分支设置点“复制提示词”；没选分支
+                // 或提示词只有空白时禁用。⌘⌥` 是导出整份
+                // 配置，多按一个 ⇧ 是只抄提示词。
+                Button("复制当前分支角色提示词") {
+                    if let text = store.currentRolePromptText {
+                        _ = copyMessageText(text)
+                    }
+                }
+                .keyboardShortcut("`", modifiers: [.command, .option, .shift])
+                .disabled(store.currentRolePromptText == nil)
                 // 复制当前分支会话 ID（VS Code 复制会话标识的
                 // 键盘思路）：去终端里按 ID 恢复会话时 ⌘⌥S
                 // 直接进剪贴板，不用回侧边栏右键找；还没绑
@@ -1033,6 +1074,21 @@ struct DevRelayApp: App {
                 }
                 .keyboardShortcut("-", modifiers: [.command, .option, .shift])
                 .disabled(store.currentRoleRecentTurnsText == nil)
+                // 复制当前分支附件清单（Slack 文件浏览复制
+                // 清单的键盘思路）：汇报里列这一支发过哪些
+                // 文件时 ⌘⇧\ 直接进剪贴板，不用先开附件一
+                // 览再点复制；菜单里写清几个，一个附件都没
+                // 有时禁用。⌘⇧A 是打开附件一览，⌘⇧\ 是整
+                // 份清单抄走。
+                Button(store.currentRoleAttachmentCount > 0
+                       ? "复制当前分支附件清单（\(store.currentRoleAttachmentCount) 个）"
+                       : "复制当前分支附件清单") {
+                    if let text = store.currentRoleAttachmentsMarkdown {
+                        _ = copyMessageText(text)
+                    }
+                }
+                .keyboardShortcut("\\", modifiers: [.command, .shift])
+                .disabled(store.currentRoleAttachmentsMarkdown == nil)
                 // 复制当前分支草稿（Slack 草稿汇总的键盘
                 // 思路）：写了一半的口令想贴到别的分支或
                 // 文档里接着写时 ⌘⌥⇧G 直接进剪贴板，不用
@@ -1114,6 +1170,21 @@ struct DevRelayApp: App {
                     .keyboardShortcut("/", modifiers: .command)
                 Button("诊断日志…") { store.showDiagnostics = true }
                     .keyboardShortcut("d", modifiers: [.command, .shift])
+                // 复制全部诊断日志（Xcode 控制台复制日志的
+                // 键盘思路）：适配器遇到读不懂的内容、要把
+                // 日志贴进 issue 时 ⌘⌥⇧\ 直接进剪贴板，不
+                // 用先开诊断日志再点复制；菜单里写清几条，
+                // 一条记录都没有时禁用。⌘⇧D 是打开诊断日
+                // 志，⌘⌥⇧\ 是整份抄走。
+                Button(store.diagnosticCount > 0
+                       ? "复制全部诊断日志（\(store.diagnosticCount) 条）"
+                       : "复制全部诊断日志") {
+                    if let text = store.diagnosticsText {
+                        _ = copyMessageText(text)
+                    }
+                }
+                .keyboardShortcut("\\", modifiers: [.command, .option, .shift])
+                .disabled(store.diagnosticsText == nil)
             }
         }
     }
