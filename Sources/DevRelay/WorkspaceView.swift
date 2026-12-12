@@ -333,6 +333,9 @@ struct WorkspaceView: View {
                                 copiedDirectory = copyMessageText(project.directory)
                             }
                             .disabled(project.directory.isEmpty)
+                            // 复制项目名（Finder / VS Code 复制名称的思路）：
+                            // 写周报、建同名目录时不用对着菜单一个字一个字敲。
+                            Button("复制项目名") { _ = copyMessageText(project.name) }
                             // 导出整个项目（Notion 的导出整个工作区思路）：全部支的对话
                             // 写进一个 Markdown 文件，归档留底或发给别人看，不用一个
                             // 分支一个分支导；数据备份是 JSON、只给恢复用。
@@ -1000,6 +1003,9 @@ struct WorkspaceView: View {
             // 复制配置（VS Code 复制设置的思路）：分支设置里能复制，侧边栏
             // 右键里也能直接复制，不用先进设置页；贴到别的项目对照着建分支。
             Button("复制配置") { _ = copyMessageText(RoleConfigText.summary(for: role)) }
+            // 复制分支名（Finder / VS Code 复制名称的思路）：写文档、
+            // 汇报里提这个分支时不用对着侧边栏一个字一个字敲。
+            Button("复制分支名") { _ = copyMessageText(role.name) }
             // 导出对话（Slack / ChatGPT 导出对话的思路）：对话头导出菜单
             // 只能导当前打开的分支，想导别的分支得先切过去；侧边栏右键
             // 直接导这一支的 Markdown，和对话头导出同一份内容。

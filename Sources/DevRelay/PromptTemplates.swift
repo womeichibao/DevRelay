@@ -87,4 +87,42 @@ enum PromptTemplates {
         next.swapAt(from, to)
         return next
     }
+
+    /// 导出文件里的一条模板：只写标题和正文，不带 id——换台机器
+    /// 导入时 id 本来就要重新生成，带过去只会和已有模板撞。
+    struct ExportedTemplate: Codable, Equatable, Sendable {
+        var title: String
+        var body: String
+    }
+
+    /// 把模板导出成 JSON（Raycast Snippets 导出的思路）：模板攒了
+    /// 一堆，换电脑、重装或发给同事时以前只能一条一条抄。只导
+    /// 标题正文都有效的，首尾空白裁掉，和存盘口径一致；一条都
+    /// 没有时导出来是空数组。纯函数，方便测试。
+    static func exportedData(_ templates: [PromptTemplate]) throws -> Data {
+        let exported = templates
+            .filter { isValid(title: $0.title, body: $0.body) }
+            .map { ExportedTemplate(title: $0.title.trimmed, body: $0.body.trimmed) }
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        return try encoder.encode(exported)
+    }
+
+    /// 从导出的 JSON 导入模板并合并（Raycast Snippets 导入的思路）：
+    /// 新模板追加在现有后面、顺序按文件里的来，每条生成新 id；
+    /// 正文和已有（或同批先导入的）重复的跳过，免得导两次攒出
+    /// 两份一样的；标题或正文为空的行跳过。文件读不懂（不是
+    /// 模板数组）时返回 nil，调用方写明导入失败，不动现有模板。
+    static func imported(from data: Data,
+                         into existing: [PromptTemplate]) -> [PromptTemplate]? {
+        guard let decoded = try? JSONDecoder().decode([ExportedTemplate].self, from: data)
+        else { return nil }
+        var next = existing
+        for item in decoded where isValid(title: item.title, body: item.body) {
+            guard !alreadySaved(body: item.body, in: next) else { continue }
+            next.append(PromptTemplate(title: item.title.trimmed,
+                                       body: item.body.trimmed))
+        }
+        return next
+    }
 }

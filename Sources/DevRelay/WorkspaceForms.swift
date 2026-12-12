@@ -1606,6 +1606,8 @@ struct TemplatesSheet: View {
 
     @Environment(\.dismiss) private var dismiss
     @State private var templates: [PromptTemplate]
+    // 导入结果：新加了几条、文件读不懂，都写一句话，不静默失败。
+    @State private var importResult: String?
 
     init(store: RelayStore) {
         self.store = store
@@ -1616,6 +1618,28 @@ struct TemplatesSheet: View {
         DialogFrame(title: "口令模板", symbol: "text.badge.plus", width: 560) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
+                    // 导出 / 导入（Raycast Snippets 导入导出的思路）：
+                    // 模板攒了一堆，换电脑或发给同事时整份带走，
+                    // 不用一条一条抄；导入合并进当前列表，重复正文
+                    // 跳过，点“完成”才存盘，和改模板同一条路。
+                    HStack(spacing: 8) {
+                        Button("导出模板…") { exportTemplates() }
+                            .relayAction()
+                            .disabled(!templates.contains {
+                                PromptTemplates.isValid(title: $0.title, body: $0.body)
+                            })
+                            .help("把模板导出成 JSON 文件")
+                        Button("导入模板…") { importTemplates() }
+                            .relayAction()
+                            .help("从导出的 JSON 文件合并模板进来")
+                        if let importResult {
+                            Text(importResult)
+                                .font(.system(size: 11))
+                                .foregroundStyle(RelayPalette.muted)
+                                .lineLimit(1)
+                        }
+                        Spacer()
+                    }
                     if templates.isEmpty {
                         Text("还没有模板。点“添加模板”，把每天反复敲的口令存下来，输入框点一下就填进去。")
                             .font(.system(size: 13))
@@ -1701,6 +1725,45 @@ struct TemplatesSheet: View {
             .relayAction(prominent: true)
             .keyboardShortcut(.defaultAction)
         }
+    }
+
+    /// 导出模板：导的是当前列表里有效的几条（还没点“完成”的改动
+    /// 也算），写成 JSON 文件；失败写进结果行，不静默。
+    private func exportTemplates() {
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = ConversationExport.filename(
+            base: "口令模板", fileExtension: "json")
+        panel.allowedContentTypes = [.json]
+        panel.canCreateDirectories = true
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            try PromptTemplates.exportedData(templates)
+                .write(to: url, options: .atomic)
+            importResult = nil
+        } catch {
+            importResult = "导出失败：\(error.localizedDescription)"
+        }
+    }
+
+    /// 导入模板：合并进当前列表（重复正文跳过），点“完成”才存盘；
+    /// 文件读不懂时写明失败，现有模板不动。
+    private func importTemplates() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.json]
+        panel.allowsMultipleSelection = false
+        panel.canChooseDirectories = false
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        guard let data = try? Data(contentsOf: url),
+              let merged = PromptTemplates.imported(from: data, into: templates)
+        else {
+            importResult = "导入失败：这个文件不是模板导出文件。"
+            return
+        }
+        let added = merged.count - templates.count
+        templates = merged
+        importResult = added > 0
+            ? "已导入 \(added) 条，点“完成”保存。"
+            : "没有新模板，文件里的都已经有了。"
     }
 }
 
@@ -2303,6 +2366,9 @@ struct GlobalSearchSheet: View {
     // 消息按发送者筛：同句话自己发过、AI 也回过时只看一边的；
     // 只筛消息区，偏好记下来，下次打开接着上次的口径。
     @State private var speaker: MessageSpeaker
+    // 只看收藏的消息：收藏攒的是要点，搜词时只想看当时标过的
+    // 那几条；只筛消息区，偏好记下来，和发送者同一条线。
+    @State private var starredOnly: Bool
     @Environment(\.dismiss) private var dismiss
     // 键盘选中的行：上下键在全部结果之间移动，回车打开当前行；
     // 查询或排序变了就回到第一行，旧下标别指到不存在的行。
@@ -2321,13 +2387,14 @@ struct GlobalSearchSheet: View {
         _options = State(initialValue: preferences.options)
         _currentProjectOnly = State(initialValue: preferences.currentProjectOnly)
         _speaker = State(initialValue: preferences.speaker)
+        _starredOnly = State(initialValue: preferences.starredOnly)
     }
 
     private func savePreferences() {
         GlobalSearchPreferences(sort: sort, kind: kind,
                                 timeRange: timeRange, options: options,
                                 currentProjectOnly: currentProjectOnly,
-                                speaker: speaker).save()
+                                speaker: speaker, starredOnly: starredOnly).save()
     }
 
     /// 实际搜的项目：只搜当前项目开着且有当前项目时就那一个，
@@ -2353,9 +2420,11 @@ struct GlobalSearchSheet: View {
     private var allHits: [GlobalSearch.Hit] {
         GlobalSearch.filtered(
             GlobalSearch.filtered(
-                GlobalSearch.sorted(GlobalSearch.search(in: scopedProjects, query: query, options: options), by: sort),
-                range: timeRange),
-            speaker: speaker)
+                GlobalSearch.filtered(
+                    GlobalSearch.sorted(GlobalSearch.search(in: scopedProjects, query: query, options: options), by: sort),
+                    range: timeRange),
+                speaker: speaker),
+            starredOnly: starredOnly)
     }
 
     private var allCardHits: [GlobalSearch.CardHit] {
@@ -2497,6 +2566,25 @@ struct GlobalSearchSheet: View {
                             .foregroundStyle(RelayPalette.muted)
                             .lineLimit(1)
                         Spacer()
+                        // 只看收藏：收藏攒的是要点，搜词时只想看当时
+                        // 标过的那几条；只筛消息区，和发送者同一口径，
+                        // 开关状态写在药丸上，忘了上次开过也看得出来。
+                        Button { starredOnly.toggle() } label: {
+                            HStack(spacing: 3) {
+                                Image(systemName: starredOnly ? "star.fill" : "star")
+                                    .font(.system(size: 9, weight: .semibold))
+                                Text("只看收藏")
+                            }
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(starredOnly ? RelayPalette.paper : RelayPalette.muted)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3)
+                            .background(starredOnly ? RelayPalette.ink : Color.clear, in: Capsule())
+                            .overlay { Capsule().strokeBorder(RelayPalette.line).allowsHitTesting(false) }
+                        }
+                        .buttonStyle(.plain)
+                        .help("消息结果只看收藏过的")
+                        .accessibilityLabel("只看收藏的消息")
                     }
                 }
                 if query.trimmed.isEmpty {
@@ -3043,6 +3131,7 @@ struct GlobalSearchSheet: View {
             .onChange(of: options) { _, _ in selectedIndex = 0; savePreferences() }
             .onChange(of: currentProjectOnly) { _, _ in selectedIndex = 0; savePreferences() }
             .onChange(of: speaker) { _, _ in selectedIndex = 0; savePreferences() }
+            .onChange(of: starredOnly) { _, _ in selectedIndex = 0; savePreferences() }
             // 键盘导航（⌘K 快速切换同款）：搜索框获焦时上下键在结果之间
             // 移动，回车打开当前行；没结果时不拦截，免得挡住别的按键。
             // 还没敲字、列着最近搜索时同一套键在最近搜索之间移动，
@@ -3540,6 +3629,9 @@ struct StarredOverviewSheet: View {
     // 路）：收藏攒多了上下键移动、回车跳到那条消息，不用鼠标一条
     // 一条点；和待处理总览、全局搜索同一条线。
     @State private var selectedIndex = 0
+    // 复制当前筛选后的“已复制”提示：和复制口令同一口径，
+    // 点一下就变，免得不知道复制上没有。
+    @State private var copiedStarred = false
 
     private var groups: [StarredOverview.Group] {
         StarredOverview.groups(projects: store.data.projects, query: query, sender: sender,
@@ -3859,6 +3951,18 @@ struct StarredOverviewSheet: View {
                 }
             }
         } actions: {
+            // 复制收藏（和导出同一份 Markdown）：贴进复盘只要剪贴板
+            // 就够，不用先走保存面板存成文件再打开抄；复制的就是
+            // 现在筛出来的这几条，没有收藏时不给入口。
+            Button(copiedStarred ? "已复制" : "复制为 Markdown") {
+                NSPasteboard.general.clearContents()
+                copiedStarred = NSPasteboard.general.setString(
+                    StarredOverview.markdown(groups: groups, projects: store.data.projects),
+                    forType: .string)
+            }
+            .relayAction()
+            .disabled(groups.isEmpty)
+            .help("把现在列出来的收藏复制成 Markdown")
             // 导出收藏（Slack Saved Items 导出 / Notion 把要点带走的思路）：
             // 星标攒的是要点，整份贴进复盘或文档时不用一条一条跳过去抄；
             // 导的就是现在筛出来的这几条，没有收藏时不给入口。

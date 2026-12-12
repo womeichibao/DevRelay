@@ -102,6 +102,7 @@ struct WorkflowTests {
         try tests.promptTemplateSavedFromSentMessage()
         try tests.promptTemplateDuplicateInsertsCopyAfterOriginal()
         try tests.promptTemplatesMovedReorders()
+        try tests.promptTemplatesExportImportMerges()
         try tests.acceptanceChecklistParsesAndToggles()
         try tests.acceptanceChecklistProgressIsRatio()
         try tests.acceptanceChecklistUncheckedTextListsOnlyUnchecked()
@@ -238,6 +239,7 @@ struct WorkflowTests {
         try await tests.clearFinishedCardsKeepsAwaitingAndSent()
         try tests.quickSwitchFiltersByNote()
         try tests.quickSwitchFiltersByProjectNote()
+        try tests.quickSwitchFiltersUnreadOnly()
         try await tests.duplicateCardCopiesTaskAsPending()
         try tests.sendKeyPreferencePersists()
         try tests.cardGroupingSortsOldestAndNewestFirst()
@@ -303,12 +305,13 @@ struct WorkflowTests {
         try tests.globalSearchSortsNewestFirst()
         try tests.globalSearchTimeRangeFiltersHits()
         try tests.globalSearchFiltersMessagesBySender()
+        try tests.globalSearchFiltersStarredOnly()
         try tests.globalSearchMarkdownExportsShownResults()
         try tests.appearancePreferenceMapsAndPersists()
         try tests.sidebarWidthClampsAndPersists()
         try tests.handoffPaneWidthClampsAndPersists()
         try tests.claudeSessionsCarryLastActive()
-        print("工作流、模型、项目设置、附件与 Markdown 372 项检查通过。")
+        print("工作流、模型、项目设置、附件与 Markdown 398 项检查通过。")
     }
 
     func routesApprovedTaskAndResult() async throws {
@@ -2642,6 +2645,43 @@ struct WorkflowTests {
         try check(toFront.map(\.title) == ["总结", "复查", "派单"])
         try check(toFront.first?.id == third.id)
         try check(toFront.first?.body == "总结进展")
+    }
+
+    func promptTemplatesExportImportMerges() throws {
+        // 模板导出再导入：只导标题正文都有效的、首尾空白裁掉；
+        // 导入追加在现有后面、正文重复（和已有或同批）的跳过、
+        // 空行跳过、每条新 id；文件读不懂返回 nil 不动现有。
+        let existing = [PromptTemplate(title: "复查", body: "按验收条件复查")]
+        let exported = try PromptTemplates.exportedData([
+            PromptTemplate(title: " 派单 ", body: " 开始下一阶段 "),
+            PromptTemplate(title: "", body: "没标题不导"),
+            PromptTemplate(title: "复查副本", body: "按验收条件复查"),
+            PromptTemplate(title: "总结", body: "总结进展"),
+            PromptTemplate(title: "总结二", body: "总结进展"),
+        ])
+        let merged = try require(PromptTemplates.imported(from: exported, into: existing))
+        try check(merged.map(\.title) == ["复查", "派单", "总结"])
+        try check(merged.map(\.body) == ["按验收条件复查", "开始下一阶段", "总结进展"])
+        try check(merged.first?.id == existing.first?.id)
+        try check(Set(merged.map(\.id)).count == merged.count)
+        // 同一份文件再导一次：正文都已经有了，一条不加。
+        let again = try require(PromptTemplates.imported(from: exported, into: merged))
+        try check(again.map(\.title) == ["复查", "派单", "总结"])
+        // 手写的 JSON 也能导：空标题、空正文的行跳过。
+        let handwritten = Data("""
+            [{"title":"交接","body":"把结果交接回去"},
+             {"title":"","body":"没标题"},
+             {"title":"空正文","body":"  "}]
+            """.utf8)
+        let withHandwritten = try require(
+            PromptTemplates.imported(from: handwritten, into: merged))
+        try check(withHandwritten.map(\.title) == ["复查", "派单", "总结", "交接"])
+        try check(PromptTemplates.imported(from: Data("不是 JSON".utf8), into: merged) == nil)
+        try check(PromptTemplates.imported(from: Data("{}".utf8), into: merged) == nil)
+        // 没有有效模板时导出来是空数组，导入后原样。
+        let empty = try PromptTemplates.exportedData(
+            [PromptTemplate(title: "", body: "")])
+        try check(PromptTemplates.imported(from: empty, into: existing)?.count == 1)
     }
 
     func acceptanceChecklistParsesAndToggles() throws {
@@ -5702,6 +5742,31 @@ struct WorkflowTests {
         try check(QuickSwitch.filter(items, query: "开发").count == 2)
     }
 
+    func quickSwitchFiltersUnreadOnly() throws {
+        // ⌘K 只看未读：只留有未读的分支，项目分组顺序不变；
+        // 和查询叠加时两边都算数，关着时和以前一样全列。
+        let projectA = UUID()
+        let projectB = UUID()
+        let items = [
+            QuickSwitchItem(id: UUID(), name: "开发", project: "甲项目", projectID: projectA,
+                            model: "gpt-5", pending: 0, archived: false, unread: 2),
+            QuickSwitchItem(id: UUID(), name: "测试", project: "甲项目", projectID: projectA,
+                            model: "claude", pending: 0, archived: false, unread: 0),
+            QuickSwitchItem(id: UUID(), name: "开发", project: "乙项目", projectID: projectB,
+                            model: "gpt-5", pending: 0, archived: false, unread: 1),
+            QuickSwitchItem(id: UUID(), name: "主业务", project: "乙项目", projectID: projectB,
+                            model: "gpt-5", pending: 0, archived: true, unread: 3),
+        ]
+        try check(QuickSwitch.filter(items, query: "").count == 4)
+        let unread = QuickSwitch.filter(items, query: "", unreadOnly: true)
+        try check(unread.map(\.project) == ["甲项目", "乙项目", "乙项目"])
+        try check(unread.map(\.name) == ["开发", "开发", "主业务"])
+        try check(unread.allSatisfy { $0.unread > 0 })
+        try check(QuickSwitch.filter(items, query: "测试", unreadOnly: true).isEmpty)
+        try check(QuickSwitch.filter(items, query: "开发", unreadOnly: true).count == 2)
+        try check(QuickSwitch.filter(items, query: "测试").map(\.name) == ["测试"])
+    }
+
     func duplicateCardCopiesTaskAsPending() async throws {
         // 复制一张任务卡：副本是新的待确认卡，口令、验收、备注照搬，
         // 验收勾选清零，原卡不动；回传卡不复制，绑着原任务关联会串账。
@@ -6507,6 +6572,41 @@ struct WorkflowTests {
         let partial = GlobalSearchPreferences.decode("newestFirst|cards|last7Days|1|1|1|不认识")
         try check(partial.sort == .newestFirst)
         try check(partial.speaker == .all)
+    }
+
+    func globalSearchFiltersStarredOnly() throws {
+        // 全局搜索只看收藏：搜词时只留当时标过的消息，顺序不变；
+        // 关着时原样返回，和发送者筛选叠加时两边都算数。
+        let roleID = UUID()
+        let projectID = UUID()
+        func hit(_ message: RelayMessage) -> GlobalSearch.Hit {
+            GlobalSearch.Hit(roleID: roleID, roleName: "开发",
+                             projectID: projectID, projectName: "示例", message: message)
+        }
+        let hits = [
+            hit(RelayMessage(isUser: true, text: "登录口径我定的", starred: true)),
+            hit(RelayMessage(isUser: false, text: "登录 AI 回的")),
+            hit(RelayMessage(isUser: false, text: "登录结论收藏了", starred: true)),
+            hit(RelayMessage(isUser: true, text: "登录我又发的")),
+        ]
+        try check(GlobalSearch.filtered(hits, starredOnly: false).count == 4)
+        try check(GlobalSearch.filtered(hits, starredOnly: true).map(\.message.text)
+                  == ["登录口径我定的", "登录结论收藏了"])
+        try check(GlobalSearch.filtered(
+            GlobalSearch.filtered(hits, speaker: .assistant), starredOnly: true)
+            .map(\.message.text) == ["登录结论收藏了"])
+        try check(GlobalSearch.filtered(
+            GlobalSearch.filtered(hits, speaker: .handoff), starredOnly: true).isEmpty)
+        // 只看收藏跟着筛选偏好一起存：新存的八段读回来还是原样，
+        // 旧版本存的七段照读、只看收藏回退关着，发送者照旧读得懂。
+        let custom = GlobalSearchPreferences(speaker: .assistant, starredOnly: true)
+        try check(GlobalSearchPreferences.decode(custom.encoded) == custom)
+        let legacy = GlobalSearchPreferences.decode("newestFirst|cards|last7Days|1|1|1|assistant")
+        try check(legacy.speaker == .assistant)
+        try check(legacy.starredOnly == false)
+        let partial = GlobalSearchPreferences.decode("newestFirst|cards|last7Days|1|1|1|assistant|乱写")
+        try check(partial.speaker == .assistant)
+        try check(partial.starredOnly == false)
     }
 
     func globalSearchMarkdownExportsShownResults() throws {

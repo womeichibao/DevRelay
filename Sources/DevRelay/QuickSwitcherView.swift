@@ -8,6 +8,9 @@ struct QuickSwitcherSheet: View {
     let store: RelayStore
     @State private var query = ""
     @State private var selection: UUID?
+    // 只看未读：好几个分支都有新消息时只列有未读的，一个一个清
+    // 过去；临时口径，关掉面板再打开回到全部，和 ⌘⇧U 同一条线。
+    @State private var unreadOnly = false
     // 各分支没发出去的草稿：行里标出来，跳过去之前就知道哪句还留着
     // 半截，和侧边栏分支行的草稿标记同一条线。打开面板时读一次。
     @State private var drafts: [UUID: String] = ComposerDrafts.load()
@@ -31,13 +34,17 @@ struct QuickSwitcherSheet: View {
         }
     }
 
-    private var filtered: [QuickSwitchItem] { QuickSwitch.filter(items, query: query) }
+    private var filtered: [QuickSwitchItem] {
+        QuickSwitch.filter(items, query: query, unreadOnly: unreadOnly)
+    }
 
     /// 最近用过的分支（Raycast / Linear 的最近使用思路）：没敲字时放面板顶部，
-    /// 刚点过的直接点一下就跳过去，不用再敲字找。
+    /// 刚点过的直接点一下就跳过去，不用再敲字找。只看未读开着时
+    /// 最近里也只留有未读的，和下面的列表同一口径。
     private var recent: [QuickSwitchItem] {
         guard query.trimmed.isEmpty else { return [] }
-        return RecentRoles.recentItems(items, ids: recentIDs)
+        let recents = RecentRoles.recentItems(items, ids: recentIDs)
+        return unreadOnly ? recents.filter { $0.unread > 0 } : recents
     }
 
     var body: some View {
@@ -89,7 +96,7 @@ struct QuickSwitcherSheet: View {
                 Divider()
             }
             if filtered.isEmpty {
-                Text("没有匹配的分支")
+                Text(unreadOnly && query.trimmed.isEmpty ? "没有未读的分支" : "没有匹配的分支")
                     .font(.system(size: 13))
                     .foregroundStyle(RelayPalette.muted)
                     .frame(maxWidth: .infinity, alignment: .center)
@@ -121,12 +128,30 @@ struct QuickSwitcherSheet: View {
                     .font(.system(size: 11))
                     .foregroundStyle(RelayPalette.muted)
                 Spacer()
+                // 只看未读（Slack 未读汇总的思路）：好几个分支都有
+                // 新消息时只列有未读的，一个一个清过去；开关状态
+                // 写在药丸上，忘了开过也看得出来。
+                Button { unreadOnly.toggle() } label: {
+                    Text("只看未读")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(unreadOnly ? RelayPalette.paper : RelayPalette.muted)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(unreadOnly ? RelayPalette.ink : Color.clear, in: Capsule())
+                        .overlay { Capsule().strokeBorder(RelayPalette.line).allowsHitTesting(false) }
+                }
+                .buttonStyle(.plain)
+                .help("只列有未读消息的分支")
+                .accessibilityLabel("只看未读的分支")
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 8)
         }
         .frame(width: 460)
         .onAppear { selection = filtered.first?.id }
+        // 筛选一变选中回到第一行，旧选中别指到筛掉的行。
+        .onChange(of: unreadOnly) { _, _ in selection = filtered.first?.id }
+        .onChange(of: query) { _, _ in selection = filtered.first?.id }
         .onKeyPress(phases: .down) { press in
             guard !filtered.isEmpty else { return .ignored }
             switch press.key {
