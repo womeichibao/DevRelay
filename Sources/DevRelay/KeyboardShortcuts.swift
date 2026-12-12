@@ -51,4 +51,12 @@ enum KeyboardShortcuts {
             $0.keys.lowercased().contains(needle) || $0.action.lowercased().contains(needle)
         }
     }
+
+    /// 整份快捷键表写成纯文本（Raycast 命令面板复制清单的思路）：
+    /// 贴进笔记或发给同事时不用对着一览一条一条抄；筛着的时候只复制
+    /// 筛出来的这几条，和屏幕上看到的一致。
+    static func text(items: [KeyboardShortcutItem]) -> String {
+        (["DevRelay 快捷键一览"] + items.map { "\($0.keys) — \($0.action)" })
+            .joined(separator: "\n")
+    }
 }
