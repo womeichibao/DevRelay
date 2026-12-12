@@ -8513,7 +8513,7 @@ struct WorkflowTests {
         try check(KeyboardShortcuts.filter(query: "").count == KeyboardShortcuts.all.count)
         try check(KeyboardShortcuts.filter(query: "  ").count == KeyboardShortcuts.all.count)
         try check(KeyboardShortcuts.filter(query: "停止").map(\.keys) == ["⌘.", "⌘⌥."])
-        try check(KeyboardShortcuts.filter(query: "⌘K").map(\.id) == ["switcher"])
+        try check(KeyboardShortcuts.filter(query: "⌘K").map(\.id) == ["switcher", "copy-role-overdue-pending"])
         try check(KeyboardShortcuts.filter(query: "esc").map(\.id) == ["escape"])
         try check(KeyboardShortcuts.filter(query: "搜索").contains { $0.id == "search" })
         try check(KeyboardShortcuts.filter(query: "没有这个键xyz").isEmpty)
