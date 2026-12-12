@@ -33,7 +33,7 @@ struct WorkspaceView: View {
     @State private var roleQuery = ""
     // 各分支输入框的草稿：切分支不丢字，回来继续写；清空发送后对应草稿也清空。
     @State private var composerDrafts: [UUID: String] = [:]
-    // 侧边栏右键删除分支前的二次确认：删了就没了，点下去先弹确认框。
+    // 删除分支前的二次确认（侧边栏右键或 ⌘⇧⌫）：删了就没了，先弹确认框。
     @State private var confirmDeleteRole: UUID?
     // 复制工作目录路径后的“已复制”提示：两秒后恢复，避免一直停在已复制上。
     @State private var copiedDirectory = false
@@ -137,6 +137,29 @@ struct WorkspaceView: View {
             nudgeIfTurnFinished(oldCount: old.count, newCount: new.count,
                                 finishedIDs: TurnNotification.finishedIDs(old: old, new: new),
                                 outcome: .failed, errors: new)
+        }
+        // ⌘⇧⌫ 删除当前分支：菜单经 store 发请求，这里把
+        // 当前分支记下来弹确认框，和侧边栏右键“删除
+        // 分支…”同一张确认框；确认框挂在工作台层，侧边栏
+        // 藏着时也能弹。确认后才删，不直接删。
+        .onChange(of: store.deleteCurrentRoleRequest) { _, _ in
+            if let role = store.role { confirmDeleteRole = role.id }
+        }
+        .confirmationDialog("删除这个对话分支？", isPresented: Binding(
+            get: { confirmDeleteRole != nil },
+            set: { if !$0 { confirmDeleteRole = nil } }
+        )) {
+            Button("删除分支", role: .destructive) {
+                if let id = confirmDeleteRole { _ = store.deleteRole(id) }
+                confirmDeleteRole = nil
+            }
+            Button("取消", role: .cancel) { confirmDeleteRole = nil }
+        } message: {
+            if let id = confirmDeleteRole, let role = store.project?.role(id) {
+                Text("会删除「\(role.name)」的全部消息（共 \(role.messages.count) 条），并撤销它名下未完成的交接。已送达/已回传的记录会保留。")
+            } else {
+                Text("会删除这个分支的全部消息，并撤销它名下未完成的交接。")
+            }
         }
     }
 
@@ -636,22 +659,6 @@ struct WorkspaceView: View {
         .padding(.vertical, 20)
         .frame(maxHeight: .infinity, alignment: .topLeading)
         .background(RelayPalette.sidebar)
-        .confirmationDialog("删除这个对话分支？", isPresented: Binding(
-            get: { confirmDeleteRole != nil },
-            set: { if !$0 { confirmDeleteRole = nil } }
-        )) {
-            Button("删除分支", role: .destructive) {
-                if let id = confirmDeleteRole { _ = store.deleteRole(id) }
-                confirmDeleteRole = nil
-            }
-            Button("取消", role: .cancel) { confirmDeleteRole = nil }
-        } message: {
-            if let id = confirmDeleteRole, let role = store.project?.role(id) {
-                Text("会删除「\(role.name)」的全部消息（共 \(role.messages.count) 条），并撤销它名下未完成的交接。已送达/已回传的记录会保留。")
-            } else {
-                Text("会删除这个分支的全部消息，并撤销它名下未完成的交接。")
-            }
-        }
         .task(id: copiedDirectory) {
             guard copiedDirectory, (try? await Task.sleep(for: .seconds(2))) != nil, !Task.isCancelled else { return }
             copiedDirectory = false
@@ -1908,6 +1915,16 @@ private struct ConversationView: View {
                     // 面板（PDF 档），和对话头导出菜单同一份内容。
                     .onChange(of: store.exportConversationPDFRequest) { _, _ in
                         exportConversation(format: .pdf)
+                    }
+                    // ⌘⇧W 导出当前对话为 HTML：走现成的导出保存
+                    // 面板（HTML 档），和对话头导出菜单同一份内容。
+                    .onChange(of: store.exportConversationHTMLRequest) { _, _ in
+                        exportConversation(format: .html)
+                    }
+                    // ⌘⇧V 导出当前对话为纯文本：走现成的导出保存
+                    // 面板（纯文本档），和对话头导出菜单同一份内容。
+                    .onChange(of: store.exportConversationPlainTextRequest) { _, _ in
+                        exportConversation(format: .plainText)
                     }
                     // ⌘⇧O 导出全部交接记录：走现成的交接
                     // 导出保存面板，和交接面板“导出全部交接

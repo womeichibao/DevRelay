@@ -274,6 +274,40 @@ final class RelayStore {
         exportConversationPDFRequest += 1
         return true
     }
+    /// 导出当前对话为 HTML 的请求次数（只记内存）：由应用
+    /// “对话”菜单的 ⌘⇧W 控制，对话视图看到次数变了就走
+    /// 现成的导出保存面板（HTML 档），不用摸到对话头的
+    /// 导出菜单再选格式。
+    var exportConversationHTMLRequest = 0
+
+    /// 请求导出当前对话为 HTML（Notion / ChatGPT 导出网页
+    /// 版的键盘入口）：整份对话要发给没装 DevRelay 的人
+    /// 浏览器双击就能看时 ⌘⇧W 直接弹保存面板；没选分支
+    /// 时什么都不做、返回 false。⌘⇧X 是导出 Markdown，
+    /// ⌘⇧W 是网页版 HTML。
+    @discardableResult
+    func requestExportConversationHTML() -> Bool {
+        guard selectedRoleID != nil else { return false }
+        exportConversationHTMLRequest += 1
+        return true
+    }
+    /// 导出当前对话为纯文本的请求次数（只记内存）：由应用
+    /// “对话”菜单的 ⌘⇧V 控制，对话视图看到次数变了就走
+    /// 现成的导出保存面板（纯文本档），不用摸到对话头的
+    /// 导出菜单再选格式。
+    var exportConversationPlainTextRequest = 0
+
+    /// 请求导出当前对话为纯文本（Slack / Telegram 导出聊天
+    /// 记录的键盘入口）：整份对话要贴进工单、邮件这类不
+    /// 认 Markdown 的地方时 ⌘⇧V 直接弹保存面板；没选
+    /// 分支时什么都不做、返回 false。⌘⇧X 是导出
+    /// Markdown，⌘⇧V 是去掉标记的纯文本。
+    @discardableResult
+    func requestExportConversationPlainText() -> Bool {
+        guard selectedRoleID != nil else { return false }
+        exportConversationPlainTextRequest += 1
+        return true
+    }
     /// 当前项目交接卡总数（Linear / GitHub 导出的键盘
     /// 入口）：菜单里写清几张，一张都没有时导出项禁用，
     /// 不用打开交接面板数。
@@ -315,6 +349,34 @@ final class RelayStore {
     func requestClearCurrentConversation() -> Bool {
         guard canClearCurrentConversation else { return false }
         clearCurrentConversationRequest += 1
+        return true
+    }
+    /// 当前分支能不能删除：没选分支、当前是主业务、正在
+    /// 执行、或有交接正在发送中时菜单项禁用，和侧边栏
+    /// 右键、分支设置里“删除分支”同一口径（deleteRole
+    /// 本来就拦这几样）。菜单里写清几条消息。
+    var canDeleteCurrentRole: Bool {
+        guard let project, let role, role.kind != .business,
+              !isRunning(role.id) else { return false }
+        return !project.cards.contains {
+            ($0.source == role.id || $0.target == role.id) && $0.status == .sending
+        }
+    }
+    /// 删除当前分支的请求次数（只记内存）：由应用“对话”
+    /// 菜单的 ⌘⇧⌫ 控制，工作台看到次数变了就弹确认框
+    /// （写清条数），确认后才删，不直接删。
+    var deleteCurrentRoleRequest = 0
+
+    /// 请求删除当前分支（Slack / Linear 删除频道的键盘
+    /// 入口）：子需求讨论完、临时分支用完了 ⌘⇧⌫ 直接
+    /// 弹确认框，不用回侧边栏右键找、也不用先进分支
+    /// 设置；不能删时什么都不做、返回 false。⌘⌥⇧⌫
+    /// 是移除草稿附件，少按一个 ⌥ 是删整个分支，所以
+    /// 一定先弹确认框。
+    @discardableResult
+    func requestDeleteCurrentRole() -> Bool {
+        guard canDeleteCurrentRole else { return false }
+        deleteCurrentRoleRequest += 1
         return true
     }
     /// 引用最后一条 AI 回复的请求次数（只记内存）：由应用“对话”
