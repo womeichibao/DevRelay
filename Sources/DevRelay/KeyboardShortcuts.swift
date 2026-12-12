@@ -203,10 +203,15 @@ enum KeyboardShortcuts {
         KeyboardShortcutItem(id: "copy-role-handoff-records", keys: "⌃⌘C", action: "复制当前分支交接记录"),
         KeyboardShortcutItem(id: "export-role-handoff-records", keys: "⌃⌘⇧C", action: "导出当前分支交接记录为 Markdown 文件"),
         KeyboardShortcutItem(id: "review-next-overdue-card", keys: "⌃⌘I", action: "审下一张超期待确认卡"),
+        KeyboardShortcutItem(id: "review-project-overdue-card", keys: "⌃⌘⇧I", action: "审本项目下一张超期待确认卡"),
         KeyboardShortcutItem(id: "copy-all-overdue-pending", keys: "⌃⌘M", action: "复制全部超期待确认清单"),
         KeyboardShortcutItem(id: "export-all-overdue-pending", keys: "⌃⌘⇧M", action: "导出全部超期待确认清单为 Markdown 文件"),
         KeyboardShortcutItem(id: "copy-project-overdue-pending", keys: "⌃⌘N", action: "复制当前项目超期待确认清单"),
         KeyboardShortcutItem(id: "export-project-overdue-pending", keys: "⌃⌘⇧N", action: "导出当前项目超期待确认清单为 Markdown 文件"),
+        KeyboardShortcutItem(id: "copy-role-overdue-pending", keys: "⌃⌘K", action: "复制当前分支超期待确认清单"),
+        KeyboardShortcutItem(id: "export-role-overdue-pending", keys: "⌃⌘⇧K", action: "导出当前分支超期待确认清单为 Markdown 文件"),
+        KeyboardShortcutItem(id: "copy-all-unchecked-acceptance", keys: "⌃⌘V", action: "复制全部验收未完成清单"),
+        KeyboardShortcutItem(id: "export-all-unchecked-acceptance", keys: "⌃⌘⇧V", action: "导出全部验收未完成清单为 Markdown 文件"),
     ]
 
     /// 按按键或动作筛（Raycast 命令面板的搜索思路）：快捷键攒到二十多条，
