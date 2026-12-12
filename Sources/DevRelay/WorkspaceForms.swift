@@ -2459,7 +2459,7 @@ struct GlobalSearchSheet: View {
                         .font(.system(size: 11, weight: .medium))
                         .foregroundStyle(RelayPalette.muted)
                         .accessibilityHidden(true)
-                    TextField("在全部对话分支、交接卡、附件、分支备注和项目名里搜索…", text: $query)
+                    TextField("在全部对话分支、交接卡、附件、分支备注、项目名和项目备注里搜索…", text: $query)
                         .textFieldStyle(.plain)
                         .font(.system(size: 13))
                         .onSubmit { recordRecentSearch() }
@@ -2847,6 +2847,14 @@ struct GlobalSearchSheet: View {
                                             _ = copyMessageText(RelayProtocol.delivery(
                                                 hit.card, project: project,
                                                 nickname: hit.targetName))
+                                        }
+                                        // 复制整张卡：标题、状态、路由、口令、验收
+                                        // 一起进剪贴板，贴到别处核对不用点开详情
+                                        // 再抄，和卡片详情同一条线。
+                                        Button("复制整张卡") {
+                                            _ = copyMessageText(CardExport.cardMarkdown(
+                                                card: hit.card, sourceName: hit.sourceName,
+                                                targetName: hit.targetName))
                                         }
                                     }
                                 }
@@ -3416,6 +3424,15 @@ struct PendingOverviewSheet: View {
                                                     _ = copyMessageText(RelayProtocol.delivery(
                                                         card, project: group.project,
                                                         nickname: group.project.role(card.target)?.name ?? "接收分支"))
+                                                }
+                                                // 复制整张卡：标题、状态、路由、口令、验收
+                                                // 一起进剪贴板，贴周报或核对时不用点开
+                                                // 详情再抄，和卡片详情同一条线。
+                                                Button("复制整张卡") {
+                                                    _ = copyMessageText(CardExport.cardMarkdown(
+                                                        card: card,
+                                                        sourceName: group.project.role(card.source)?.name ?? "来源分支",
+                                                        targetName: group.project.role(card.target)?.name ?? "接收分支"))
                                                 }
                                             }
                                     }

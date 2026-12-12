@@ -73,19 +73,25 @@ enum TurnNotification {
         new.keys.filter { old[$0] == nil }.sorted { $0.uuidString < $1.uuidString }
     }
 
-    /// 通知标题和正文：成功只写分支和“已完成一轮”，失败写分支和原因首行；
-    /// 原因太长截到 80 字，不把整段报错贴进横幅；没原因时写一句兜底。
-    /// 标题带上项目名（Slack 通知带频道上下文的思路）：每个项目都有
-    /// “开发”“测试”分支，只写分支名分不清是哪个项目跑完了；项目名
-    /// 为空时退回只写分支名，不编造。
+    /// 通知标题和正文：成功写分支和“已完成一轮”，正文带回复首行
+    /// 摘要（Slack 通知带消息预览的思路）：横幅只写“点击查看回复”
+    /// 还得点进去才知道跑出了什么，首行写在正文里扫一眼就够决定
+    /// 要不要马上看；摘要取回复第一行非空行，去掉 Markdown 标题、
+    /// 列表、引用标记，太长截到 80 字；没摘要时退回“点击查看回复”。
+    /// 失败写分支和原因首行；原因太长截到 80 字，不把整段报错贴进
+    /// 横幅；没原因时写一句兜底。标题带上项目名（Slack 通知带频道
+    /// 上下文的思路）：每个项目都有“开发”“测试”分支，只写分支名
+    /// 分不清是哪个项目跑完了；项目名为空时退回只写分支名，不编造。
     static func content(roleName: String, projectName: String = "",
-                        outcome: TurnRecord.Outcome, error: String? = nil)
+                        outcome: TurnRecord.Outcome, error: String? = nil,
+                        summary: String? = nil)
         -> (title: String, body: String) {
         let subject = projectName.trimmed.isEmpty
             ? roleName : "\(projectName.trimmed) · \(roleName)"
         switch outcome {
         case .success:
-            return ("\(subject) 已完成一轮", "点击查看回复")
+            let preview = summaryPreview(summary)
+            return ("\(subject) 已完成一轮", preview.isEmpty ? "点击查看回复" : preview)
         case .failed:
             let reason = error?.trimmed.components(separatedBy: .newlines)
                 .first(where: { !$0.trimmed.isEmpty }) ?? ""
@@ -93,6 +99,21 @@ enum TurnNotification {
         case .cancelled:
             return ("\(subject) 已中止", "点击查看对话")
         }
+    }
+
+    /// 回复摘要预览：取第一行非空行，去掉行首的 Markdown 标题、列表、
+    /// 引用标记（横幅里露着“##”和“-”只占地方），截到 80 字；回复
+    /// 为空或只有标记时返回空串，调用方退回兜底文案。
+    static func summaryPreview(_ summary: String?) -> String {
+        guard let summary else { return "" }
+        for rawLine in summary.components(separatedBy: .newlines) {
+            var line = rawLine.trimmed
+            while let first = line.first, "#->*".contains(first) {
+                line = String(line.dropFirst()).trimmed
+            }
+            if !line.isEmpty { return String(line.prefix(80)) }
+        }
+        return ""
     }
 
     /// 这条通知发不发：偏好关了不发；开了“只在失败时发”时成功和
@@ -109,12 +130,13 @@ enum TurnNotification {
     /// 跳过去；标识按分支固定，同一分支的新通知顶掉旧的，不在通知中心
     /// 里攒一排。
     static func post(roleName: String, projectName: String = "", projectID: UUID, roleID: UUID,
-                     outcome: TurnRecord.Outcome, error: String? = nil) {
+                     outcome: TurnRecord.Outcome, error: String? = nil,
+                     summary: String? = nil) {
         guard shouldPost(outcome: outcome,
                          enabled: TurnNotificationPreference.load(),
                          failureOnly: TurnNotificationPreference.loadFailureOnly()) else { return }
         let content = content(roleName: roleName, projectName: projectName,
-                              outcome: outcome, error: error)
+                              outcome: outcome, error: error, summary: summary)
         let center = UNUserNotificationCenter.current()
         center.getNotificationSettings { settings in
             switch settings.authorizationStatus {

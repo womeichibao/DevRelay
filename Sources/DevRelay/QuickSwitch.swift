@@ -15,6 +15,9 @@ struct QuickSwitchItem: Identifiable, Sendable {
     let running: Bool
     /// 分支备注：一句话说明这个分支负责什么，名字相似的分支靠备注分清。
     let note: String
+    /// 项目备注：一句话说明这个项目是干嘛的，只记得项目是干嘛的、
+    /// 忘了叫什么时，敲备注里的词也能跳过去；行里不显示，只参与匹配。
+    let projectNote: String
     /// 未读消息数：跳过去之前就知道这个分支有新消息没看，不用切过去才发现。
     let unread: Int
     /// 未发送的草稿：切走的分支里还留着半句话，跳过去之前就知道，
@@ -31,6 +34,7 @@ struct QuickSwitchItem: Identifiable, Sendable {
     /// 旧的构造点不用改（running 默认 false）。note 同款，默认空串。
     init(id: UUID, name: String, project: String, projectID: UUID, model: String,
          pending: Int, archived: Bool, running: Bool = false, note: String = "",
+         projectNote: String = "",
          unread: Int = 0, draft: Bool = false, lastMessageAt: Date? = nil) {
         self.id = id
         self.name = name
@@ -41,6 +45,7 @@ struct QuickSwitchItem: Identifiable, Sendable {
         self.archived = archived
         self.running = running
         self.note = note
+        self.projectNote = projectNote
         self.unread = unread
         self.draft = draft
         self.lastMessageAt = lastMessageAt
@@ -48,7 +53,8 @@ struct QuickSwitchItem: Identifiable, Sendable {
 }
 
 enum QuickSwitch {
-    /// 按名字、项目名、模型名或备注过滤（忽略大小写）；空查询返回全部。
+    /// 按名字、项目名、模型名、分支备注或项目备注过滤（忽略大小写）；
+    /// 空查询返回全部。
     /// 顺序按项目分组：多个项目时先按项目排，段内未归档的在前、归档的
     /// 沉底，同组内按名字排；面板按这个顺序分段显示，键盘上下键走的
     /// 也是这个顺序，和屏幕上看到的一致。项目顺序取输入里第一次出现
@@ -62,8 +68,11 @@ enum QuickSwitch {
             filtered = items.filter {
                 // 备注也参与匹配（和侧边栏分支搜索、全局搜索搜分支同一条
                 // 口径）：备注写着这个分支负责什么，只记得负责什么、忘了
-                // 分支叫什么时，敲备注里的词也能跳过去。
-                "\($0.name) \($0.project) \($0.model) \($0.note)".lowercased().contains(needle)
+                // 分支叫什么时，敲备注里的词也能跳过去。项目备注同理：
+                // 只记得项目是干嘛的、忘了叫什么时，敲项目备注里的词
+                // 把那个项目的分支都列出来挑。
+                "\($0.name) \($0.project) \($0.model) \($0.note) \($0.projectNote)"
+                    .lowercased().contains(needle)
             }
         }
         var projectOrder: [UUID: Int] = [:]

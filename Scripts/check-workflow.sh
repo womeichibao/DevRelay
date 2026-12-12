@@ -33,6 +33,7 @@ swiftc -swift-version 6 -parse-as-library \
   Sources/DevRelay/ProjectOrdering.swift \
   Sources/DevRelay/SessionChoiceFilter.swift Sources/DevRelay/RecentSearches.swift \
   Sources/DevRelay/AppearancePreference.swift Sources/DevRelay/SidebarWidth.swift \
+  Sources/DevRelay/HandoffPaneWidth.swift \
   Sources/DevRelay/TurnNotification.swift Sources/DevRelay/DayCollapse.swift \
   Sources/DevRelay/DiagnosticExport.swift \
   Sources/DevRelay/CodexAdapter.swift Sources/DevRelay/CodexTransport.swift \
