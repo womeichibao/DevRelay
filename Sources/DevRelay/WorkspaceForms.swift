@@ -2459,7 +2459,7 @@ struct GlobalSearchSheet: View {
                         .font(.system(size: 11, weight: .medium))
                         .foregroundStyle(RelayPalette.muted)
                         .accessibilityHidden(true)
-                    TextField("在全部对话分支、交接卡、附件和分支备注里搜索…", text: $query)
+                    TextField("在全部对话分支、交接卡、附件、分支备注和项目名里搜索…", text: $query)
                         .textFieldStyle(.plain)
                         .font(.system(size: 13))
                         .onSubmit { recordRecentSearch() }
@@ -3122,13 +3122,18 @@ struct PendingOverviewSheet: View {
     // 好几个项目的卡混在一起，只想先清一个项目的时收窄到那个
     // 项目；临时口径，不持久化，和类型筛选同一条线。
     @State private var filterProjectID: UUID?
+    // 排序（Linear 收件箱排序的思路）：默认最老优先先审等最久的，
+    // 刚派完一轮想先看新回传时切最新优先；和只看超期一起记下来，
+    // 下次打开接着上次的口径。
+    @State private var sort = PendingOverviewPreference.loadSort()
     // 键盘导航选中的行（Linear 收件箱键盘流的思路）：总览里几十张卡
     // 时上下键移动、回车打开，不用鼠标一张一张点；和全局搜索同一条线。
     @State private var selectedIndex = 0
 
     private var groups: [PendingOverview.Group] {
         PendingOverview.groups(projects: store.data.projects, overdueOnly: overdueOnly,
-                               query: query, kind: filterKind, projectID: filterProjectID)
+                               query: query, kind: filterKind, projectID: filterProjectID,
+                               sort: sort)
     }
 
     /// 有待确认卡的项目：项目菜单只列这些，选了没卡的项目只会
@@ -3171,13 +3176,40 @@ struct PendingOverviewSheet: View {
             VStack(alignment: .leading, spacing: 12) {
                 HStack(spacing: 8) {
                     Text(!query.trimmed.isEmpty || filterKind != nil || filterProjectID != nil
-                         ? "筛出 \(shownCount) 张待确认交接，按最老优先排。"
+                         ? "筛出 \(shownCount) 张待确认交接，按\(sort.title)排。"
                          : overdueOnly
-                         ? "全部项目共 \(shownCount) 张超期待确认交接，按最老优先排。"
-                         : "全部项目共 \(PendingOverview.totalPending(in: store.data.projects)) 张待确认交接，按最老优先排。")
+                         ? "全部项目共 \(shownCount) 张超期待确认交接，按\(sort.title)排。"
+                         : "全部项目共 \(PendingOverview.totalPending(in: store.data.projects)) 张待确认交接，按\(sort.title)排。")
                         .font(.system(size: 12))
                         .foregroundStyle(RelayPalette.muted)
                     Spacer()
+                    // 排序菜单：最老优先先审等最久的，最新优先先看刚
+                    // 回传的；段内顺序、键盘导航和导出都跟着走。
+                    Menu {
+                        ForEach(PendingOverview.Sort.allCases, id: \.self) { option in
+                            Button {
+                                sort = option
+                            } label: {
+                                if sort == option {
+                                    Label(option.title, systemImage: "checkmark")
+                                } else {
+                                    Text(option.title)
+                                }
+                            }
+                        }
+                    } label: {
+                        HStack(spacing: 3) {
+                            Text(sort.title)
+                            Image(systemName: "chevron.up.chevron.down")
+                                .font(.system(size: 9, weight: .medium))
+                        }
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(sort == .oldestFirst ? RelayPalette.muted : RelayPalette.accent)
+                    }
+                    .menuStyle(.borderlessButton)
+                    .fixedSize()
+                    .help("待确认交接的排序")
+                    .accessibilityLabel("待确认排序，当前\(sort.title)")
                     // 项目菜单：只看一个项目的待确认，和只看超期、类型、
                     // 关键字叠加筛，导出导的也是筛出来的这几张；菜单里
                     // 只列有待确认卡的项目，每行写清几张。
@@ -3414,6 +3446,10 @@ struct PendingOverviewSheet: View {
             .onChange(of: filterKind) { _, _ in selectedIndex = 0 }
             .onChange(of: filterProjectID) { _, _ in selectedIndex = 0 }
             .onChange(of: overdueOnly) { _, _ in selectedIndex = 0 }
+            .onChange(of: sort) { _, value in
+                selectedIndex = 0
+                PendingOverviewPreference.save(sort: value)
+            }
             // 键盘导航（全局搜索同款）：搜索框获焦时上下键在卡之间移动，
             // 回车打开当前行；没卡时不拦截，免得挡住别的按键。
             .onKeyPress(phases: .down) { press in
@@ -3455,7 +3491,7 @@ struct PendingOverviewSheet: View {
         panel.canCreateDirectories = true
         guard panel.runModal() == .OK, let url = panel.url else { return }
         do {
-            try PendingOverview.markdown(groups: groups)
+            try PendingOverview.markdown(groups: groups, sort: sort)
                 .write(to: url, atomically: true, encoding: .utf8)
         } catch {
             store.errorMessage = "导出失败：\(error.localizedDescription)"
@@ -3479,6 +3515,10 @@ struct StarredOverviewSheet: View {
     // 线）：收藏攒在好几个项目里，只想回看一个项目的要点时收窄到
     // 那个项目；临时口径，不持久化。
     @State private var filterProjectID: UUID?
+    // 排序（Slack Saved Items / Notion 列表排序的思路）：默认最新
+    // 在上，按时间顺序回看一串要点时切最旧在上；临时口径，
+    // 不持久化，和发送者、项目筛选同一条线。
+    @State private var sort: StarredOverview.Sort = .newestFirst
     // 键盘导航选中的行（Slack Saved Items / Raycast 列表键盘流的思
     // 路）：收藏攒多了上下键移动、回车跳到那条消息，不用鼠标一条
     // 一条点；和待处理总览、全局搜索同一条线。
@@ -3486,7 +3526,7 @@ struct StarredOverviewSheet: View {
 
     private var groups: [StarredOverview.Group] {
         StarredOverview.groups(projects: store.data.projects, query: query, sender: sender,
-                               projectID: filterProjectID)
+                               projectID: filterProjectID, sort: sort)
     }
 
     /// 有收藏的项目：项目菜单只列这些，选了没收藏的项目只会看到
@@ -3533,6 +3573,33 @@ struct StarredOverviewSheet: View {
                         .font(.system(size: 12))
                         .foregroundStyle(RelayPalette.muted)
                     Spacer()
+                    // 排序菜单：最新在上先看最近留的，最旧在上按时间
+                    // 顺序从头回看；段内顺序、键盘导航和导出跟着走。
+                    Menu {
+                        ForEach(StarredOverview.Sort.allCases, id: \.self) { option in
+                            Button {
+                                sort = option
+                            } label: {
+                                if sort == option {
+                                    Label(option.title, systemImage: "checkmark")
+                                } else {
+                                    Text(option.title)
+                                }
+                            }
+                        }
+                    } label: {
+                        HStack(spacing: 3) {
+                            Text(sort.title)
+                            Image(systemName: "chevron.up.chevron.down")
+                                .font(.system(size: 9, weight: .medium))
+                        }
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(sort == .newestFirst ? RelayPalette.muted : RelayPalette.accent)
+                    }
+                    .menuStyle(.borderlessButton)
+                    .fixedSize()
+                    .help("收藏的排序")
+                    .accessibilityLabel("收藏排序，当前\(sort.title)")
                     // 项目菜单：只看一个项目的收藏，和关键字、发送者叠加
                     // 筛，导出导的也是筛出来的这几条；菜单里只列有收藏
                     // 的项目，每行写清几条。
@@ -3753,6 +3820,7 @@ struct StarredOverviewSheet: View {
             .onChange(of: query) { _, _ in selectedIndex = 0 }
             .onChange(of: sender) { _, _ in selectedIndex = 0 }
             .onChange(of: filterProjectID) { _, _ in selectedIndex = 0 }
+            .onChange(of: sort) { _, _ in selectedIndex = 0 }
             // 键盘导航（待处理总览同款）：搜索框获焦时上下键在收藏之间
             // 移动，回车跳到当前行；没收藏时不拦截，免得挡住别的按键。
             .onKeyPress(phases: .down) { press in
