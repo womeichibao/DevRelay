@@ -145,6 +145,13 @@ enum KeyboardShortcuts {
         KeyboardShortcutItem(id: "clear-current-draft", keys: "⌘⌥⇧;", action: "清空当前草稿"),
         KeyboardShortcutItem(id: "copy-project-pending", keys: "⌘⇧'", action: "复制本项目待确认清单"),
         KeyboardShortcutItem(id: "review-project-pending", keys: "⌘⌥⇧]", action: "审本项目下一张待确认卡"),
+        KeyboardShortcutItem(id: "next-draft", keys: "⌘⇧.", action: "跳到下一个有草稿的分支"),
+        KeyboardShortcutItem(id: "prev-draft", keys: "⌘⇧,", action: "跳到上一个有草稿的分支"),
+        KeyboardShortcutItem(id: "copy-all-pending", keys: "⌘⌥⇧'", action: "复制全部项目待确认清单"),
+        KeyboardShortcutItem(id: "next-cancelled", keys: "⌘⇧=", action: "跳到下一条已中止的消息"),
+        KeyboardShortcutItem(id: "prev-cancelled", keys: "⌘⇧-", action: "跳到上一条已中止的消息"),
+        KeyboardShortcutItem(id: "copy-turn-stats", keys: "⌘⌥⇧=", action: "复制当前分支轮次耗时"),
+        KeyboardShortcutItem(id: "copy-recent-turns", keys: "⌘⌥⇧-", action: "复制全部最近轮次记录"),
     ]
 
     /// 按按键或动作筛（Raycast 命令面板的搜索思路）：快捷键攒到二十多条，
