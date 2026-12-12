@@ -838,6 +838,13 @@ private struct SessionPickerSheet: View {
                             // 认准了哪个会话时双击就绑上，不用先点选再去
                             // 点“使用选中的会话”；单击仍是选中。
                             .onTapGesture(count: 2) { choose(session) }
+                            // 复制会话 ID（VS Code 复制会话标识的思路，
+                            // 和侧边栏右键复制会话 ID 同一条线）：去终端
+                            // 按 ID 恢复会话时，不用先绑上再去分支设置
+                            // 抄，右键直接复制。
+                            .contextMenu {
+                                Button("复制会话 ID") { _ = copyMessageText(session.id) }
+                            }
                         }
                     }
                     .scrollContentBackground(.hidden)
@@ -2467,6 +2474,10 @@ struct GlobalSearchSheet: View {
     // 搜词时只看当时留过话的那几张；只筛卡片区，临时口径
     // 不持久化，和按模型筛同一条线。
     @State private var cardNotedOnly = false
+    // 附件按类型筛：同名附件里截图和日志文件混在一起时只看
+    // 图片或只看文件；只筛附件区，临时口径不持久化，和按
+    // 模型筛、卡片只看有备注同一条线。
+    @State private var attachmentKind: GlobalSearch.AttachmentKind = .all
     @Environment(\.dismiss) private var dismiss
     // 键盘选中的行：上下键在全部结果之间移动，回车打开当前行；
     // 查询或排序变了就回到第一行，旧下标别指到不存在的行。
@@ -2561,8 +2572,10 @@ struct GlobalSearchSheet: View {
 
     private var allAttachmentHits: [GlobalSearch.AttachmentHit] {
         GlobalSearch.filtered(
-            GlobalSearch.sorted(GlobalSearch.searchAttachments(in: scopedProjects, query: query, options: options), by: sort),
-            range: timeRange)
+            GlobalSearch.filtered(
+                GlobalSearch.sorted(GlobalSearch.searchAttachments(in: scopedProjects, query: query, options: options), by: sort),
+                range: timeRange),
+            attachmentKind: attachmentKind)
     }
 
     private var allRoleHits: [GlobalSearch.RoleHit] {
@@ -2914,6 +2927,31 @@ struct GlobalSearchSheet: View {
                         .menuStyle(.borderlessButton)
                         .help("消息结果只看我的消息、AI 回复或交接消息")
                         .accessibilityLabel("消息发送者，当前\(speaker.title)")
+                        // 附件类型：同名附件里截图和日志文件混在一起时
+                        // 只看图片或只看文件；只筛附件区，计数行与键盘
+                        // 导航跟着走，导出导的也是筛出来的这几个。
+                        Menu {
+                            ForEach(GlobalSearch.AttachmentKind.allCases) { option in
+                                Button { attachmentKind = option } label: {
+                                    if attachmentKind == option {
+                                        Label(option.title, systemImage: "checkmark")
+                                    } else {
+                                        Text(option.title)
+                                    }
+                                }
+                            }
+                        } label: {
+                            HStack(spacing: 3) {
+                                Image(systemName: "paperclip")
+                                    .font(.system(size: 9, weight: .medium))
+                                Text(attachmentKind.title)
+                            }
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(attachmentKind == .all ? RelayPalette.muted : RelayPalette.accent)
+                        }
+                        .menuStyle(.borderlessButton)
+                        .help("附件结果只看图片或只看文件")
+                        .accessibilityLabel("附件类型，当前\(attachmentKind.title)")
                         // 结果排序：同句话在好几个分支出现过时，最新优先先看到
                         // 最近那条；默认按分支顺序，和对话里的顺序一致。
                         Menu {
@@ -3337,6 +3375,7 @@ struct GlobalSearchSheet: View {
             .onChange(of: attachmentsOnly) { _, _ in selectedIndex = 0; savePreferences() }
             .onChange(of: filterModel) { _, _ in selectedIndex = 0 }
             .onChange(of: cardNotedOnly) { _, _ in selectedIndex = 0 }
+            .onChange(of: attachmentKind) { _, _ in selectedIndex = 0 }
             // 键盘导航（⌘K 快速切换同款）：搜索框获焦时上下键在结果之间
             // 移动，回车打开当前行；没结果时不拦截，免得挡住别的按键。
             // 还没敲字、列着最近搜索时同一套键在最近搜索之间移动，
@@ -3453,6 +3492,11 @@ struct PendingOverviewSheet: View {
     // 攒了几个月，只想先审这周新派的时收窄到最近；临时口径，
     // 不持久化，和接收/来源筛选同一条线。
     @State private var filterRange: GlobalSearch.TimeRange = .all
+    // 只看有备注（Linear 只看带评论议题的思路，和交接面板、
+    // 全局搜索卡片只看有备注同一条线）：备注里写着为什么先
+    // 不确认、要等谁，跨项目审卡前先挑留过话的几张；临时
+    // 口径，不持久化，和接收/来源筛选同一条线。
+    @State private var filterNotedOnly = false
     // 排序（Linear 收件箱排序的思路）：默认最老优先先审等最久的，
     // 刚派完一轮想先看新回传时切最新优先；和只看超期一起记下来，
     // 下次打开接着上次的口径。
@@ -3467,7 +3511,7 @@ struct PendingOverviewSheet: View {
         PendingOverview.groups(projects: store.data.projects, overdueOnly: overdueOnly,
                                query: query, kind: filterKind, projectID: filterProjectID,
                                sort: sort, targetID: filterTargetID, sourceID: filterSourceID,
-                               range: filterRange)
+                               range: filterRange, notedOnly: filterNotedOnly)
     }
 
     /// 有待确认卡的项目：项目菜单只列这些，选了没卡的项目只会
@@ -3559,7 +3603,7 @@ struct PendingOverviewSheet: View {
         DialogFrame(title: "待处理总览", symbol: "tray.full", width: 560) {
             VStack(alignment: .leading, spacing: 12) {
                 HStack(spacing: 8) {
-                    Text(!query.trimmed.isEmpty || filterKind != nil || filterProjectID != nil || filterTargetID != nil || filterSourceID != nil || filterRange != .all
+                    Text(!query.trimmed.isEmpty || filterKind != nil || filterProjectID != nil || filterTargetID != nil || filterSourceID != nil || filterRange != .all || filterNotedOnly
                          ? "筛出 \(shownCount) 张待确认交接，按\(sort.title)排。"
                          : overdueOnly
                          ? "全部项目共 \(shownCount) 张超期待确认交接，按\(sort.title)排。"
@@ -3808,6 +3852,23 @@ struct PendingOverviewSheet: View {
                     .fixedSize()
                     .help("只看某个时间范围内建的待确认交接")
                     .accessibilityLabel("待确认时间范围，当前\(filterRange.title)")
+                    // 只看有备注药丸：备注里写着为什么先不确认、要等
+                    // 谁，跨项目审卡前先把留过话的几张挑出来看，和
+                    // 项目、类型、接收/来源、时间、只看超期、关键
+                    // 字叠加筛，导出跟着走；开关状态写在药丸上。
+                    Button { filterNotedOnly.toggle() } label: {
+                        Text("只看有备注")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(filterNotedOnly ? RelayPalette.paper : RelayPalette.muted)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3)
+                            .background(filterNotedOnly ? RelayPalette.ink : Color.clear, in: Capsule())
+                            .overlay { Capsule().strokeBorder(RelayPalette.line).allowsHitTesting(false) }
+                    }
+                    .buttonStyle(.plain)
+                    .fixedSize()
+                    .help("只看写了备注的待确认交接")
+                    .accessibilityLabel("只看有备注的待确认交接")
                 }
                 if groups.isEmpty {
                     VStack(spacing: 7) {
@@ -3824,6 +3885,8 @@ struct PendingOverviewSheet: View {
                              ? "这个项目暂无符合筛选的待确认交接"
                              : filterKind != nil
                              ? "暂无\(filterKind?.title ?? "")待确认交接"
+                             : filterNotedOnly
+                             ? "暂无写了备注的待确认交接"
                              : filterRange != .all
                              ? "这个时间范围内暂无符合筛选的待确认交接"
                              : overdueOnly ? "暂无超期待确认交接" : "暂无待确认交接")
@@ -3955,6 +4018,7 @@ struct PendingOverviewSheet: View {
             .onChange(of: filterTargetID) { _, _ in selectedIndex = 0 }
             .onChange(of: filterSourceID) { _, _ in selectedIndex = 0 }
             .onChange(of: filterRange) { _, _ in selectedIndex = 0 }
+            .onChange(of: filterNotedOnly) { _, _ in selectedIndex = 0 }
             .onChange(of: overdueOnly) { _, _ in selectedIndex = 0 }
             .onChange(of: sort) { _, value in
                 selectedIndex = 0
