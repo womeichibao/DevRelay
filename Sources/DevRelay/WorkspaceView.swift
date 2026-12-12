@@ -3104,6 +3104,14 @@ private struct ConversationView: View {
                     .foregroundStyle(RelayPalette.muted)
                     .help("撤回这条排队的消息")
                 }
+                // 右键复制排队文本（Slack / Telegram 排队消息的思路）：
+                // 排着的这句想先贴到别处核对或存下来，不用填回输入框
+                // 再全选复制；纯附件消息没文本，不给这一项。
+                .contextMenu {
+                    if !item.text.isEmpty {
+                        Button("复制文本") { _ = copyMessageText(item.text) }
+                    }
+                }
             }
         }
         .padding(8)
@@ -4181,6 +4189,10 @@ private struct HandoffPane: View {
             if card.kind == .task {
                 Button("复制为新卡") { _ = store.duplicateCard(card.id, in: project.id) }
             }
+            // 复制标题（Linear / GitHub 复制议题标题的思路，和卡片
+            // 详情同一条线）：汇报里列这张卡时右键直接抄标题，
+            // 不用点开详情再拖选。
+            Button("复制标题") { _ = copyMessageText(card.title) }
             Button("复制口令") {
                 _ = copyMessageText(RelayProtocol.delivery(
                     card, project: project,
