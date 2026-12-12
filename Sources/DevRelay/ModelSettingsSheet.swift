@@ -104,6 +104,17 @@ struct ModelSettingsSheet: View {
                 FormLabel("API 接入").padding(.horizontal, 9).padding(.top, 16).padding(.bottom, 4)
                 ForEach(store.modelCatalog.connections) { item in
                     sidebarButton(.connection(item.id), title: item.name, symbol: "network")
+                        // 右键复制接入名称和 API 地址（VS Code 设置项复制
+                        // 的思路，和模型行复制模型 ID 同一条线）：汇报或
+                        // 查文档时写这个接入叫什么、地址是什么，不用点
+                        // 进去再对着截断的地址选；密钥不在这里，不会
+                        // 被顺手抄走。
+                        .contextMenu {
+                            Button("复制接入名称") { _ = copyMessageText(item.name) }
+                            if !item.endpoint.trimmed.isEmpty {
+                                Button("复制 API 地址") { _ = copyMessageText(item.endpoint.trimmed) }
+                            }
+                        }
                 }
                 if let connection, store.modelCatalog.connection(connection.id) == nil {
                     sidebarButton(.connection(connection.id), title: "新接入", symbol: "network")
@@ -173,6 +184,12 @@ struct ModelSettingsSheet: View {
                     .truncationMode(.middle)
                     .textSelection(.enabled)
                     .help(snapshot.endpoint)
+                    // 右键复制 API 地址：地址中间截断显示，拖选容易
+                    // 只选到半截，右键整段带走，和侧边栏接入行同一
+                    // 口径。
+                    .contextMenu {
+                        Button("复制 API 地址") { _ = copyMessageText(snapshot.endpoint.trimmed) }
+                    }
             } else {
                 TextField("https://example.com/v1", text: draftField(\.endpoint))
                     .relayInput()
