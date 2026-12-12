@@ -133,6 +133,12 @@ enum KeyboardShortcuts {
         KeyboardShortcutItem(id: "clear-turn-history", keys: "⌘⇧0", action: "清空当前分支轮次记录"),
         KeyboardShortcutItem(id: "session-picker", keys: "⌘⌥/", action: "选择当前分支已有会话"),
         KeyboardShortcutItem(id: "copy-queued", keys: "⌘⌥;", action: "复制全部排队消息"),
+        KeyboardShortcutItem(id: "prev-day", keys: "⌘⇧[", action: "跳到上一天的消息"),
+        KeyboardShortcutItem(id: "next-day", keys: "⌘⇧]", action: "跳到下一天的消息"),
+        KeyboardShortcutItem(id: "copy-role-overview", keys: "⌘⌥'", action: "复制当前分支对话概览"),
+        KeyboardShortcutItem(id: "reset-pane-widths", keys: "⌘⌥=", action: "重置侧边栏与交接面板宽度"),
+        KeyboardShortcutItem(id: "unbind-session", keys: "⌘⌥\\", action: "解除当前分支会话绑定"),
+        KeyboardShortcutItem(id: "export-role-config", keys: "⌘⌥`", action: "导出当前分支配置为文件"),
     ]
 
     /// 按按键或动作筛（Raycast 命令面板的搜索思路）：快捷键攒到二十多条，

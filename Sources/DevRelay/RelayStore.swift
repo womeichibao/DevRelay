@@ -221,6 +221,33 @@ final class RelayStore {
     /// 左侧边栏是否显示（VS Code / Slack 的侧边栏开关思路）：14 英寸屏幕上
     /// 对话区窄了就把侧边栏也藏起来，只留对话和交接面板；切项目、切分支
     /// 走 ⌘K、⌘⌥←/→ 或待处理总览。偏好存在 UserDefaults，重启后还在。
+    /// 面板宽度是不是已经是默认的：侧边栏和交接面板都
+    /// 拖回默认宽时重置菜单项禁用，不用点了才发现什么
+    /// 都不发生。读的是存下来的宽度，和拖拽松手存盘
+    /// 同一份。
+    var canResetPaneWidths: Bool {
+        SidebarWidth.load() != SidebarWidth.default
+            || HandoffPaneWidth.load() != HandoffPaneWidth.default
+    }
+    /// 重置面板宽度的请求次数（只记内存）：由应用“显示”
+    /// 菜单的 ⌘⌥= 控制，工作台看到次数变了就把侧边栏
+    /// 和交接面板宽度都设回默认。
+    var resetPaneWidthsRequest = 0
+
+    /// 请求重置面板宽度（VS Code 重置布局的键盘思路）：
+    /// 两个面板拖来拖去、对话区被挤得没地方时 ⌘⌥= 一下
+    /// 回到默认宽，不用分别拖两条分隔线对半天；已经是
+    /// 默认宽时什么都不做、返回 false。存盘在这里做，
+    /// 界面状态由工作台看到请求后同步。
+    @discardableResult
+    func requestResetPaneWidths() -> Bool {
+        guard canResetPaneWidths else { return false }
+        SidebarWidth.save(SidebarWidth.default)
+        HandoffPaneWidth.save(HandoffPaneWidth.default)
+        resetPaneWidthsRequest += 1
+        return true
+    }
+
     var showSidebar = SidebarVisibility.load()
 
     func toggleSidebar() {
@@ -698,6 +725,39 @@ final class RelayStore {
         role.sessionID = normalized
         return saveRole(role)
     }
+    /// 当前分支能不能解除会话绑定：绑着 Codex / Claude
+    /// 会话、且没在执行时才有可解的，和会话选择器里
+    /// “解除绑定”同一口径；没绑会话时菜单项是灰的。
+    var canUnbindCurrentSession: Bool {
+        guard let role, role.sessionID?.trimmed.isEmpty == false else { return false }
+        return !isRunning(role.id)
+    }
+
+    /// 解除当前分支的会话绑定（VS Code 断开会话的键盘
+    /// 入口）：绑错会话、或这个会话在 CLI 里已经删了时
+    /// ⌘⌥\\ 直接解掉，不用先进会话选择器再点“解除
+    /// 绑定”；解完下一条消息会新建会话。没绑或正在
+    /// 执行时什么都不做、返回 false。
+    @discardableResult
+    func unbindCurrentSession() -> Bool {
+        guard canUnbindCurrentSession, let role else { return false }
+        return bindSession(nil, for: role.id)
+    }
+    /// 导出当前分支配置的请求次数（只记内存）：由应用
+    /// “对话”菜单的 ⌘⌥` 控制，工作台看到次数变了就弹
+    /// 保存面板写配置文本文件。
+    var exportRoleConfigRequest = 0
+
+    /// 请求导出当前分支配置为文件（VS Code 导出设置的
+    /// 键盘入口）：配置要留档、发给别人照着建分支时
+    /// ⌘⌥` 直接弹保存面板，不用先进分支设置点“导出
+    /// 配置…”；没选分支时什么都不做、返回 false。
+    @discardableResult
+    func requestExportCurrentRoleConfig() -> Bool {
+        guard role != nil else { return false }
+        exportRoleConfigRequest += 1
+        return true
+    }
     /// 打开当前分支设置的请求次数（只记内存）：由应用“对话”
     /// 菜单的 ⌘⌥, 控制，工作台看到次数变了就弹当前分支的
     /// 设置表单，和侧边栏右键“分支设置…”同一张表单。
@@ -862,6 +922,16 @@ final class RelayStore {
     var currentRoleModelName: String? {
         guard let model = role?.model.trimmed, !model.isEmpty else { return nil }
         return model
+    }
+    /// 当前分支的对话概览一行（Linear / GitHub 统计行
+    /// 的键盘思路）：汇报里写这一支攒了多少条消息、多少
+    /// 个附件、几条收藏时 ⌘⌥' 直接进剪贴板，不用先进
+    /// 分支设置点“复制对话概览”；没选分支或一条消息都
+    /// 没有时为 nil，菜单项跟着禁用。和分支设置里同一
+    /// 份 RoleOverview 文案。
+    var currentRoleOverviewText: String? {
+        guard let role, !role.messages.isEmpty else { return nil }
+        return RoleOverview.summary(for: role)
     }
     /// 当前分支输入框里的草稿（Slack 草稿汇总的键盘
     /// 思路）：写了一半的口令想贴到别的分支或文档里
@@ -1447,6 +1517,49 @@ final class RelayStore {
         else { return }
         lastAttachmentJumpID = id
         jumpToMessageID = id
+    }
+
+    /// 上次 ⌘⇧[ / ⌘⇧] 跳到的那天第一条消息（只记内存）：
+    /// 和收藏、口令跳转同一条路，再按一次从这条往后 /
+    /// 往前找下一天；切到别的分支后这条不在新对话里，
+    /// MessageDays 会从第一天 / 最后一天算起，不用清。
+    private var lastDayJumpID: UUID? = nil
+
+    /// 当前分支能不能按天跳：消息跨了至少两天才有上一天 /
+    /// 下一天可跳，只有一天时菜单项是灰的，不用点了才
+    /// 发现什么都不发生。
+    var canJumpToAdjacentDay: Bool {
+        guard let role else { return false }
+        return MessageDays.jumpTargets(for: role.messages).count >= 2
+    }
+
+    /// 跳到下一天的第一条消息（Slack 按日期跳转的键盘
+    /// 入口）：长对话跨了好几天、想顺着天往后翻时
+    /// ⌘⇧] 一天一天跳，落点有三秒高亮，折起来的那天
+    /// 会自动展开，最后一天之后绕回第一天。不到两天时
+    /// 什么都不做、返回 false。
+    @discardableResult
+    func jumpToNextDay() -> Bool {
+        guard let role,
+              let id = MessageDays.adjacentDayMessageID(
+                in: role.messages, after: lastDayJumpID, step: 1) else { return false }
+        lastDayJumpID = id
+        jumpToMessageID = id
+        return true
+    }
+
+    /// 跳到上一天的第一条消息（Slack 按日期跳转的键盘
+    /// 入口）：从最近那天往回翻时 ⌘⇧[ 一天一天退，和
+    /// 下一天共用上次落点，第一天之前绕回最后一天。
+    /// 不到两天时什么都不做、返回 false。
+    @discardableResult
+    func jumpToPreviousDay() -> Bool {
+        guard let role,
+              let id = MessageDays.adjacentDayMessageID(
+                in: role.messages, after: lastDayJumpID, step: -1) else { return false }
+        lastDayJumpID = id
+        jumpToMessageID = id
+        return true
     }
 
     /// 全局搜索跨项目跳到某条消息：先切项目、再切分支，再把消息 id 交给对话视图去滚。
