@@ -4712,7 +4712,7 @@ struct WorkflowTests {
         store.addProject(name: "示例", directory: directory.path)
         try check(store.lastAssistantReplyPlainText == nil)
         store.send("汇报一下")
-        await waitForTurns(store)
+        try await waitForTurns(store)
         try check(store.lastAssistantReplyPlainText == "结论\n完成，见 报告.md。")
         try check(KeyboardShortcuts.all.contains { $0.id == "copy-last-reply-plain" && $0.keys == "⌘⌥Y" })
         try check(KeyboardShortcuts.filter(query: "纯文本").contains { $0.id == "copy-last-reply-plain" })
