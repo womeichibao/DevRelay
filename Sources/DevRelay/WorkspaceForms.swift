@@ -315,6 +315,9 @@ struct RoleSettingsSheet: View {
     // 复制会话 ID 后的“已复制”提示：和复制配置同一口径，两秒后恢复。
     @State private var copiedSessionID = false
     @State private var sessionIDCopyCount = 0
+    // 复制角色提示词后的“已复制”提示：和复制配置同一口径，两秒后恢复。
+    @State private var copiedPrompt = false
+    @State private var promptCopyCount = 0
     // 测试当前分支模型的状态：模型配置里的测试用第一个已启用的模型，
     // 分支设置里要测的是这个分支自己选的模型。
     @State private var testingModelID: UUID?
@@ -377,6 +380,12 @@ struct RoleSettingsSheet: View {
                         Text(project.directory)
                             .font(.system(size: 12, design: .monospaced))
                             .textSelection(.enabled)
+                            // 右键复制工作目录（Finder 复制路径的思路，和
+                            // 项目菜单复制工作目录同一条线）：去终端里
+                            // cd 过去不用对着长路径拖选。
+                            .contextMenu {
+                                Button("复制工作目录") { _ = copyMessageText(project.directory) }
+                            }
                     }
 
                     // 对话概览：这个分支攒了多少条消息、多少个附件、几条
@@ -538,6 +547,24 @@ struct RoleSettingsSheet: View {
                         HStack {
                             FormLabel("角色提示词")
                             Spacer()
+                            // 复制提示词（VS Code 复制设置的思路，和复制
+                            // 配置同一条线）：只想把这一支的提示词贴到
+                            // 别的分支或文档里时，不用在文本框里全选，
+                            // 也不用复制整份配置再删其余字段；复制的是
+                            // 输入框当前内容，没保存的改动也算数。
+                            Button(copiedPrompt ? "已复制" : "复制提示词") {
+                                copiedPrompt = copyMessageText(role.instructions)
+                                if copiedPrompt { promptCopyCount += 1 }
+                            }
+                            .buttonStyle(.borderless)
+                            .disabled(role.instructions.trimmed.isEmpty)
+                            .help("复制这个分支当前的角色提示词")
+                            .accessibilityLabel(copiedPrompt ? "已复制角色提示词" : "复制角色提示词")
+                            .task(id: promptCopyCount) {
+                                guard copiedPrompt, (try? await Task.sleep(for: .seconds(2))) != nil,
+                                      !Task.isCancelled else { return }
+                                copiedPrompt = false
+                            }
                             Button("恢复默认") { role.instructions = role.kind.instructions }
                                 .buttonStyle(.borderless)
                                 .disabled(role.instructions == role.kind.instructions)
@@ -1554,6 +1581,12 @@ struct CardReviewSheet: View {
             Text(CardTimeline.waitedLabel(for: card))
                 .font(.system(size: 11))
                 .foregroundStyle(waited > 86400 ? RelayPalette.warning : RelayPalette.muted)
+        }
+        // 右键复制时间线（Linear 议题时间线复制的思路，和卡片行
+        // 复制创建时间同一条线）：汇报里写这张卡什么时候派的、
+        // 等了多久才送达，整份一抄，不用对着相对时间逐项敲。
+        .contextMenu {
+            Button("复制时间线") { _ = copyMessageText(CardTimeline.text(for: card)) }
         }
     }
 

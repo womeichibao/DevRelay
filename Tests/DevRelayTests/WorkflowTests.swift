@@ -324,6 +324,7 @@ struct WorkflowTests {
         try tests.turnLogSummaryCountsOutcomes()
         try tests.turnLogLineCopiesOneRecord()
         try tests.turnLogTextCopiesAllRecords()
+        try tests.cardTimelineTextCopiesEvents()
         try tests.turnAttentionNudgesOnlyOnNewCompletion()
         try tests.turnNotificationFindsFinishedRoles()
         try tests.turnNotificationTargetRoundTripsThroughPendingTarget()
@@ -358,7 +359,7 @@ struct WorkflowTests {
         try tests.sidebarWidthClampsAndPersists()
         try tests.handoffPaneWidthClampsAndPersists()
         try tests.claudeSessionsCarryLastActive()
-        print("工作流、模型、项目设置、附件与 Markdown 693 项检查通过。")
+        print("工作流、模型、项目设置、附件与 Markdown 696 项检查通过。")
     }
 
     func routesApprovedTaskAndResult() async throws {
@@ -8711,6 +8712,28 @@ struct WorkflowTests {
             == TurnLog.line(newer) + "\n" + TurnLog.line(older))
         try check(TurnLog.text([older]) == TurnLog.line(older))
         try check(TurnLog.text([]).isEmpty)
+    }
+
+    func cardTimelineTextCopiesEvents() throws {
+        // 卡片时间线整份文案：一行一个节点，完整时刻和等待时长
+        // 一起带走；旧数据没有状态变化时间时只有创建一行。
+        let now = Date(timeIntervalSince1970: 86400 * 3)
+        let created = now.addingTimeInterval(-86400 * 2)
+        let stamp = RelayTime.fullString(from: created)
+        let pending = RelayCard(source: UUID(), target: UUID(), title: "一", brief: "一", created: created)
+        try check(CardTimeline.text(for: pending, now: now)
+            == "创建 · \(stamp)\n已等待 2 天")
+        var sent = RelayCard(source: UUID(), target: UUID(), title: "二", brief: "二",
+                             status: .sent, created: created)
+        sent.updated = now.addingTimeInterval(-3600)
+        let sentStamp = RelayTime.fullString(from: sent.updated ?? created)
+        try check(CardTimeline.text(for: sent, now: now)
+            == "创建 · \(stamp)\n已送达 · \(sentStamp)\n创建到已送达共 1 天")
+        var legacy = RelayCard(source: UUID(), target: UUID(), title: "三", brief: "三",
+                               status: .sent, created: created)
+        legacy.updated = nil
+        try check(CardTimeline.text(for: legacy, now: now)
+            == "创建 · \(stamp)\n创建到已送达共 不到 1 分钟")
     }
 
     func recentTurnsRecordSuccessAndFailure() async throws {

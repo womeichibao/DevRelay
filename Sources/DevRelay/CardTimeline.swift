@@ -18,6 +18,14 @@ enum CardTimeline {
         return events
     }
 
+    /// 时间线整份文案：一行一个节点，完整时刻和等待时长一起带走，
+    /// 贴进汇报不用对着相对时间逐项敲；旧数据没有状态变化时间时
+    /// 只有创建一行，不编造。
+    static func text(for card: RelayCard, now: Date = Date()) -> String {
+        let lines = events(for: card).map { "\($0.title) · \(RelayTime.fullString(from: $0.date))" }
+        return (lines + [waitedLabel(for: card, now: now)]).joined(separator: "\n")
+    }
+
     /// 从创建到最近一次状态变化的等待时长；待确认的卡算到现在。
     static func waitedSeconds(for card: RelayCard, now: Date = Date()) -> TimeInterval {
         max(0, (card.status == .pending ? now : (card.updated ?? card.created)).timeIntervalSince(card.created))
