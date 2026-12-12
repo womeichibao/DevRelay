@@ -3530,6 +3530,105 @@ final class RelayStore {
         return true
     }
 
+    /// 上一个空对话分支：「前往」菜单的禁用状态
+    /// 也看它，没有别的空对话分支时菜单项是灰
+    /// 的。
+    var previousEmptyConversationRoleTarget: (projectID: UUID, roleID: UUID)? {
+        EmptyConversationJump.previousEmptyConversation(projects: data.projects,
+                                                        currentProjectID: selectedProjectID,
+                                                        currentRoleID: selectedRoleID)
+    }
+
+    /// 跳到上一个空对话分支（⌃⌥⌘⇧X）：⌃⌥⌘X
+    /// 跳过头了直接退回去，不用绕一整圈；没有时
+    /// 什么都不做、返回 false。
+    @discardableResult
+    func jumpToPreviousEmptyConversationRole() -> Bool {
+        guard let target = previousEmptyConversationRoleTarget else { return false }
+        select(projectID: target.projectID, roleID: target.roleID)
+        return true
+    }
+
+    /// 下一个开发分支（Linear 按角色巡视的思路）：「前
+    /// 往」菜单的禁用状态也看它，没有别的开发分支
+    /// 时菜单项是灰的。
+    var nextDeveloperRoleTarget: (projectID: UUID, roleID: UUID)? {
+        DeveloperJump.nextDeveloper(projects: data.projects,
+                      currentProjectID: selectedProjectID,
+                      currentRoleID: selectedRoleID)
+    }
+
+    /// 跳到下一个开发分支（⌃⌥⌘Y）：开发分支散在几个
+    /// 项目里时，挨个落过去巡视，不用挨个项目翻
+    /// 侧边栏；跨项目先切项目、再切分支，和跳未
+    /// 读同一条路；没有时什么都不做、返回 false。
+    @discardableResult
+    func jumpToNextDeveloperRole() -> Bool {
+        guard let target = nextDeveloperRoleTarget else { return false }
+        select(projectID: target.projectID, roleID: target.roleID)
+        return true
+    }
+
+    /// 上一个开发分支（Linear 按角色巡视的思路）：「前
+    /// 往」菜单的禁用状态也看它，没有别的开发分支
+    /// 时菜单项是灰的。
+    var previousDeveloperRoleTarget: (projectID: UUID, roleID: UUID)? {
+        DeveloperJump.previousDeveloper(projects: data.projects,
+                      currentProjectID: selectedProjectID,
+                      currentRoleID: selectedRoleID)
+    }
+
+    /// 跳到上一个开发分支（⌃⌥⌘⇧Y）：开发分支散在几个
+    /// 项目里时，挨个落过去巡视，不用挨个项目翻
+    /// 侧边栏；跨项目先切项目、再切分支，和跳未
+    /// 读同一条路；没有时什么都不做、返回 false。
+    @discardableResult
+    func jumpToPreviousDeveloperRole() -> Bool {
+        guard let target = previousDeveloperRoleTarget else { return false }
+        select(projectID: target.projectID, roleID: target.roleID)
+        return true
+    }
+
+    /// 下一个测试分支（Linear 按角色巡视的思路）：「前
+    /// 往」菜单的禁用状态也看它，没有别的测试分支
+    /// 时菜单项是灰的。
+    var nextTesterRoleTarget: (projectID: UUID, roleID: UUID)? {
+        TesterJump.nextTester(projects: data.projects,
+                      currentProjectID: selectedProjectID,
+                      currentRoleID: selectedRoleID)
+    }
+
+    /// 跳到下一个测试分支（⌃⌥⌘Z）：测试分支散在几个
+    /// 项目里时，挨个落过去巡视，不用挨个项目翻
+    /// 侧边栏；跨项目先切项目、再切分支，和跳未
+    /// 读同一条路；没有时什么都不做、返回 false。
+    @discardableResult
+    func jumpToNextTesterRole() -> Bool {
+        guard let target = nextTesterRoleTarget else { return false }
+        select(projectID: target.projectID, roleID: target.roleID)
+        return true
+    }
+
+    /// 上一个测试分支（Linear 按角色巡视的思路）：「前
+    /// 往」菜单的禁用状态也看它，没有别的测试分支
+    /// 时菜单项是灰的。
+    var previousTesterRoleTarget: (projectID: UUID, roleID: UUID)? {
+        TesterJump.previousTester(projects: data.projects,
+                      currentProjectID: selectedProjectID,
+                      currentRoleID: selectedRoleID)
+    }
+
+    /// 跳到上一个测试分支（⌃⌥⌘⇧Z）：测试分支散在几个
+    /// 项目里时，挨个落过去巡视，不用挨个项目翻
+    /// 侧边栏；跨项目先切项目、再切分支，和跳未
+    /// 读同一条路；没有时什么都不做、返回 false。
+    @discardableResult
+    func jumpToPreviousTesterRole() -> Bool {
+        guard let target = previousTesterRoleTarget else { return false }
+        select(projectID: target.projectID, roleID: target.roleID)
+        return true
+    }
+
     /// 正在看的分支新消息算已读：轮次里追加消息时，如果该分支正被看着，
     /// 已读数跟到当前消息数，免得切走再回来时把刚看过的消息算成未读。
     private func markReadIfSelected(_ roleID: UUID, in project: inout RelayProject) {

@@ -317,6 +317,11 @@ struct WorkflowTests {
         try tests.jumpNextRequirementRoleShortcut()
         try tests.jumpPreviousRequirementRoleShortcut()
         try await tests.jumpNextEmptyConversationRoleShortcut()
+        try await tests.jumpPreviousEmptyConversationRoleShortcut()
+        try tests.jumpNextDeveloperRoleShortcut()
+        try tests.jumpPreviousDeveloperRoleShortcut()
+        try tests.jumpNextTesterRoleShortcut()
+        try tests.jumpPreviousTesterRoleShortcut()
         try tests.reviewProjectNextUncheckedAcceptanceCardShortcut()
         try tests.copyDiagnosticsShortcut()
         try tests.exportDiagnosticsShortcut()
@@ -563,7 +568,7 @@ struct WorkflowTests {
         try tests.sidebarWidthClampsAndPersists()
         try tests.handoffPaneWidthClampsAndPersists()
         try tests.claudeSessionsCarryLastActive()
-        print("工作流、模型、项目设置、附件与 Markdown 2708 项检查通过。")
+        print("工作流、模型、项目设置、附件与 Markdown 2765 项检查通过。")
     }
 
     func routesApprovedTaskAndResult() async throws {
@@ -9254,6 +9259,178 @@ struct WorkflowTests {
         try check(store.selectedRoleID == developerB.id)
         try check(KeyboardShortcuts.all.contains { $0.id == "next-empty-conversation-role" && $0.keys == "⌃⌥⌘X" })
         try check(KeyboardShortcuts.filter(query: "下一个空对话").contains { $0.id == "next-empty-conversation-role" })
+    }
+
+    func jumpPreviousEmptyConversationRoleShortcut() async throws {
+        // ⌃⌥⌘⇧X 跳上一个空对话分支：没建项目时没
+        // 有落点、菜单项禁用；甲三支都聊过、乙只
+        // 有主业务聊过时，从乙的测试上一个退回乙
+        // 的开发，再上一个绕回乙的测试。快捷键已
+        // 登记，敲“上一个空对话”能查到。
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let other = directory.appending(path: "other")
+        try FileManager.default.createDirectory(at: other, withIntermediateDirectories: true)
+        let store = RelayStore(dataURL: directory.appending(path: "local.json")) { _, _, _, _, _ in
+            AgentReply(text: "好的。")
+        }
+        try check(store.previousEmptyConversationRoleTarget == nil)
+        try check(!store.jumpToPreviousEmptyConversationRole())
+        store.addProject(name: "甲", directory: directory.path)
+        let projectA = try require(store.project)
+        for role in projectA.roles {
+            store.selectRole(role.id)
+            try check(store.send("甲聊一句"))
+            try await waitForTurns(store)
+        }
+        store.addProject(name: "乙", directory: other.path)
+        let projectB = try require(store.project)
+        let developerB = try require(projectB.roles.first { $0.kind == .developer })
+        let testerB = try require(projectB.roles.first { $0.kind == .tester })
+        try check(store.send("乙聊一句"))
+        try await waitForTurns(store)
+        store.selectRole(testerB.id)
+        try check(store.selectedRoleID == testerB.id)
+        try check(store.jumpToPreviousEmptyConversationRole())
+        try check(store.selectedProjectID == projectB.id)
+        try check(store.selectedRoleID == developerB.id)
+        try check(store.jumpToPreviousEmptyConversationRole())
+        try check(store.selectedProjectID == projectB.id)
+        try check(store.selectedRoleID == testerB.id)
+        try check(KeyboardShortcuts.all.contains { $0.id == "prev-empty-conversation-role" && $0.keys == "⌃⌥⌘⇧X" })
+        try check(KeyboardShortcuts.filter(query: "上一个空对话").contains { $0.id == "prev-empty-conversation-role" })
+    }
+
+    func jumpNextDeveloperRoleShortcut() throws {
+        // ⌃⌥⌘Y 跳下一个开发分支：没建项目时没有落
+        // 点、菜单项禁用；两个项目各有一支开发时，
+        // 从乙的主业务下一个先到乙的开发，再下一
+        // 个绕回甲的开发。快捷键已登记，敲“下一个
+        // 开发”能查到。
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let other = directory.appending(path: "other")
+        try FileManager.default.createDirectory(at: other, withIntermediateDirectories: true)
+        let store = RelayStore(dataURL: directory.appending(path: "local.json")) { _, _, _, _, _ in
+            AgentReply(text: "好的。")
+        }
+        try check(store.nextDeveloperRoleTarget == nil)
+        try check(!store.jumpToNextDeveloperRole())
+        store.addProject(name: "甲", directory: directory.path)
+        let projectA = try require(store.project)
+        let developerA = try require(projectA.roles.first { $0.kind == .developer })
+        store.addProject(name: "乙", directory: other.path)
+        let projectB = try require(store.project)
+        let businessB = try require(projectB.business)
+        let developerB = try require(projectB.roles.first { $0.kind == .developer })
+        try check(store.selectedRoleID == businessB.id)
+        try check(store.jumpToNextDeveloperRole())
+        try check(store.selectedProjectID == projectB.id)
+        try check(store.selectedRoleID == developerB.id)
+        try check(store.jumpToNextDeveloperRole())
+        try check(store.selectedProjectID == projectA.id)
+        try check(store.selectedRoleID == developerA.id)
+        try check(KeyboardShortcuts.all.contains { $0.id == "next-developer-role" && $0.keys == "⌃⌥⌘Y" })
+        try check(KeyboardShortcuts.filter(query: "下一个开发").contains { $0.id == "next-developer-role" })
+    }
+
+    func jumpPreviousDeveloperRoleShortcut() throws {
+        // ⌃⌥⌘⇧Y 跳上一个开发分支：没建项目时没有
+        // 落点、菜单项禁用；两个项目各有一支开发
+        // 时，从乙的开发上一个退回甲的开发，再上
+        // 一个绕回乙的开发。快捷键已登记，敲“上一
+        // 个开发”能查到。
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let other = directory.appending(path: "other")
+        try FileManager.default.createDirectory(at: other, withIntermediateDirectories: true)
+        let store = RelayStore(dataURL: directory.appending(path: "local.json")) { _, _, _, _, _ in
+            AgentReply(text: "好的。")
+        }
+        try check(store.previousDeveloperRoleTarget == nil)
+        try check(!store.jumpToPreviousDeveloperRole())
+        store.addProject(name: "甲", directory: directory.path)
+        let projectA = try require(store.project)
+        let developerA = try require(projectA.roles.first { $0.kind == .developer })
+        store.addProject(name: "乙", directory: other.path)
+        let projectB = try require(store.project)
+        let developerB = try require(projectB.roles.first { $0.kind == .developer })
+        store.selectRole(developerB.id)
+        try check(store.selectedRoleID == developerB.id)
+        try check(store.jumpToPreviousDeveloperRole())
+        try check(store.selectedProjectID == projectA.id)
+        try check(store.selectedRoleID == developerA.id)
+        try check(store.jumpToPreviousDeveloperRole())
+        try check(store.selectedProjectID == projectB.id)
+        try check(store.selectedRoleID == developerB.id)
+        try check(KeyboardShortcuts.all.contains { $0.id == "prev-developer-role" && $0.keys == "⌃⌥⌘⇧Y" })
+        try check(KeyboardShortcuts.filter(query: "上一个开发").contains { $0.id == "prev-developer-role" })
+    }
+
+    func jumpNextTesterRoleShortcut() throws {
+        // ⌃⌥⌘Z 跳下一个测试分支：没建项目时没有落
+        // 点、菜单项禁用；两个项目各有一支测试时，
+        // 从乙的主业务下一个先到乙的测试，再下一
+        // 个绕回甲的测试。快捷键已登记，敲“下一个
+        // 测试”能查到。
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let other = directory.appending(path: "other")
+        try FileManager.default.createDirectory(at: other, withIntermediateDirectories: true)
+        let store = RelayStore(dataURL: directory.appending(path: "local.json")) { _, _, _, _, _ in
+            AgentReply(text: "好的。")
+        }
+        try check(store.nextTesterRoleTarget == nil)
+        try check(!store.jumpToNextTesterRole())
+        store.addProject(name: "甲", directory: directory.path)
+        let projectA = try require(store.project)
+        let testerA = try require(projectA.roles.first { $0.kind == .tester })
+        store.addProject(name: "乙", directory: other.path)
+        let projectB = try require(store.project)
+        let businessB = try require(projectB.business)
+        let testerB = try require(projectB.roles.first { $0.kind == .tester })
+        try check(store.selectedRoleID == businessB.id)
+        try check(store.jumpToNextTesterRole())
+        try check(store.selectedProjectID == projectB.id)
+        try check(store.selectedRoleID == testerB.id)
+        try check(store.jumpToNextTesterRole())
+        try check(store.selectedProjectID == projectA.id)
+        try check(store.selectedRoleID == testerA.id)
+        try check(KeyboardShortcuts.all.contains { $0.id == "next-tester-role" && $0.keys == "⌃⌥⌘Z" })
+        try check(KeyboardShortcuts.filter(query: "下一个测试").contains { $0.id == "next-tester-role" })
+    }
+
+    func jumpPreviousTesterRoleShortcut() throws {
+        // ⌃⌥⌘⇧Z 跳上一个测试分支：没建项目时没有
+        // 落点、菜单项禁用；两个项目各有一支测试
+        // 时，从乙的测试上一个退回甲的测试，再上
+        // 一个绕回乙的测试。快捷键已登记，敲“上一
+        // 个测试”能查到。
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let other = directory.appending(path: "other")
+        try FileManager.default.createDirectory(at: other, withIntermediateDirectories: true)
+        let store = RelayStore(dataURL: directory.appending(path: "local.json")) { _, _, _, _, _ in
+            AgentReply(text: "好的。")
+        }
+        try check(store.previousTesterRoleTarget == nil)
+        try check(!store.jumpToPreviousTesterRole())
+        store.addProject(name: "甲", directory: directory.path)
+        let projectA = try require(store.project)
+        let testerA = try require(projectA.roles.first { $0.kind == .tester })
+        store.addProject(name: "乙", directory: other.path)
+        let projectB = try require(store.project)
+        let testerB = try require(projectB.roles.first { $0.kind == .tester })
+        store.selectRole(testerB.id)
+        try check(store.selectedRoleID == testerB.id)
+        try check(store.jumpToPreviousTesterRole())
+        try check(store.selectedProjectID == projectA.id)
+        try check(store.selectedRoleID == testerA.id)
+        try check(store.jumpToPreviousTesterRole())
+        try check(store.selectedProjectID == projectB.id)
+        try check(store.selectedRoleID == testerB.id)
+        try check(KeyboardShortcuts.all.contains { $0.id == "prev-tester-role" && $0.keys == "⌃⌥⌘⇧Z" })
+        try check(KeyboardShortcuts.filter(query: "上一个测试").contains { $0.id == "prev-tester-role" })
     }
 
     func reviewProjectNextUncheckedAcceptanceCardShortcut() throws {
