@@ -997,6 +997,32 @@ final class RelayStore {
     /// 名字、大小、谁发的和所在消息首行一起带上。一
     /// 个附件都没有时为 nil，菜单项跟着禁用。⌘⇧A 是
     /// 打开附件一览，⌘⇧\ 是整份清单抄走。
+    /// 当前项目全部支的最近轮次记录总数：「对话」菜
+    /// 单里写出来，复制前知道会抄走几条；没选项目时
+    /// 是 0。
+    var currentProjectRecentTurnCount: Int {
+        guard let project else { return 0 }
+        return project.roles.reduce(0) { $0 + $1.recentTurns.count }
+    }
+
+    /// 当前项目最近轮次记录（GitHub Actions 运行列表
+    /// 按项目收窄的键盘思路）：汇报里写这个项目各支
+    /// 最近稳不稳时 ⌃⌘R 直接进剪贴板，一支一段，不
+    /// 用逐支切过去进分支设置点“复制全部”；每段是分
+    /// 支名标题加 TurnLog.text，一行一条、最新在
+    /// 上，只含有一条记录以上的支。一条记录都没有时
+    /// 为 nil，菜单项跟着禁用。⌘⌥⇧- 是当前分支，这
+    /// 个键是整个项目；R 记轮次记录（Record）。
+    var currentProjectRecentTurnsText: String? {
+        guard let project else { return nil }
+        let sections = project.roles.compactMap { role -> String? in
+            guard !role.recentTurns.isEmpty else { return nil }
+            return "# \(role.name) — 最近轮次记录\n\n\(TurnLog.text(role.recentTurns))"
+        }
+        guard !sections.isEmpty else { return nil }
+        return sections.joined(separator: "\n\n")
+    }
+
     var currentRoleAttachmentsMarkdown: String? {
         guard let role else { return nil }
         let entries = BranchAttachments.collect(from: role.messages)
@@ -2154,6 +2180,46 @@ final class RelayStore {
     @discardableResult
     func jumpToPreviousAwaitingRole() -> Bool {
         guard let target = previousAwaitingRoleTarget else { return false }
+        select(projectID: target.projectID, roleID: target.roleID)
+        return true
+    }
+
+    /// 下一个有收藏消息的分支（Slack Saved Items 按
+    /// 来源巡视的思路）：「前往」菜单的禁用状态也看
+    /// 它，没有别的分支有收藏时菜单项是灰的。
+    var nextStarredRoleTarget: (projectID: UUID, roleID: UUID)? {
+        StarredJump.nextStarred(projects: data.projects,
+                                currentProjectID: selectedProjectID,
+                                currentRoleID: selectedRoleID)
+    }
+
+    /// 跳到下一个有收藏消息的分支（⌃⌘J）：星标要点
+    /// 散在几个分支时挨个落过去连上下文一起看，不用
+    /// 开收藏一览逐条点；跨项目先切项目、再切分支，
+    /// 和跳未读同一条路；没有时什么都不做、返回
+    /// false。⌘⇧J 是下一条收藏消息，多按一个 ⌃ 是
+    /// 下一个有收藏的分支；J 记跳转（Jump）。
+    @discardableResult
+    func jumpToNextStarredRole() -> Bool {
+        guard let target = nextStarredRoleTarget else { return false }
+        select(projectID: target.projectID, roleID: target.roleID)
+        return true
+    }
+
+    /// 上一个有收藏消息的分支：「前往」菜单的禁用状
+    /// 态也看它，没有别的分支有收藏时菜单项是灰的。
+    var previousStarredRoleTarget: (projectID: UUID, roleID: UUID)? {
+        StarredJump.previousStarred(projects: data.projects,
+                                    currentProjectID: selectedProjectID,
+                                    currentRoleID: selectedRoleID)
+    }
+
+    /// 跳到上一个有收藏消息的分支（⌃⌘⇧J）：⌃⌘J
+    /// 跳过头了直接退回去，不用绕一整圈；没有时什么
+    /// 都不做、返回 false。
+    @discardableResult
+    func jumpToPreviousStarredRole() -> Bool {
+        guard let target = previousStarredRoleTarget else { return false }
         select(projectID: target.projectID, roleID: target.roleID)
         return true
     }
