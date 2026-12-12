@@ -81,10 +81,15 @@ enum StarredOverview {
     /// 回看这周留的要点时不用翻过一堆旧的；默认全部时间，和
     /// 以前一样，口径和全局搜索的时间范围一致（今天按自然日、
     /// 7 天 / 30 天按 24 小时回推）。
+    /// 只看有附件时只留带了附件的收藏（Slack 搜索按内容类型筛
+    /// 的思路，和全局搜索只看有附件同一条线）：要点是跟着截图
+    /// 或文件一起留的时，只看带了附件的那几条，点过去就能看
+    /// 原图原文件；默认关着，和以前一样，附件为空数组不算带了。
     static func groups(projects: [RelayProject], query: String = "",
                        sender: Sender = .all, projectID: UUID? = nil,
                        sort: Sort = .newestFirst, roleID: UUID? = nil,
                        range: GlobalSearch.TimeRange = .all,
+                       attachmentsOnly: Bool = false,
                        now: Date = Date()) -> [Group] {
         let query = query.trimmed
         return projects.filter { projectID == nil || $0.id == projectID }.compactMap { project in
@@ -93,6 +98,7 @@ enum StarredOverview {
                 let entries = role.messages.filter { message in
                     guard message.starred else { return false }
                     guard range.contains(message.created, now: now) else { return false }
+                    if attachmentsOnly, message.attachments?.isEmpty ?? true { return false }
                     if sender == .mine, !message.isUser { return false }
                     if sender == .ai, message.isUser { return false }
                     guard !query.isEmpty else { return true }
