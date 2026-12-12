@@ -171,6 +171,21 @@ struct DevRelayApp: App {
                 }
                 .keyboardShortcut("'", modifiers: [.command, .shift])
                 .disabled(store.currentProjectPendingMarkdown == nil)
+                // 复制全部项目待确认清单（GitHub 清单贴汇
+                // 报的键盘思路）：周报里写全部项目还积了几
+                // 张卡时 ⌘⌥⇧' 直接进剪贴板，不用先开待处
+                // 理总览再点复制；菜单里写清几张，没有待确
+                // 认卡时禁用。⌘⇧' 是本项目清单，多按一个
+                // ⌥ 是全部项目。
+                Button(store.pendingCardTotal > 0
+                       ? "复制全部项目待确认清单（\(store.pendingCardTotal) 张）"
+                       : "复制全部项目待确认清单") {
+                    if let text = store.allPendingMarkdown {
+                        _ = copyMessageText(text)
+                    }
+                }
+                .keyboardShortcut("'", modifiers: [.command, .option, .shift])
+                .disabled(store.allPendingMarkdown == nil)
                 // 删除当前项目（Linear 删除项目的键盘入口）：
                 // 项目做完了 ⌘⌥⌫ 直接弹确认框写清分支、消息、
                 // 卡数，确认后才删，不用先进项目设置找危险
@@ -255,6 +270,22 @@ struct DevRelayApp: App {
                 Button("上一个正在执行的分支") { store.jumpToPreviousRunning() }
                     .keyboardShortcut("[", modifiers: [.command, .option])
                     .disabled(store.previousRunningTarget == nil)
+                // 下一个有草稿的分支（Slack 草稿汇总的跳转
+                // 思路）：几个项目、几个分支各留了半句没发
+                // 出去的口令时，⌘⇧. 挨个回去接着写，不用
+                // 在侧边栏翻草稿标记；没有别的分支留着草稿
+                // 时禁用。⌘. 是停止当前轮次，多按一个 ⇧ 是
+                // 跳草稿。
+                Button("下一个有草稿的分支") { store.jumpToNextDraft() }
+                    .keyboardShortcut(".", modifiers: [.command, .shift])
+                    .disabled(store.nextDraftTarget == nil)
+                // 上一个有草稿的分支：⌘⇧. 跳过头了 ⌘⇧,
+                // 直接退回去，不用绕一整圈；没有别的分支留
+                // 着草稿时同样禁用。⌘, 是模型设置，多按一
+                // 个 ⇧ 是跳草稿。
+                Button("上一个有草稿的分支") { store.jumpToPreviousDraft() }
+                    .keyboardShortcut(",", modifiers: [.command, .shift])
+                    .disabled(store.previousDraftTarget == nil)
                 Divider()
                 // 后退 / 前进到看过的分支（浏览器 / VS Code 的思路）：
                 // 在几个项目、几个分支之间来回跳着看时 ⌘[ 直接退回
@@ -509,6 +540,19 @@ struct DevRelayApp: App {
                 Button("上一条带附件的消息") { store.jumpToPreviousAttachment() }
                     .keyboardShortcut("e", modifiers: [.command, .option, .shift])
                     .disabled(!store.canJumpToNextAttachment)
+                // 跳到下一条已中止的消息（GitHub Actions 跳
+                // 到下一条被取消运行的思路）：几轮跑太久手动
+                // 停掉后想回头看停在哪，⌘⇧= 一条一条跳过
+                // 去连上下文一起看；没有已中止的消息时禁用。
+                Button("下一条已中止的消息") { store.jumpToNextCancelled() }
+                    .keyboardShortcut("=", modifiers: [.command, .shift])
+                    .disabled(!store.canJumpToNextCancelled)
+                // 上一条已中止的消息：从最近一次停掉的往回
+                // 翻，⌘⇧- 一条一条退，不用绕一整圈；没有
+                // 已中止的消息时同样禁用。
+                Button("上一条已中止的消息") { store.jumpToPreviousCancelled() }
+                    .keyboardShortcut("-", modifiers: [.command, .shift])
+                    .disabled(!store.canJumpToNextCancelled)
                 Divider()
                 // 管理常用口令模板（Raycast Snippets 管理的思路）：模板
                 // 以前只能从输入框旁的菜单进管理页，键盘流敲 ⌘⇧L 直接
@@ -961,6 +1005,34 @@ struct DevRelayApp: App {
                 }
                 .keyboardShortcut("'", modifiers: [.command, .option])
                 .disabled(store.currentRoleOverviewText == nil)
+                // 复制当前分支轮次耗时（GitHub Actions 运行
+                // 耗时复制的键盘思路）：汇报里写这一支跑了
+                // 几轮、平均多久时 ⌘⌥⇧= 直接进剪贴板，不
+                // 用先进分支设置右键复制；还没跑完过一轮时
+                // 禁用。⌘⌥= 是重置面板宽度，多按一个 ⇧ 是
+                // 复制耗时。
+                Button("复制当前分支轮次耗时") {
+                    if let text = store.currentRoleTurnStatsText {
+                        _ = copyMessageText(text)
+                    }
+                }
+                .keyboardShortcut("=", modifiers: [.command, .option, .shift])
+                .disabled(store.currentRoleTurnStatsText == nil)
+                // 复制全部最近轮次记录（GitHub Actions 运行
+                // 列表复制的键盘思路）：这一支最近稳不稳要
+                // 整份贴进汇报时 ⌘⌥⇧- 直接进剪贴板，不用
+                // 先进分支设置点“复制全部”；菜单里写清几
+                // 条，一条记录都没有时禁用。⌘⌥- 是切换到
+                // 上一个模型，多按一个 ⇧ 是复制最近轮次。
+                Button(store.currentRoleRecentTurnCount > 0
+                       ? "复制全部最近轮次记录（\(store.currentRoleRecentTurnCount) 条）"
+                       : "复制全部最近轮次记录") {
+                    if let text = store.currentRoleRecentTurnsText {
+                        _ = copyMessageText(text)
+                    }
+                }
+                .keyboardShortcut("-", modifiers: [.command, .option, .shift])
+                .disabled(store.currentRoleRecentTurnsText == nil)
                 // 复制当前分支草稿（Slack 草稿汇总的键盘
                 // 思路）：写了一半的口令想贴到别的分支或
                 // 文档里接着写时 ⌘⌥⇧G 直接进剪贴板，不用

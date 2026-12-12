@@ -956,6 +956,33 @@ final class RelayStore {
         guard let role, !role.messages.isEmpty else { return nil }
         return RoleOverview.summary(for: role)
     }
+    /// 当前分支的轮次耗时一行（GitHub Actions 运行耗
+    /// 时复制的键盘思路）：汇报里写这一支跑了几轮、平
+    /// 均多久、最长多久时 ⌘⌥⇧= 直接进剪贴板，不用先
+    /// 进分支设置右键复制；没选分支或还没跑完过一轮
+    /// 时为 nil，菜单项跟着禁用。和分支设置里同一份
+    /// TurnStats.summary。⌘⌥= 是重置面板宽度，多按一
+    /// 个 ⇧ 是复制耗时。
+    var currentRoleTurnStatsText: String? {
+        role?.turnStats?.summary
+    }
+    /// 当前分支最近轮次记录条数：「对话」菜单里写出
+    /// 来，复制前知道会抄走几条；没选分支时是 0。
+    var currentRoleRecentTurnCount: Int {
+        role?.recentTurns.count ?? 0
+    }
+
+    /// 当前分支全部最近轮次记录（GitHub Actions 运行
+    /// 列表复制的键盘思路）：这一支最近稳不稳要整份贴
+    /// 进汇报时 ⌘⌥⇧- 直接进剪贴板，不用先进分支设置
+    /// 点“复制全部”；和分支设置同一份 TurnLog.text，
+    /// 一行一条、最新在上。没选分支或一条记录都没有
+    /// 时为 nil，菜单项跟着禁用。⌘⌥- 是切换到上一个
+    /// 模型，多按一个 ⇧ 是复制最近轮次。
+    var currentRoleRecentTurnsText: String? {
+        guard let role, !role.recentTurns.isEmpty else { return nil }
+        return TurnLog.text(role.recentTurns)
+    }
     /// 当前项目的概览一行（Linear / GitHub 统计行的键盘
     /// 思路）：汇报里写这个项目攒了几个分支、多少条
     /// 消息、几张卡还等着审时 ⌘⇧Z 直接进剪贴板，不用
@@ -1033,6 +1060,18 @@ final class RelayStore {
     var currentProjectPendingMarkdown: String? {
         guard let project, currentProjectPendingCount > 0 else { return nil }
         return PendingOverview.markdown(groups: PendingOverview.groups(projects: [project]))
+    }
+
+    /// 全部项目的待确认清单 Markdown（GitHub 清单贴
+    /// 汇报的键盘思路）：周报里要写全部项目还积了几张
+    /// 卡等着审时 ⌘⌥⇧' 直接进剪贴板，不用先开待处理
+    /// 总览再点复制；和总览复制同一份
+    /// PendingOverview.markdown，全部项目都写。没有待
+    /// 确认卡时为 nil，菜单项跟着禁用。⌘⇧' 是本项目
+    /// 清单，多按一个 ⌥ 是全部项目。
+    var allPendingMarkdown: String? {
+        guard pendingCardTotal > 0 else { return nil }
+        return PendingOverview.markdown(groups: PendingOverview.groups(projects: data.projects))
     }
 
     /// 下一张要审的待确认卡（Linear 审队列的思路）：全部项目里
@@ -1596,6 +1635,47 @@ final class RelayStore {
         jumpToMessageID = id
     }
 
+    /// 上次 ⌘⇧= 跳到的已中止消息（只记内存）：和收藏、
+    /// 口令、交接、附件跳转同一条路，再按一次从这条往
+    /// 后找，最后一条之后绕回第一条。
+    private var lastCancelledJumpID: UUID? = nil
+
+    /// 当前分支有没有已中止的消息：「对话」菜单的禁用
+    /// 状态也看它，没有时菜单项是灰的。
+    var canJumpToNextCancelled: Bool {
+        role?.messages.contains(where: \.cancelled) == true
+    }
+
+    /// 跳到下一条已中止的消息（GitHub Actions 跳到下一
+    /// 条被取消运行的思路）：几轮跑太久手动停掉后，想回
+    /// 头看停在哪、半截回复写了什么，逐条滚太慢；⌘⇧=
+    /// 一条一条跳过去，连上下文一起看。没有时什么都不
+    /// 做、返回 false。⌘⌥= 是重置面板宽度，少按一个
+    /// ⌥ 多按一个 ⇧ 是跳已中止。
+    @discardableResult
+    func jumpToNextCancelled() -> Bool {
+        guard let role,
+              let id = MessageJump.next(in: role.messages, after: lastCancelledJumpID,
+                                        where: \.cancelled) else { return false }
+        lastCancelledJumpID = id
+        jumpToMessageID = id
+        return true
+    }
+
+    /// 跳到上一条已中止的消息：从最近一次停掉的往回
+    /// 翻，⌘⇧- 一条一条退；和下一条共用上次落点，第
+    /// 一条之前绕回最后一条。没有时什么都不做、返回
+    /// false。
+    @discardableResult
+    func jumpToPreviousCancelled() -> Bool {
+        guard let role,
+              let id = MessageJump.previous(in: role.messages, before: lastCancelledJumpID,
+                                            where: \.cancelled) else { return false }
+        lastCancelledJumpID = id
+        jumpToMessageID = id
+        return true
+    }
+
     /// 上次 ⌘⇧[ / ⌘⇧] 跳到的那天第一条消息（只记内存）：
     /// 和收藏、口令跳转同一条路，再按一次从这条往后 /
     /// 往前找下一天；切到别的分支后这条不在新对话里，
@@ -1711,6 +1791,51 @@ final class RelayStore {
     @discardableResult
     func jumpToPreviousRunning() -> Bool {
         guard let target = previousRunningTarget else { return false }
+        select(projectID: target.projectID, roleID: target.roleID)
+        return true
+    }
+
+    /// 有草稿的分支 id 集合：草稿存在 UserDefaults 里，
+    /// 只有空白不算草稿，和侧边栏草稿标记同一口径。
+    private var draftRoleIDs: Set<UUID> {
+        let drafts = ComposerDrafts.load()
+        return Set(drafts.keys.filter { ComposerDrafts.hasDraft(for: $0, in: drafts) })
+    }
+
+    /// 下一个有草稿的分支（Slack 草稿汇总的跳转思路）：
+    /// 「前往」菜单的禁用状态也看它，没有别的分支留着
+    /// 草稿时菜单项是灰的。
+    var nextDraftTarget: (projectID: UUID, roleID: UUID)? {
+        DraftJump.nextDraft(projects: data.projects, drafts: draftRoleIDs,
+                            currentProjectID: selectedProjectID,
+                            currentRoleID: selectedRoleID)
+    }
+
+    /// 跳到下一个有草稿的分支（⌘⇧.）：几个分支各留了
+    /// 半句口令时挨个回去接着写，跨项目先切项目、再切
+    /// 分支，和跳未读同一条路；没有时什么都不做、返回
+    /// false。⌘. 是停止当前轮次，多按一个 ⇧ 是跳草稿。
+    @discardableResult
+    func jumpToNextDraft() -> Bool {
+        guard let target = nextDraftTarget else { return false }
+        select(projectID: target.projectID, roleID: target.roleID)
+        return true
+    }
+
+    /// 上一个有草稿的分支：「前往」菜单的禁用状态也看
+    /// 它，没有别的分支留着草稿时菜单项是灰的。
+    var previousDraftTarget: (projectID: UUID, roleID: UUID)? {
+        DraftJump.previousDraft(projects: data.projects, drafts: draftRoleIDs,
+                                currentProjectID: selectedProjectID,
+                                currentRoleID: selectedRoleID)
+    }
+
+    /// 跳到上一个有草稿的分支（⌘⇧,）：⌘⇧. 跳过头了
+    /// 直接退回去，不用绕一整圈；没有时什么都不做、
+    /// 返回 false。⌘, 是模型设置，多按一个 ⇧ 是跳草稿。
+    @discardableResult
+    func jumpToPreviousDraft() -> Bool {
+        guard let target = previousDraftTarget else { return false }
         select(projectID: target.projectID, roleID: target.roleID)
         return true
     }

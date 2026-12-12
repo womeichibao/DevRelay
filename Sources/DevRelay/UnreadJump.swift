@@ -110,3 +110,47 @@ enum RunningJump {
         return nil
     }
 }
+
+/// 有草稿的分支之间跳转（Slack 草稿汇总的同款思路，用在跳转上）：
+/// 几个项目、几个分支各留了半句没发出去的口令时，⌘K 只看草稿还要
+/// 敲字选、侧边栏草稿标记要挨个项目翻；按项目顺序、项目内侧边栏
+/// 顺序（置顶在前）从当前分支往后/往前找下一个有草稿的，找不到
+/// 绕回开头/末尾。已归档分支不算（侧边栏收在已归档里），当前分支
+/// 本身不算（正在写的这支有草稿也不原地打转）。纯函数，方便测试。
+enum DraftJump {
+    static func nextDraft(projects: [RelayProject], drafts: Set<UUID>,
+                          currentProjectID: UUID?,
+                          currentRoleID: UUID?) -> (projectID: UUID, roleID: UUID)? {
+        let ordered = UnreadJump.ordered(projects: projects)
+        guard !ordered.isEmpty else { return nil }
+        let start = ordered.firstIndex {
+            $0.projectID == currentProjectID && $0.role.id == currentRoleID
+        }.map { $0 + 1 } ?? 0
+        for offset in 0..<ordered.count {
+            let entry = ordered[(start + offset) % ordered.count]
+            if entry.projectID == currentProjectID && entry.role.id == currentRoleID { continue }
+            if drafts.contains(entry.role.id) {
+                return (projectID: entry.projectID, roleID: entry.role.id)
+            }
+        }
+        return nil
+    }
+
+    static func previousDraft(projects: [RelayProject], drafts: Set<UUID>,
+                              currentProjectID: UUID?,
+                              currentRoleID: UUID?) -> (projectID: UUID, roleID: UUID)? {
+        let ordered = UnreadJump.ordered(projects: projects)
+        guard !ordered.isEmpty else { return nil }
+        let start = ordered.firstIndex {
+            $0.projectID == currentProjectID && $0.role.id == currentRoleID
+        }.map { $0 - 1 } ?? ordered.count - 1
+        for offset in 0..<ordered.count {
+            let entry = ordered[((start - offset) % ordered.count + ordered.count) % ordered.count]
+            if entry.projectID == currentProjectID && entry.role.id == currentRoleID { continue }
+            if drafts.contains(entry.role.id) {
+                return (projectID: entry.projectID, roleID: entry.role.id)
+            }
+        }
+        return nil
+    }
+}
