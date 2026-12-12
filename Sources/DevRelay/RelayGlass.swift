@@ -13,6 +13,7 @@ extension View {
 private struct RelayActionStyle: ButtonStyle {
     @Environment(\.isEnabled) private var enabled
     @Environment(\.controlSize) private var controlSize
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let prominent: Bool
 
     func makeBody(configuration: Configuration) -> some View {
@@ -34,7 +35,8 @@ private struct RelayActionStyle: ButtonStyle {
                 }
             }
             .contentShape(capsule)
-            .opacity(configuration.isPressed ? 0.74 : enabled ? 1 : 0.62)
+            .opacity(configuration.isPressed ? 0.82 : enabled ? 1 : 0.62)
+            .animation(reduceMotion ? nil : RelayMotion.feedback, value: configuration.isPressed)
     }
 }
 
@@ -70,10 +72,6 @@ struct RelaySegmentedControl: View {
     @Binding var showsSecond: Bool
     @Namespace private var lens
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    // Liquid Glass Slider 的透镜思路：切换时选中药丸先胀开再弹簧回弹，
-    // 像按住的玻璃拇指张成透镜；减弱动效时不做胀开。
-    @State private var lensOpen = false
-
     var body: some View {
         HStack(spacing: 2) {
             segment(first, selected: !showsSecond) { select(second: false) }
@@ -105,8 +103,6 @@ struct RelaySegmentedControl: View {
                         .fill(RelayPalette.slip.opacity(0.55))
                         .relayGlass(in: Capsule(), interactive: true)
                         .matchedGeometryEffect(id: "selection", in: lens)
-                        .scaleEffect(x: 1, y: lensOpen ? 1.32 : 1)
-                        .animation(.spring(response: 0.34, dampingFraction: 0.55), value: lensOpen)
                 }
             }
             .contentShape(Capsule())
@@ -117,14 +113,8 @@ struct RelaySegmentedControl: View {
     }
 
     private func select(second: Bool) {
-        if !reduceMotion {
-            lensOpen = true
-            Task { @MainActor in
-                try? await Task.sleep(for: .milliseconds(240))
-                lensOpen = false
-            }
-        }
-        withAnimation(reduceMotion ? nil : .smooth(duration: 0.25)) {
+        guard showsSecond != second else { return }
+        withAnimation(reduceMotion ? nil : RelayMotion.state) {
             showsSecond = second
         }
     }

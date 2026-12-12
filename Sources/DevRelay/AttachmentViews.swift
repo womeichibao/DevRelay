@@ -123,31 +123,31 @@ struct SentAttachmentStrip: View {
         board.writeObjects([image])
     }
 
-    /// 另存为：把附件原文件拷到用户选的位置，默认文件名就是附件名；
-    /// 目标已存在时先删掉再拷（保存面板已经问过是否覆盖）。
+    /// 另存为时保留原文件，直到副本写入成功。
     private func saveAttachment(_ attachment: RelayAttachment, from url: URL) {
         AttachmentSave.save(attachment, from: url) { store.errorMessage = $0 }
     }
 }
 
-/// 附件另存为（Preview / Finder 的思路）：已发附件条、附件一览和
-/// 全局搜索附件结果共用同一份保存逻辑，默认文件名就是附件名，
-/// 目标已存在时先删掉再拷（保存面板已经问过是否覆盖），失败时
-/// 把原因交回调用方报错，不静默吞掉。
+/// 已发附件、附件一览和全局搜索共用系统保存面板与原子写入。
+@MainActor
 enum AttachmentSave {
     static func save(_ attachment: RelayAttachment, from url: URL,
-                     onError: (String) -> Void) {
+                     onError: @escaping @MainActor (String) -> Void) {
         let panel = NSSavePanel()
         panel.nameFieldStringValue = attachment.name
         panel.canCreateDirectories = true
-        guard panel.runModal() == .OK, let destination = panel.url else { return }
-        do {
-            if FileManager.default.fileExists(atPath: destination.path) {
-                try FileManager.default.removeItem(at: destination)
+        panel.begin { response in
+            guard response == .OK, let destination = panel.url else { return }
+            Task { @MainActor in
+                do {
+                    try await Task.detached(priority: .userInitiated) {
+                        try AttachmentExport.saveCopy(from: url, to: destination)
+                    }.value
+                } catch {
+                    onError("另存为失败：\(error.localizedDescription)")
+                }
             }
-            try FileManager.default.copyItem(at: url, to: destination)
-        } catch {
-            onError("另存为失败：\(error.localizedDescription)")
         }
     }
 }

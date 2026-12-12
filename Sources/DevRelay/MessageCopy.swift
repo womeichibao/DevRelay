@@ -118,9 +118,12 @@ enum MessageCopy {
             result += rest[..<open]
             rest = rest[open...]
             guard let closeBracket = rest.firstIndex(of: "]"),
-                  let paren = rest.index(closeBracket, offsetBy: 1, limitedBy: rest.endIndex),
-                  rest[paren] == "(",
-                  let closeParen = rest.firstIndex(of: ")") else {
+                  rest[rest.index(after: closeBracket)...].first == "(" else {
+                result += rest
+                return result
+            }
+            let openParen = rest.index(after: closeBracket)
+            guard let closeParen = rest[rest.index(after: openParen)...].firstIndex(of: ")") else {
                 result += rest
                 return result
             }

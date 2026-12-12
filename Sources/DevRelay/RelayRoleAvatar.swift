@@ -94,7 +94,7 @@ private struct RoleBotArtwork: NSViewRepresentable {
 private final class BotLayerView: NSView {
     private let drawing: ReferenceArtwork.Drawing
     private let phaseOffset: Double
-    private let swayLayer = CALayer()
+    private let artworkLayer = CALayer()
     private let gazeLayer = CALayer()
     private let blinkLayer = CALayer()
     private let shapes: [CAShapeLayer]
@@ -116,9 +116,9 @@ private final class BotLayerView: NSView {
         }
         super.init(frame: .zero)
         wantsLayer = true
-        layer?.addSublayer(swayLayer)
-        if let body = shapes.first { swayLayer.addSublayer(body) }
-        swayLayer.addSublayer(gazeLayer)
+        layer?.addSublayer(artworkLayer)
+        if let body = shapes.first { artworkLayer.addSublayer(body) }
+        artworkLayer.addSublayer(gazeLayer)
         gazeLayer.addSublayer(blinkLayer)
         shapes.dropFirst().forEach { blinkLayer.addSublayer($0) }
     }
@@ -144,7 +144,7 @@ private final class BotLayerView: NSView {
         layoutSize = bounds.size
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        swayLayer.frame = bounds
+        artworkLayer.frame = bounds
         gazeLayer.bounds = bounds
         gazeLayer.position = CGPoint(x: bounds.midX, y: bounds.midY)
         blinkLayer.bounds = bounds
@@ -159,17 +159,14 @@ private final class BotLayerView: NSView {
         updateGaze(animated: false)
         CATransaction.commit()
 
-        swayLayer.removeAnimation(forKey: "sway")
         updateMotion()
     }
 
     func update(presence: RelayRoleAvatar.Presence, pointer: CGPoint?, animateGaze: Bool) {
-        let swayChanged = presence != self.presence
         let gazeChanged = pointer != self.pointer
         self.presence = presence
         self.pointer = pointer
 
-        if swayChanged { swayLayer.removeAnimation(forKey: "sway") }
         if gazeChanged || !animateGaze { updateGaze(animated: animateGaze) }
         updateMotion()
     }
@@ -195,7 +192,7 @@ private final class BotLayerView: NSView {
         if animated, window != nil {
             let slide = CABasicAnimation(keyPath: "transform")
             slide.fromValue = NSValue(caTransform3D: from)
-            slide.duration = 0.12
+            slide.duration = RelayMotion.feedbackDuration
             slide.timingFunction = CAMediaTimingFunction(name: .easeOut)
             gazeLayer.add(slide, forKey: "gaze")
         }
@@ -203,28 +200,10 @@ private final class BotLayerView: NSView {
 
     private func updateMotion() {
         guard window != nil, layoutSize.width > 0 else {
-            swayLayer.removeAnimation(forKey: "sway")
             blinkLayer.removeAnimation(forKey: "blink")
             return
         }
-        if presence == .still {
-            swayLayer.removeAnimation(forKey: "sway")
-        } else if swayLayer.animation(forKey: "sway") == nil {
-            let working = presence == .working
-            let angle = (working ? 8.0 : 3.5) * .pi / 180
-            let rise = layoutSize.height * (working ? 0.08 : 0.035)
-            let rotation = sway(keyPath: "transform.rotation.z", amplitude: angle)
-            let vertical = sway(keyPath: "transform.translation.y", amplitude: rise)
-            let loop = CAAnimationGroup()
-            loop.duration = working ? 1.7 : 4.8
-            rotation.duration = loop.duration
-            vertical.duration = loop.duration
-            loop.animations = [rotation, vertical]
-            loop.repeatCount = .infinity
-            swayLayer.add(loop, forKey: "sway")
-        }
-
-        if presence == .still, pointer == nil {
+        if pointer == nil, presence != .present {
             blinkLayer.removeAnimation(forKey: "blink")
         } else if blinkLayer.animation(forKey: "blink") == nil {
             let blink = CAKeyframeAnimation(keyPath: "transform.scale.y")
@@ -235,14 +214,6 @@ private final class BotLayerView: NSView {
             blink.repeatCount = .infinity
             blinkLayer.add(blink, forKey: "blink")
         }
-    }
-
-    private func sway(keyPath: String, amplitude: CGFloat) -> CAKeyframeAnimation {
-        let animation = CAKeyframeAnimation(keyPath: keyPath)
-        animation.values = [0, amplitude, 0, -amplitude, 0]
-        animation.keyTimes = [0, 0.25, 0.5, 0.75, 1]
-        animation.timingFunctions = [.easeOut, .easeIn, .easeOut, .easeIn].map(CAMediaTimingFunction.init(name:))
-        return animation
     }
 }
 
@@ -275,20 +246,20 @@ struct WelcomeBotRow: View {
                 .rotationEffect(.degrees(pose.angle))
                 .opacity(appeared || reduceMotion ? 1 : 0)
                 .offset(y: pose.y * 0.4 + offset(rise: pose.rise))
-                .animation(reduceMotion ? nil : .easeOut(duration: 0.34).delay(Double(index) * 0.027),
+                .animation(reduceMotion ? nil : RelayMotion.navigation.delay(Double(index) * 0.012),
                            value: appeared)
-                .animation(reduceMotion ? nil : .easeOut(duration: 0.25), value: hovering)
+                .animation(reduceMotion ? nil : RelayMotion.feedback, value: hovering)
             }
         }
         .frame(height: 86)
         .contentShape(Rectangle())
-        .onHover { hovering = $0 }
+        .onHover { hovering = !reduceMotion && $0 }
         .onAppear { appeared = true }
         .accessibilityHidden(true)
     }
 
     private func offset(rise: CGFloat) -> CGFloat {
         guard !reduceMotion else { return 0 }
-        return (appeared ? 0 : 16) - (hovering ? rise * 0.28 : 0)
+        return (appeared ? 0 : 8) - (hovering ? rise * 0.14 : 0)
     }
 }

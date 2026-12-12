@@ -31,6 +31,7 @@ struct WorkflowTests {
         try tests.historyMergeMatchesByNativeID()
         try await tests.nativeIDsAreStampedOnFinishedTurn()
         try await tests.cancelThenSendAgain()
+        try await tests.cancelledCardWaitsForDeliveryCheck()
         try tests.adapterParsingIsDefensive()
         try tests.pendingCardCountsPerRole()
         try tests.projectUnreadCountsSumRoles()
@@ -42,6 +43,7 @@ struct WorkflowTests {
         try tests.codexHistoryKeepsOnlyRecentMessages()
         try tests.awaitingCardsAreOldestFirst()
         try await tests.retryAfterFailedTurn()
+        try await tests.sendWaitsUntilMessageCanBeSaved()
         try tests.dataBackupKeepsPreviousSave()
         try tests.conversationSearchFindsMatches()
         try tests.conversationSearchOptionsMatchCaseAndWholeWord()
@@ -523,6 +525,7 @@ struct WorkflowTests {
         try tests.branchAttachmentsMarkdownListsShownEntries()
         try tests.branchAttachmentsEntryHasMessageDate()
         try tests.attachmentExportUniqueNameDedupes()
+        try tests.attachmentSavePreservesExistingFileOnReadFailure()
         try tests.attachmentExportPlanSkipsMissingFiles()
         try tests.attachmentFolderExpansionExpandsTopLevelFiles()
         try tests.conversationExportHTMLStructuresPage()
@@ -1400,17 +1403,38 @@ struct WorkflowTests {
         let role = try require(store.role)
         try check(store.send("慢慢写"))
         try await Task.sleep(for: .milliseconds(50))
+        try check(store.send("再发一条"))
         store.cancelTurn(for: role.id)
         try await waitForTurns(store)
         try check(!store.isRunning(role.id))
         try check(store.streamingText[role.id] == nil)
         try check(store.role?.messages.count == 1)
         try check(store.role?.messages.first?.isUser == true)
-        // 中止后可继续发送。
-        try check(store.send("再发一条"))
+        try check(store.queuedCount(for: role.id) == 1)
+        store.resumeQueue(for: role.id)
         try await waitForTurns(store)
+        try check(store.queuedCount(for: role.id) == 0)
         try check(store.role?.messages.count == 3)
         try check(store.role?.messages.last?.text == "第二条已收到。")
+    }
+
+    func cancelledCardWaitsForDeliveryCheck() async throws {
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = RelayStore(dataURL: directory.appending(path: "local.json")) { _, _, _, _, _ in
+            try await Task.sleep(for: .seconds(10))
+            return AgentReply(text: "已收到")
+        }
+        store.addProject(name: "示例", directory: directory.path)
+        let business = try require(store.project?.business)
+        let recipient = try require(store.project?.roles.first(where: { $0.kind == .developer }))
+        let card = RelayCard(source: business.id, target: recipient.id, title: "验证派单", brief: "核对登录流程")
+        store.saveCard(card)
+        store.confirmCard(card.id)
+        try check(store.project?.cards.first?.status == .sending)
+        store.cancelTurn(for: recipient.id)
+        try await waitForTurns(store)
+        try check(store.project?.cards.first?.status == .uncertain)
     }
 
     func adapterParsingIsDefensive() throws {
@@ -1589,6 +1613,28 @@ struct WorkflowTests {
         try check(store.role?.messages.map(\.text) == ["核对退款规则", "第二次好了。"])
     }
 
+    func sendWaitsUntilMessageCanBeSaved() async throws {
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let workspace = directory.appending(path: "local.json")
+        let storedWorkspace = directory.appending(path: "saved.json")
+        let store = RelayStore(dataURL: workspace) { _, _, _, _, _ in AgentReply(text: "已收到") }
+        store.addProject(name: "示例", directory: directory.path)
+        let role = try require(store.role)
+        try FileManager.default.moveItem(at: workspace, to: storedWorkspace)
+        try FileManager.default.createDirectory(at: workspace, withIntermediateDirectories: false)
+        try check(!store.send("保存后发送"))
+        try check(!store.isRunning(role.id))
+        try check(!store.canRetry(for: role.id))
+        try check(store.role?.messages.isEmpty == true)
+
+        try FileManager.default.removeItem(at: workspace)
+        try FileManager.default.moveItem(at: storedWorkspace, to: workspace)
+        try check(store.send("保存后发送"))
+        try await waitForTurns(store)
+        try check(store.role?.messages.map(\.text) == ["保存后发送", "已收到"])
+    }
+
     func turnFailureStaysVisibleUntilRetry() async throws {
         // 轮次失败的原因留在对话里：只弹一次 alert 很容易错过，失败横幅要一直
         // 留到下一轮开始；重新生成成功后横幅消失。
@@ -1602,13 +1648,17 @@ struct WorkflowTests {
         store.addProject(name: "示例", directory: directory.path)
         let role = try require(store.role)
         try check(store.send("核对退款规则"))
+        try check(store.send("排队核对验收条件"))
         try await waitForTurns(store)
+        try check(store.queuedCount(for: role.id) == 1)
         try check(store.lastTurnError[role.id] == "模拟失败。")
+        try check(store.errorMessage == nil)
         try check(store.canRetry(for: role.id))
         try check(store.retryLastTurn(for: role.id))
         try await waitForTurns(store)
         try check(store.lastTurnError[role.id] == nil)
-        try check(store.role?.messages.map(\.text) == ["核对退款规则", "第二次好了。"])
+        try check(store.queuedCount(for: role.id) == 0)
+        try check(store.role?.messages.map(\.text) == ["核对退款规则", "第二次好了。", "排队核对验收条件", "第二次好了。"])
     }
 
     func roleSearchFiltersByNameModelNote() throws {
@@ -1632,6 +1682,8 @@ struct WorkflowTests {
         try check(MessageCopy.plainText(from: source) == "这是 加粗 和 斜体、还有 代码 与 文档。")
         try check(MessageCopy.plainText(from: "看 ![截图](a.png) 再说") == "看 截图 再说")
         try check(MessageCopy.plainText(from: "不成对的 * 星号留着") == "不成对的 * 星号留着")
+        try check(MessageCopy.plainText(from: "结果 [OK]\n[]") == "结果 [OK]\n[]")
+        try check(MessageCopy.plainText(from: "[条件 )](https://example.com) 已确认") == "条件 ) 已确认")
     }
 
     func messageCopyStripsBlocks() throws {
@@ -2670,9 +2722,11 @@ struct WorkflowTests {
             QuickSwitchItem(id: UUID(), name: "主业务", project: "示例", projectID: projectID, model: "gpt-5", pending: 0, archived: true, running: true),
         ]
         let all = QuickSwitch.filter(items, query: "")
-        try check(all.map(\.name) == ["开发", "测试", "主业务"])
-        try check(all.first?.running == true)
-        try check(all[1].running == false)
+        try check(all.map(\.name) == ["开发", "测试"].sorted {
+            $0.localizedStandardCompare($1) == .orderedAscending
+        } + ["主业务"])
+        try check(all.first { $0.name == "开发" }?.running == true)
+        try check(all.first { $0.name == "测试" }?.running == false)
         try check(all.last?.running == true)
     }
 
@@ -2685,8 +2739,8 @@ struct WorkflowTests {
             QuickSwitchItem(id: UUID(), name: "测试", project: "示例", projectID: projectID, model: "claude", pending: 0, archived: false),
         ]
         let all = QuickSwitch.filter(items, query: "")
-        try check(all.first?.note == "只写登录接口")
-        try check(all.last?.note == "")
+        try check(all.first { $0.name == "开发" }?.note == "只写登录接口")
+        try check(all.first { $0.name == "测试" }?.note == "")
         // 备注跟着条目走过过滤：按名字筛出来后备注还在。
         try check(QuickSwitch.filter(items, query: "开发").first?.note == "只写登录接口")
     }
@@ -2700,8 +2754,8 @@ struct WorkflowTests {
             QuickSwitchItem(id: UUID(), name: "测试", project: "示例", projectID: projectID, model: "claude", pending: 0, archived: false),
         ]
         let all = QuickSwitch.filter(items, query: "")
-        try check(all.first?.unread == 3)
-        try check(all.last?.unread == 0)
+        try check(all.first { $0.name == "开发" }?.unread == 3)
+        try check(all.first { $0.name == "测试" }?.unread == 0)
         // 未读数跟着条目走过过滤：按名字筛出来后未读数还在。
         try check(QuickSwitch.filter(items, query: "开发").first?.unread == 3)
     }
@@ -2715,8 +2769,8 @@ struct WorkflowTests {
             QuickSwitchItem(id: UUID(), name: "测试", project: "示例", projectID: projectID, model: "claude", pending: 0, archived: false),
         ]
         let all = QuickSwitch.filter(items, query: "")
-        try check(all.first?.draft == true)
-        try check(all.last?.draft == false)
+        try check(all.first { $0.name == "开发" }?.draft == true)
+        try check(all.first { $0.name == "测试" }?.draft == false)
         try check(QuickSwitch.filter(items, query: "开发").first?.draft == true)
     }
 
@@ -2730,8 +2784,8 @@ struct WorkflowTests {
             QuickSwitchItem(id: UUID(), name: "测试", project: "示例", projectID: projectID, model: "claude", pending: 0, archived: false),
         ]
         let all = QuickSwitch.filter(items, query: "")
-        try check(all.first?.lastMessageAt == lastMessageAt)
-        try check(all.last?.lastMessageAt == nil)
+        try check(all.first { $0.name == "开发" }?.lastMessageAt == lastMessageAt)
+        try check(all.first { $0.name == "测试" }?.lastMessageAt == nil)
         try check(QuickSwitch.filter(items, query: "开发").first?.lastMessageAt == lastMessageAt)
     }
 
@@ -11861,14 +11915,23 @@ struct WorkflowTests {
             return AgentReply(text: "已完成。")
         }
         store.addProject(name: "示例", directory: directory.path)
+        let projectID = try require(store.project?.id)
         let roleID = try require(store.role?.id)
         try check(store.send("第一句"))
         try check(store.isRunning(roleID))
         try check(store.send("第二句"))
         try check(store.queuedCount(for: roleID) == 1)
-        try await waitForTurns(store)
+        let otherDirectory = directory.appending(path: "another-project")
+        try FileManager.default.createDirectory(at: otherDirectory, withIntermediateDirectories: true)
+        store.addProject(name: "另一项目", directory: otherDirectory.path)
+        try check(store.project?.id != projectID)
+        for _ in 0..<200 where store.isRunning(roleID) {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        try check(!store.isRunning(roleID))
+        try check(store.project?.id != projectID)
         try check(store.queuedCount(for: roleID) == 0)
-        let userMessages = store.project?.role(roleID)?.messages.filter(\.isUser) ?? []
+        let userMessages = store.data.projects.first(where: { $0.id == projectID })?.role(roleID)?.messages.filter(\.isUser) ?? []
         try check(userMessages.map(\.text) == ["第一句", "第二句"])
     }
 
@@ -12120,6 +12183,13 @@ struct WorkflowTests {
         try check(cased.count == 3)
         try check(cased[0] == ("Hello", true))
         try check(cased[2] == ("hello", true))
+        let unicode = "İstanbul 下一个 CARD"
+        let unicodeSegments = GlobalSearch.highlightedSegments(unicode, query: "card")
+        try check(unicodeSegments.count == 2)
+        try check(unicodeSegments.first?.text == "İstanbul 下一个 ")
+        try check(unicodeSegments.last?.text == "CARD" && unicodeSegments.last?.matched == true)
+        let unicodeMessage = RelayMessage(isUser: false, text: unicode)
+        try check(GlobalSearch.snippet(for: unicodeMessage, query: "card", radius: 0) == "…CARD")
         let unmatched = GlobalSearch.highlightedSegments("完全不相关", query: "目标词")
         try check(unmatched.count == 1)
         try check(unmatched[0] == ("完全不相关", false))
@@ -15023,6 +15093,26 @@ struct WorkflowTests {
         try check(plan.items.map(\.name) == ["报告.pdf", "报告 (2).pdf"])
         try check(plan.items.first?.source == real)
         try check(plan.skipped == 1)
+    }
+
+    func attachmentSavePreservesExistingFileOnReadFailure() throws {
+        let folder = try fixture()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let source = folder.appending(path: "原件.txt")
+        let target = folder.appending(path: "副本.txt")
+        let original = Data("已有内容".utf8)
+        let replacement = Data("新内容".utf8)
+        try original.write(to: target)
+        try check((try? AttachmentExport.saveCopy(from: source, to: target)) == nil)
+        let retained = try Data(contentsOf: target)
+        try check(retained == original)
+        try replacement.write(to: source)
+        try AttachmentExport.saveCopy(from: source, to: target)
+        let saved = try Data(contentsOf: target)
+        try check(saved == replacement)
+        try AttachmentExport.saveCopy(from: source, to: source)
+        let unchanged = try Data(contentsOf: source)
+        try check(unchanged == replacement)
     }
 
     func attachmentFolderExpansionExpandsTopLevelFiles() throws {
