@@ -3193,6 +3193,7 @@ private struct HandoffPane: View {
     let newCard: () -> Void
     let canCreate: Bool
     @State private var showingHistory = false
+    @State private var confirmingClearFinished = false
     // 待处理卡片的筛选（Linear 的 F 过滤）：状态药丸 + 接收分支 + 来源分支 + 关键字，
     // 卡多的时候不用一眼一眼翻。状态、分组、排序记进 UserDefaults（Linear
     // 视图状态的思路），重启后接着上次的口径；接收/来源是本项目的分支
@@ -3215,6 +3216,12 @@ private struct HandoffPane: View {
 
     private var history: [RelayCard] {
         project.historyCards()
+    }
+
+    /// 已回传和已撤销的卡：只剩记录价值，清理时只清这两类，
+    /// 等待回传的已送达卡还要等结果，不动。
+    private var finishedCount: Int {
+        project.cards.count { [.returned, .cancelled].contains($0.status) }
     }
 
     private var filtering: Bool {
@@ -3257,6 +3264,24 @@ private struct HandoffPane: View {
                 showsSecond: $showingHistory
             )
             .padding(.horizontal, 16)
+
+            // 清理已完成（Linear 清理已完成议题的思路）：已回传和已撤销
+            // 的卡攒多了记录越来越长，在记录页一次清掉；等待回传的不动。
+            if showingHistory && finishedCount > 0 {
+                HStack(spacing: 6) {
+                    Text("已完成 \(finishedCount) 张（已回传 / 已撤销）")
+                        .font(.system(size: 11))
+                        .foregroundStyle(RelayPalette.muted)
+                    Spacer()
+                    Button("清理已完成…") { confirmingClearFinished = true }
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(RelayPalette.accent)
+                        .buttonStyle(.plain)
+                        .help("删掉已回传和已撤销的交接卡")
+                }
+                .padding(.horizontal, 20)
+                .padding(.top, 10)
+            }
 
             overdueBanner
                 .padding(.horizontal, 16)
@@ -3343,6 +3368,14 @@ private struct HandoffPane: View {
         .onChange(of: filterStatus) { _, _ in savePreferences() }
         .onChange(of: grouping) { _, _ in savePreferences() }
         .onChange(of: sortOrder) { _, _ in savePreferences() }
+        .confirmationDialog("清理已完成的交接卡？", isPresented: $confirmingClearFinished) {
+            Button("清理 \(finishedCount) 张", role: .destructive) {
+                store.clearFinishedCards(in: project.id)
+            }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("会删掉本项目 \(finishedCount) 张已回传和已撤销的交接卡，待处理和等待回传的不动。删了不能恢复，想留记录先导出全部交接记录。")
+        }
     }
 
     private func savePreferences() {
