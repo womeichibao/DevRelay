@@ -74,7 +74,11 @@ enum QuickSwitch {
     /// 开关可以叠加，都关着时和以前一样。只看置顶同理（Slack
     /// 星标频道 / Linear 收藏的思路）：项目和分支攒多了，只想在
     /// 天天用的几支之间跳时只列置顶的，不用敲字也不用在全部
-    /// 支里翻；五个开关可以叠加，都关着时和以前一样。
+    /// 支里翻；五个开关可以叠加，都关着时和以前一样。只看
+    /// 已归档同理（Slack 已归档频道 / Linear 已归档议题的
+    /// 思路）：归档的分支平时沉底，想找回旧需求那支翻记录
+    /// 时只列已归档的，不用在全部支里找“已归档”标记；六个
+    /// 开关可以叠加，都关着时和以前一样。
     /// 顺序按项目分组：多个项目时先按项目排，段内未归档的在前、归档的
     /// 沉底，同组内按名字排；面板按这个顺序分段显示，键盘上下键走的
     /// 也是这个顺序，和屏幕上看到的一致。项目顺序取输入里第一次出现
@@ -84,13 +88,15 @@ enum QuickSwitch {
                        pendingOnly: Bool = false,
                        runningOnly: Bool = false,
                        draftOnly: Bool = false,
-                       pinnedOnly: Bool = false) -> [QuickSwitchItem] {
+                       pinnedOnly: Bool = false,
+                       archivedOnly: Bool = false) -> [QuickSwitchItem] {
         let needle = query.trimmed.lowercased()
         var scoped = unreadOnly ? items.filter { $0.unread > 0 } : items
         if pendingOnly { scoped = scoped.filter { $0.pending > 0 } }
         if runningOnly { scoped = scoped.filter { $0.running } }
         if draftOnly { scoped = scoped.filter { $0.draft } }
         if pinnedOnly { scoped = scoped.filter { $0.pinned } }
+        if archivedOnly { scoped = scoped.filter { $0.archived } }
         let filtered: [QuickSwitchItem]
         if needle.isEmpty {
             filtered = scoped
