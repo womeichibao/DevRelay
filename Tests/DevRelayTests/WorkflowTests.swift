@@ -8697,8 +8697,8 @@ struct WorkflowTests {
         // ⌃⌥⌘R 跳下一个有分支备注的分支：没写备
         // 注、或备注只有空白时没有落点、菜单项禁
         // 用；两个项目各有一支开发写了备注时，从
-        // 乙的主业务下一个绕回甲的开发，再下一个
-        // 到乙的开发。快捷键已登记，敲“下一个有分
+        // 乙的主业务下一个先到乙的开发，再下一个
+        // 绕回甲的开发。快捷键已登记，敲“下一个有分
         // 支备注”能查到。
         let directory = try fixture()
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -8726,11 +8726,11 @@ struct WorkflowTests {
         try check(store.saveRole(developerB))
         try check(store.selectedRoleID == businessB.id)
         try check(store.jumpToNextBranchNoteRole())
-        try check(store.selectedProjectID == projectA.id)
-        try check(store.selectedRoleID == developerA.id)
-        try check(store.jumpToNextBranchNoteRole())
         try check(store.selectedProjectID == projectB.id)
         try check(store.selectedRoleID == developerB.id)
+        try check(store.jumpToNextBranchNoteRole())
+        try check(store.selectedProjectID == projectA.id)
+        try check(store.selectedRoleID == developerA.id)
         try check(KeyboardShortcuts.all.contains { $0.id == "next-branch-note-role" && $0.keys == "⌃⌥⌘R" })
         try check(KeyboardShortcuts.filter(query: "下一个有分支备注").contains { $0.id == "next-branch-note-role" })
     }
