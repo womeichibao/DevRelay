@@ -3449,6 +3449,12 @@ struct AssistantMessage: View {
             }
             // 复制发送时刻：同用户消息，完整日期时间和时刻悬停同一口径。
             Button("复制发送时刻") { _ = copyMessageText(RelayTime.fullString(from: message.created)) }
+            // 复制模型名（VS Code 复制模型标识的思路，和侧边栏右键
+            // 复制模型名同一条线）：汇报里写这句是谁答的时右键直接抄，
+            // 没记模型的老回复不给这一项。
+            if let model = ConversationExport.modelLabel(for: message) {
+                Button("复制模型名") { _ = copyMessageText(model) }
+            }
         }
         .onKeyPress(phases: .down) { press in
             guard press.key == KeyEquivalent("c"), press.modifiers.contains(.command) else { return .ignored }
@@ -4193,6 +4199,14 @@ private struct HandoffPane: View {
             // 详情同一条线）：汇报里列这张卡时右键直接抄标题，
             // 不用点开详情再拖选。
             Button("复制标题") { _ = copyMessageText(card.title) }
+            // 复制创建时间（Slack 复制消息时间的思路）：行里只显示
+            // 相对时间，汇报里写这张卡什么时候派的右键直接抄完整时刻。
+            Button("复制创建时间") { _ = copyMessageText(RelayTime.fullString(from: card.created)) }
+            // 复制备注：备注是审卡人自己写的话，贴回对话里说明为什么
+            // 先不确认时右键直接抄；没写备注不给这一项。
+            if !card.note.trimmed.isEmpty {
+                Button("复制备注") { _ = copyMessageText(card.note.trimmed) }
+            }
             Button("复制口令") {
                 _ = copyMessageText(RelayProtocol.delivery(
                     card, project: project,
