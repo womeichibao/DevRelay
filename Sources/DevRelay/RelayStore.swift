@@ -1259,6 +1259,28 @@ final class RelayStore {
         return PendingOverview.markdown(groups: PendingOverview.groups(projects: [project]))
     }
 
+    /// 发给当前分支、等着审的待确认卡数：「文件」菜
+    /// 单里写出来，复制清单前知道会抄走几张；没选分
+    /// 支时是 0。
+    var currentRolePendingCount: Int {
+        guard let project, let role else { return 0 }
+        return project.cards.count { $0.status == .pending && $0.target == role.id }
+    }
+
+    /// 当前分支的待确认清单 Markdown（GitHub 清单贴
+    /// 汇报的键盘思路）：只想把发给这一支、等着审的
+    /// 卡贴进周报或发给别人时 ⌃⌘P 直接进剪贴板，不
+    /// 用先开待处理总览按接收分支筛完再点复制；和总
+    /// 览复制同一份 PendingOverview.markdown，只是按
+    /// 接收分支收窄到当前分支。没有待确认卡时为
+    /// nil，菜单项跟着禁用。⌘⇧' 是本项目清单，这个
+    /// 键是当前分支；P 记待确认（Pending）。
+    var currentRolePendingMarkdown: String? {
+        guard let project, let role, currentRolePendingCount > 0 else { return nil }
+        return PendingOverview.markdown(
+            groups: PendingOverview.groups(projects: [project], targetID: role.id))
+    }
+
     /// 全部项目的待确认清单 Markdown（GitHub 清单贴
     /// 汇报的键盘思路）：周报里要写全部项目还积了几张
     /// 卡等着审时 ⌘⌥⇧' 直接进剪贴板，不用先开待处理
@@ -1345,6 +1367,32 @@ final class RelayStore {
         guard let project, !project.cards.isEmpty else { return nil }
         let cards = project.awaitingCards() + project.historyCards()
         return CardExport.markdown(projectName: project.name, cards: cards,
+                                   roleName: { project.role($0)?.name })
+    }
+
+    /// 和当前分支有关的交接卡数（派给这一支的加上这
+    /// 一支派出去的）：「对话」菜单里写出来，复制记
+    /// 录前知道会抄走几张；没选分支时是 0。
+    var currentRoleHandoffCount: Int {
+        guard let project, let role else { return 0 }
+        return project.cards.count { $0.source == role.id || $0.target == role.id }
+    }
+
+    /// 当前分支交接记录 Markdown（Linear / GitHub 导
+    /// 出的键盘思路）：只想把这一支派过什么、收到什
+    /// 么、回传到哪一步贴进周报时 ⌃⌘C 直接进剪贴
+    /// 板，不用复制整份项目记录再删别的分支的卡；和
+    /// 当前项目同一份 CardExport.markdown，只是只留
+    /// 和这一支有关的卡，待处理最老优先在前、记录最
+    /// 新优先在后。一张有关的卡都没有时为 nil，菜单
+    /// 项跟着禁用。⌘⌥⇧[ 是当前项目，这个键是当前分
+    /// 支；C 记卡片（Card）。
+    var currentRoleHandoffMarkdown: String? {
+        guard let project, let role, currentRoleHandoffCount > 0 else { return nil }
+        let cards = (project.awaitingCards() + project.historyCards())
+            .filter { $0.source == role.id || $0.target == role.id }
+        return CardExport.markdown(projectName: "\(project.name) · \(role.name)",
+                                   cards: cards,
                                    roleName: { project.role($0)?.name })
     }
 
@@ -2366,6 +2414,48 @@ final class RelayStore {
     @discardableResult
     func jumpToPreviousAttachmentRole() -> Bool {
         guard let target = previousAttachmentRoleTarget else { return false }
+        select(projectID: target.projectID, roleID: target.roleID)
+        return true
+    }
+
+    /// 下一个有超期待确认卡的分支（Linear / Todoist
+    /// 逾期任务巡视的思路）：「前往」菜单的禁用状态
+    /// 也看它，没有别的分支有超期卡时菜单项是灰的。
+    var nextOverdueRoleTarget: (projectID: UUID, roleID: UUID)? {
+        OverdueJump.nextOverdue(projects: data.projects,
+                                currentProjectID: selectedProjectID,
+                                currentRoleID: selectedRoleID)
+    }
+
+    /// 跳到下一个有超期待确认卡的分支（⌃⌘U）：卡放
+    /// 超过一天多半是被漏了，挨个落到有超期卡的接收
+    /// 分支上连上下文一起审，不用开待处理总览只看超
+    /// 期再逐张点；跨项目先切项目、再切分支，和跳未
+    /// 读同一条路；没有时什么都不做、返回 false。
+    /// ⌘⇧U 是下一个未读分支，多按一个 ⌃ 是下一个有
+    /// 超期卡的分支；U 记紧急（Urgent）。
+    @discardableResult
+    func jumpToNextOverdueRole() -> Bool {
+        guard let target = nextOverdueRoleTarget else { return false }
+        select(projectID: target.projectID, roleID: target.roleID)
+        return true
+    }
+
+    /// 上一个有超期待确认卡的分支：「前往」菜单的禁
+    /// 用状态也看它，没有别的分支有超期卡时菜单项是
+    /// 灰的。
+    var previousOverdueRoleTarget: (projectID: UUID, roleID: UUID)? {
+        OverdueJump.previousOverdue(projects: data.projects,
+                                    currentProjectID: selectedProjectID,
+                                    currentRoleID: selectedRoleID)
+    }
+
+    /// 跳到上一个有超期待确认卡的分支（⌃⌘⇧U）：
+    /// ⌃⌘U 跳过头了直接退回去，不用绕一整圈；没有
+    /// 时什么都不做、返回 false。
+    @discardableResult
+    func jumpToPreviousOverdueRole() -> Bool {
+        guard let target = previousOverdueRoleTarget else { return false }
         select(projectID: target.projectID, roleID: target.roleID)
         return true
     }
