@@ -4,6 +4,18 @@ import Foundation
 /// 直接复制会把 **加粗**、链接这些标记也粘过去；去格式后只留文字，
 /// 粘到别处不用再清格式。纯函数，方便测试。
 enum MessageCopy {
+    /// AI 回复另存为 Markdown 文件时的默认文件名（ChatGPT / Notion
+    /// 把回复带走的思路）：取回复第一行纯文本当名字，太长截断，
+    /// 没有正文时叫“AI 回复”；日期和非法字符处理与对话导出同一条线。
+    static func replyFilename(reply: String, date: Date = Date()) -> String {
+        let firstLine = plainText(from: reply)
+            .components(separatedBy: .newlines)
+            .map(\.trimmed)
+            .first { !$0.isEmpty } ?? ""
+        let base = firstLine.isEmpty ? "AI 回复" : String(firstLine.prefix(20))
+        return ConversationExport.filename(base: base, fileExtension: "md", date: date)
+    }
+
     /// 把 Markdown 转成纯文本：标题、引用、列表、代码围栏、表格分隔线只留内容，
     /// 行内标记（加粗、斜体、代码、删除线、链接）只留文字。
     static func plainText(from markdown: String) -> String {
