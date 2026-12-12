@@ -54,12 +54,17 @@ enum PendingOverview {
     /// 全局搜索卡片只看有备注同一条线）：备注里写着为什么
     /// 先不确认、要等谁，跨项目审卡前先把留过话的几张挑
     /// 出来看；备注只有空白的不算，默认关着，和以前一样。
+    /// 只看验收未完成（Linear / GitHub 任务清单只看未完成项
+    /// 的思路，和交接面板只看验收未完成同一条线）：验收还没
+    /// 勾完的卡跨项目先挑出来对着验收审，没写验收的不算、
+    /// 全勾完的不算；默认关着，和以前一样。
     static func groups(projects: [RelayProject], overdueOnly: Bool = false,
                        query: String = "", kind: CardKind? = nil,
                        projectID: UUID? = nil, sort: Sort = .oldestFirst,
                        targetID: UUID? = nil, sourceID: UUID? = nil,
                        range: GlobalSearch.TimeRange = .all,
                        notedOnly: Bool = false,
+                       uncheckedAcceptanceOnly: Bool = false,
                        now: Date = Date()) -> [Group] {
         let query = query.trimmed
         let scoped = projects.filter { projectID == nil || $0.id == projectID }
@@ -71,6 +76,11 @@ enum PendingOverview {
             cards = cards.filter { sourceID == nil || $0.source == sourceID }
             cards = cards.filter { range.contains($0.created, now: now) }
             cards = cards.filter { !notedOnly || !$0.note.trimmed.isEmpty }
+            cards = cards.filter {
+                !uncheckedAcceptanceOnly
+                    || AcceptanceChecklist.hasUnchecked(acceptance: $0.acceptance,
+                                                        checked: Set($0.checkedAcceptance))
+            }
             cards = cards.filter { query.isEmpty || matches($0, in: project, query: query) }
             cards.sort { sort == .oldestFirst ? $0.created < $1.created
                                                : $0.created > $1.created }
