@@ -95,6 +95,24 @@ enum PromptTemplates {
         var body: String
     }
 
+    /// 全部模板写成 Markdown 清单（Raycast Snippets
+    /// 复制清单的思路）：模板攒了一堆，想整份贴进文
+    /// 档或发给同事看时一条一条抄太慢；只写标题正文
+    /// 都有效的，首尾空白裁掉，和导出 JSON 同一口
+    /// 径；一条都没有时为空。纯函数，方便测试。
+    static func markdown(_ templates: [PromptTemplate]) -> String {
+        let valid = templates.filter { isValid(title: $0.title, body: $0.body) }
+        guard !valid.isEmpty else { return "" }
+        var lines = ["# 常用口令模板", "", "共 \(valid.count) 条。"]
+        for template in valid {
+            lines.append("")
+            lines.append("## \(template.title.trimmed)")
+            lines.append("")
+            lines.append(template.body.trimmed)
+        }
+        return lines.joined(separator: "\n")
+    }
+
     /// 把模板导出成 JSON（Raycast Snippets 导出的思路）：模板攒了
     /// 一堆，换电脑、重装或发给同事时以前只能一条一条抄。只导
     /// 标题正文都有效的，首尾空白裁掉，和存盘口径一致；一条都
