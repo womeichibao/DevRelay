@@ -496,6 +496,17 @@ enum GlobalSearch {
         notedOnly ? hits.filter { !$0.card.note.trimmed.isEmpty } : hits
     }
 
+    /// 只看有附件的卡片命中（Slack 搜索按内容类型筛的思路，和
+    /// 交接面板只看有附件的卡、消息只看有附件同一条线）：卡是跟着截图
+    /// 或文件一起派的时，搜词时同句话在没带附件的卡上也出现
+    /// 过，只想看带了附件的那几张，点开就能看原图原文件；
+    /// 附件为空数组不算带了，关着时原样返回。只筛卡片区，
+    /// 分支、消息、附件结果不受影响，和只看有备注同一口径。
+    /// 纯函数，方便测试。
+    static func filtered(_ hits: [CardHit], attachmentsOnly: Bool) -> [CardHit] {
+        attachmentsOnly ? hits.filter { !($0.card.attachments?.isEmpty ?? true) } : hits
+    }
+
     /// 命中词分段（GitHub / Linear 的搜索结果思路）：摘要里光写命中处前后
     /// 的上下文还不够，命中词本身加粗才一眼看到为什么这条被搜出来；
     /// Markdown 渲染里做命中高亮成本高、容易把渲染弄乱，摘要是纯文本，
