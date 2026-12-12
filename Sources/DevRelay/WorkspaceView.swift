@@ -3699,7 +3699,9 @@ private struct HandoffPane: View {
     let openCard: (UUID) -> Void
     let newCard: () -> Void
     let canCreate: Bool
-    @State private var showingHistory = false
+    // 页签状态在 store 里（⌘⌥H 菜单快捷键也要切）：分段
+    // 选择绑同一份，菜单切和点分段选择看到的是同一页。
+    private var showingHistory: Bool { store.showHandoffHistory }
     @State private var confirmingClearFinished = false
     // 待处理卡片的筛选（Linear 的 F 过滤）：状态药丸 + 接收分支 + 来源分支 + 关键字，
     // 卡多的时候不用一眼一眼翻。状态、分组、排序记进 UserDefaults（Linear
@@ -3824,7 +3826,9 @@ private struct HandoffPane: View {
             RelaySegmentedControl(
                 first: RelaySegment(title: "待处理", count: awaiting.count),
                 second: RelaySegment(title: "记录", count: history.count),
-                showsSecond: $showingHistory
+                showsSecond: Binding(
+                    get: { store.showHandoffHistory },
+                    set: { store.showHandoffHistory = $0 })
             )
             .padding(.horizontal, 16)
 
