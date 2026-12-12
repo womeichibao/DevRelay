@@ -42,6 +42,15 @@ enum AcceptanceChecklist {
         return text
     }
 
+    /// 是否还有没勾完的验收项（Linear / GitHub 任务清单只看
+    /// 未完成项的思路）：有验收条件且没全部勾上才算未完成；
+    /// 没写验收条件的卡不算——没有清单可勾，不该混进
+    /// “验收未完成”里催。纯函数，方便测试。
+    static func hasUnchecked(acceptance: String, checked: Set<Int>) -> Bool {
+        let list = items(from: acceptance, checked: checked)
+        return !list.isEmpty && !allChecked(checked, count: list.count)
+    }
+
     /// 勾选 / 取消勾选一项：返回新的已勾选下标集合，不改原来的。
     static func toggled(_ checked: Set<Int>, index: Int) -> Set<Int> {
         var next = checked

@@ -294,6 +294,35 @@ enum GlobalSearch {
         }
     }
 
+    /// 附件类型（Slack 搜索按文件类型筛的思路，和附件一览按
+    /// 类型筛选同一条线）：同名附件里截图和日志文件混在一起
+    /// 时，只想看图片或只想看文件；默认全部附件，和以前一样。
+    /// 只筛附件区，分支、卡片、消息结果不受影响。
+    enum AttachmentKind: String, CaseIterable, Identifiable {
+        case all, images, files
+
+        var id: Self { self }
+
+        var title: String {
+            switch self {
+            case .all: "全部附件"
+            case .images: "只看图片"
+            case .files: "只看文件"
+            }
+        }
+    }
+
+    /// 按附件类型筛附件命中：图片按存下来的 isImage 算，不
+    /// 重新读文件猜；全部时原样返回，顺序不变。纯函数，
+    /// 方便测试。
+    static func filtered(_ hits: [AttachmentHit], attachmentKind: AttachmentKind) -> [AttachmentHit] {
+        switch attachmentKind {
+        case .all: hits
+        case .images: hits.filter { $0.attachment.isImage }
+        case .files: hits.filter { !$0.attachment.isImage }
+        }
+    }
+
     /// 按类型筛结果分区：选了某一类时其余分区为空，计数行与键盘导航
     /// 自动跟着走（面板里四区都走同一份计算属性）；全部时原样返回。
     static func sections(roles: [RoleHit], cards: [CardHit], messages: [Hit],

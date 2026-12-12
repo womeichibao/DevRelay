@@ -49,11 +49,15 @@ enum CardFilter {
     /// 收藏一览只看有附件同一条线）：口令跟着截图或文件一起
     /// 派的卡，审之前先把带了附件的几张挑出来对着图看；
     /// 附件为空数组不算带了，默认关着，和以前一样。
+    /// 只看验收未完成（Linear / GitHub 任务清单只看未完成项
+    /// 的思路）：审卡前先把验收还没勾完的卡挑出来，没写
+    /// 验收条件的卡不算未完成，默认关着，和以前一样。
     static func apply(cards: [RelayCard], status: CardFilterStatus, target: UUID?,
                       source: UUID? = nil, kind: CardKind? = nil, query: String,
                       range: GlobalSearch.TimeRange = .all,
                       notedOnly: Bool = false,
                       attachmentsOnly: Bool = false,
+                      uncheckedAcceptanceOnly: Bool = false,
                       roleName: (UUID) -> String?,
                       now: Date = Date()) -> [RelayCard] {
         let needle = query.trimmed.lowercased()
@@ -66,6 +70,11 @@ enum CardFilter {
             if !range.contains(card.created, now: now) { return false }
             if notedOnly, card.note.trimmed.isEmpty { return false }
             if attachmentsOnly, card.attachments?.isEmpty ?? true { return false }
+            if uncheckedAcceptanceOnly,
+               !AcceptanceChecklist.hasUnchecked(acceptance: card.acceptance,
+                                                 checked: Set(card.checkedAcceptance)) {
+                return false
+            }
             guard !needle.isEmpty else { return true }
             let haystack = [
                 card.title, card.brief, card.acceptance, card.note,
@@ -83,6 +92,7 @@ enum CardFilter {
                         range: GlobalSearch.TimeRange = .all,
                         notedOnly: Bool = false,
                         attachmentsOnly: Bool = false,
+                        uncheckedAcceptanceOnly: Bool = false,
                         sortOrder: CardSortOrder,
                         roleName: (UUID) -> String?,
                         now: Date = Date()) -> [RelayCard] {
@@ -90,6 +100,7 @@ enum CardFilter {
             cards: apply(cards: cards, status: status, target: target, source: source,
                          kind: kind, query: query, range: range, notedOnly: notedOnly,
                          attachmentsOnly: attachmentsOnly,
+                         uncheckedAcceptanceOnly: uncheckedAcceptanceOnly,
                          roleName: roleName, now: now),
             order: sortOrder)
     }

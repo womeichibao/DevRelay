@@ -60,6 +60,7 @@ struct WorkflowTests {
         try tests.cardFilterAppliesTimeRange()
         try tests.cardFilterAppliesNotedOnly()
         try tests.cardFilterAppliesAttachmentsOnly()
+        try tests.cardFilterAppliesUncheckedAcceptanceOnly()
         try tests.cardFilterAppliesKind()
         try tests.cardFilterVisibleComposesFilterAndSort()
         try tests.conversationExportMarkdown()
@@ -231,6 +232,7 @@ struct WorkflowTests {
         try tests.pendingOverviewGroupsFilterByTarget()
         try tests.pendingOverviewGroupsFilterBySource()
         try tests.pendingOverviewGroupsFilterByTimeRange()
+        try tests.pendingOverviewGroupsFilterNotedOnly()
         try tests.pendingOverviewFlattenedFollowsScreenOrder()
         try tests.pendingOverviewMarkdownExportsShownCards()
         try tests.pendingOverviewOverduePreferencePersists()
@@ -328,6 +330,7 @@ struct WorkflowTests {
         try tests.globalSearchFiltersMessagesBySender()
         try tests.globalSearchFiltersStarredOnly()
         try tests.globalSearchFiltersAttachmentsOnly()
+        try tests.globalSearchFiltersAttachmentsByKind()
         try tests.globalSearchFiltersMessagesByModel()
         try tests.globalSearchFiltersCardsNotedOnly()
         try tests.globalSearchMarkdownExportsShownResults()
@@ -335,7 +338,7 @@ struct WorkflowTests {
         try tests.sidebarWidthClampsAndPersists()
         try tests.handoffPaneWidthClampsAndPersists()
         try tests.claudeSessionsCarryLastActive()
-        print("工作流、模型、项目设置、附件与 Markdown 563 项检查通过。")
+        print("工作流、模型、项目设置、附件与 Markdown 580 项检查通过。")
     }
 
     func routesApprovedTaskAndResult() async throws {
@@ -1975,6 +1978,55 @@ struct WorkflowTests {
                                          query: "", attachmentsOnly: true,
                                          sortOrder: .oldestFirst, roleName: name)
         try check(visible.map(\.title) == ["带截图的卡", "已送达带文件"])
+    }
+
+    func cardFilterAppliesUncheckedAcceptanceOnly() throws {
+        // 交接面板只看验收未完成：有验收条件且没全部勾上的卡
+        // 才算，没写验收条件的卡不算、全部勾完的不算；关着时
+        // 原样全留，和状态、关键字叠加，visible 导出同一份也
+        // 跟着筛。
+        var project = RelayProject(name: "示例", directory: "/tmp")
+        let business = try require(project.business)
+        let developer = try require(project.roles.first { $0.kind == .developer })
+        project.cards = [
+            RelayCard(source: business.id, target: developer.id, title: "勾了一半的卡",
+                      brief: "登录", acceptance: "- 能登录\n- 能退出",
+                      checkedAcceptance: [0]),
+            RelayCard(source: business.id, target: developer.id, title: "没勾的卡",
+                      brief: "支付", acceptance: "- 能支付"),
+            RelayCard(source: business.id, target: developer.id, title: "全勾完的卡",
+                      brief: "登录", acceptance: "- 能登录",
+                      checkedAcceptance: [0]),
+            RelayCard(source: business.id, target: developer.id, title: "没验收的卡",
+                      brief: "登录"),
+            RelayCard(source: developer.id, target: business.id, title: "已送达没勾完",
+                      brief: "登录", acceptance: "- 结果对", status: .sent),
+        ]
+        let name = { (id: UUID) in project.role(id)?.name }
+        func titles(uncheckedOnly: Bool, status: CardFilterStatus = .all,
+                    query: String = "") -> [String] {
+            CardFilter.apply(cards: project.cards, status: status, target: nil,
+                             query: query, uncheckedAcceptanceOnly: uncheckedOnly,
+                             roleName: name).map(\.title)
+        }
+        try check(titles(uncheckedOnly: false).count == 5)
+        try check(titles(uncheckedOnly: true)
+                  == ["勾了一半的卡", "没勾的卡", "已送达没勾完"])
+        // 和状态叠加：只看验收未完成又只看待确认，已送达那张不算。
+        try check(titles(uncheckedOnly: true, status: .pending)
+                  == ["勾了一半的卡", "没勾的卡"])
+        // 和关键字叠加：搜“支付”只剩没勾的那张。
+        try check(titles(uncheckedOnly: true, query: "支付") == ["没勾的卡"])
+        // 纯函数口径：没验收条件不算未完成，勾选下标超出清单
+        // 范围不算勾完。
+        try check(AcceptanceChecklist.hasUnchecked(acceptance: "", checked: []) == false)
+        try check(AcceptanceChecklist.hasUnchecked(acceptance: "- 能登录",
+                                                   checked: [5]) == true)
+        // visible 同一份：筛掉的不进导出。
+        let visible = CardFilter.visible(cards: project.cards, status: .all, target: nil,
+                                         query: "", uncheckedAcceptanceOnly: true,
+                                         sortOrder: .oldestFirst, roleName: name)
+        try check(visible.map(\.title) == ["勾了一半的卡", "没勾的卡", "已送达没勾完"])
     }
 
     func cardFilterAppliesKind() throws {
@@ -5607,6 +5659,46 @@ struct WorkflowTests {
         try check(overdueLast7.first?.cards.map(\.title) == ["三天前卡"])
     }
 
+    func pendingOverviewGroupsFilterNotedOnly() throws {
+        // 待处理总览只看有备注：跨项目审卡前先挑留过话的几张，
+        // 备注只有空白的不算、没备注的项目不成组；和只看超期、
+        // 关键字叠加，关着时和以前一样。
+        let now = Date(timeIntervalSince1970: 1_700_000_000)
+        var projectA = RelayProject(name: "甲项目", directory: "/tmp/a")
+        let businessA = try require(projectA.business)
+        let developerA = try require(projectA.roles.first { $0.kind == .developer })
+        projectA.cards = [
+            RelayCard(source: businessA.id, target: developerA.id, title: "等回传卡",
+                      brief: "登录", created: now.addingTimeInterval(-2 * 86400),
+                      note: "等开发回传再确认"),
+            RelayCard(source: businessA.id, target: developerA.id, title: "没备注卡",
+                      brief: "登录", created: now.addingTimeInterval(-3600)),
+            RelayCard(source: businessA.id, target: developerA.id, title: "空白备注卡",
+                      brief: "支付", created: now.addingTimeInterval(-1800),
+                      note: "   "),
+        ]
+        var projectB = RelayProject(name: "乙项目", directory: "/tmp/b")
+        let businessB = try require(projectB.business)
+        let developerB = try require(projectB.roles.first { $0.kind == .developer })
+        projectB.cards = [
+            RelayCard(source: businessB.id, target: developerB.id, title: "乙没备注卡",
+                      brief: "做事", created: now.addingTimeInterval(-3600)),
+        ]
+        let projects = [projectA, projectB]
+        try check(PendingOverview.groups(projects: projects, now: now)
+            .map(\.cards.count) == [3, 1])
+        let noted = PendingOverview.groups(projects: projects, notedOnly: true, now: now)
+        try check(noted.count == 1)
+        try check(noted.first?.cards.map(\.title) == ["等回传卡"])
+        // 和只看超期叠加：留过话的那张放了两天，超期里还在。
+        let overdueNoted = PendingOverview.groups(projects: projects, overdueOnly: true,
+                                                  notedOnly: true, now: now)
+        try check(overdueNoted.first?.cards.map(\.title) == ["等回传卡"])
+        // 和关键字叠加：搜“支付”又只看有备注，空白备注那张不算。
+        try check(PendingOverview.groups(projects: projects, query: "支付",
+                                         notedOnly: true, now: now).isEmpty)
+    }
+
     func pendingOverviewFlattenedFollowsScreenOrder() throws {
         // 待处理总览键盘导航：扁平列按屏幕上的顺序排——项目、接收分支
         // 段（按分支顺序，不是卡的创建时间交错）、段内最老优先；每行
@@ -7459,6 +7551,38 @@ struct WorkflowTests {
         let partial = GlobalSearchPreferences.decode("newestFirst|cards|last7Days|1|1|1|assistant|1|乱写")
         try check(partial.starredOnly == true)
         try check(partial.attachmentsOnly == false)
+    }
+
+    func globalSearchFiltersAttachmentsByKind() throws {
+        // 全局搜索附件按类型筛：同名附件里截图和日志文件混在
+        // 一起时只看图片或只看文件，顺序不变；全部附件时原样
+        // 全留，和时间范围叠加时都算数。
+        let now = Date(timeIntervalSince1970: 1_700_000_000)
+        func hit(_ name: String, isImage: Bool, daysAgo: Double) -> GlobalSearch.AttachmentHit {
+            GlobalSearch.AttachmentHit(
+                attachment: RelayAttachment(name: name, isImage: isImage),
+                messageID: UUID(),
+                messageCreated: now.addingTimeInterval(-daysAgo * 86400),
+                isUser: true, roleID: UUID(), roleName: "开发",
+                projectID: UUID(), projectName: "示例")
+        }
+        let hits = [
+            hit("登录页.png", isImage: true, daysAgo: 0),
+            hit("登录日志.txt", isImage: false, daysAgo: 0),
+            hit("登录旧图.png", isImage: true, daysAgo: 10),
+            hit("登录报告.pdf", isImage: false, daysAgo: 10),
+        ]
+        try check(GlobalSearch.filtered(hits, attachmentKind: .all).count == 4)
+        try check(GlobalSearch.filtered(hits, attachmentKind: .images)
+            .map(\.attachment.name) == ["登录页.png", "登录旧图.png"])
+        try check(GlobalSearch.filtered(hits, attachmentKind: .files)
+            .map(\.attachment.name) == ["登录日志.txt", "登录报告.pdf"])
+        // 和时间范围叠加：最近 7 天里只看图片，只剩今天那张。
+        try check(GlobalSearch.filtered(
+            GlobalSearch.filtered(hits, range: .last7Days, now: now),
+            attachmentKind: .images).map(\.attachment.name) == ["登录页.png"])
+        try check(GlobalSearch.AttachmentKind.allCases.map(\.title)
+                  == ["全部附件", "只看图片", "只看文件"])
     }
 
     func globalSearchFiltersMessagesByModel() throws {
