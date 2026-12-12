@@ -47,6 +47,12 @@ struct DevRelayApp: App {
                 Button("下一个未读分支") { store.jumpToNextUnread() }
                     .keyboardShortcut("u", modifiers: [.command, .shift])
                     .disabled(store.nextUnreadTarget == nil)
+                // 上一个未读分支（Slack 上一个未读频道的思路）：⌘⇧U
+                // 清未读跳过头了 ⌘⌥⇧U 直接退回去，不用绕一整圈；
+                // 没有未读时同样禁用。
+                Button("上一个未读分支") { store.jumpToPreviousUnread() }
+                    .keyboardShortcut("u", modifiers: [.command, .option, .shift])
+                    .disabled(store.previousUnreadTarget == nil)
                 Divider()
                 // 上下切分支（Slack 上下切频道的思路）：本项目分支
                 // 之间来回看时 ⌘⌥↑ / ⌘⌥↓ 按侧边栏顺序循环，不用
@@ -192,12 +198,32 @@ struct DevRelayApp: App {
                 Button("下一条带附件的消息") { store.jumpToNextAttachment() }
                     .keyboardShortcut("e", modifiers: [.command, .shift])
                     .disabled(!store.canJumpToNextAttachment)
+                // 上一条带附件的消息（Slack 上一条带文件的思路）：从
+                // 最近一张截图/日志往回翻，不用绕一整圈；没有带附件
+                // 的消息时同样禁用。
+                Button("上一条带附件的消息") { store.jumpToPreviousAttachment() }
+                    .keyboardShortcut("e", modifiers: [.command, .option, .shift])
+                    .disabled(!store.canJumpToNextAttachment)
                 Divider()
                 // 管理常用口令模板（Raycast Snippets 管理的思路）：模板
                 // 以前只能从输入框旁的菜单进管理页，键盘流敲 ⌘⇧L 直接
                 // 打开；没选分支时对话视图不在，菜单项跟着禁用。
                 Button("管理口令模板…") { store.showTemplates = true }
                     .keyboardShortcut("l", modifiers: [.command, .shift])
+                    .disabled(store.selectedRoleID == nil)
+                // 复制最后一条 AI 回复（ChatGPT 复制回复的键盘入口）：
+                // 方案答完想整段贴进文档时 ⌘⇧C 直接进剪贴板，不用
+                // 滚到那条回复上找悬停按钮；还没有回复时禁用。
+                Button("复制最后一条 AI 回复") {
+                    if let text = store.lastAssistantReplyText { copyMessageText(text) }
+                }
+                .keyboardShortcut("c", modifiers: [.command, .shift])
+                .disabled(store.lastAssistantReplyText == nil)
+                // 导出当前对话为 Markdown（ChatGPT / Slack 导出对话
+                // 的键盘入口）：整份对话存文件归档不用摸到对话头的
+                // 导出菜单；没选分支时禁用。
+                Button("导出对话为 Markdown…") { store.exportConversationRequest += 1 }
+                    .keyboardShortcut("x", modifiers: [.command, .shift])
                     .disabled(store.selectedRoleID == nil)
                 Divider()
                 // 重新生成（ChatGPT 重新生成的键盘入口）：回复不满意
@@ -213,10 +239,12 @@ struct DevRelayApp: App {
                     .disabled(store.selectedRoleID.map { !store.isRunning($0) } ?? true)
                 // 停止全部轮次（Linear / Slack 批量停止的思路）：好几个
                 // 分支、甚至好几个项目同时在跑时一键全停，菜单里写清
-                // 会停掉几个；没在跑时禁用。
+                // 会停掉几个；⌘⌥. 是 ⌘. 停当前轮次的放大版；没在跑
+                // 时禁用。
                 Button(store.runningTotalCount > 0
                        ? "停止全部轮次（\(store.runningTotalCount) 个）"
                        : "停止全部轮次") { store.cancelAllTurns() }
+                    .keyboardShortcut(".", modifiers: [.command, .option])
                     .disabled(store.runningTotalCount == 0)
             }
             CommandMenu("模型") {
