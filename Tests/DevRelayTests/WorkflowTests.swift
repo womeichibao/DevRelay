@@ -148,6 +148,11 @@ struct WorkflowTests {
         try await tests.copyLastPromptShortcut()
         try await tests.starLastReplyShortcut()
         try await tests.quoteLastReplyShortcut()
+        try tests.pinCurrentRoleShortcut()
+        try await tests.markAllReadShortcut()
+        try tests.duplicateCurrentRoleShortcut()
+        try tests.archiveCurrentRoleShortcut()
+        try tests.roleSettingsShortcut()
         try tests.messageDaysJumpTargetsListDays()
         try tests.dayCollapseTogglesExceptToday()
         try tests.dayCollapseCollapseAllExcludesToday()
@@ -3589,6 +3594,127 @@ struct WorkflowTests {
         let reply = try require(store.lastAssistantReply)
         try check(MessageQuote.quote(reply.text) == "> 退款规则核对完了。")
         try check(KeyboardShortcuts.all.contains { $0.id == "quote-last-reply" && $0.keys == "⌘⌥⇧Q" })
+    }
+
+    func pinCurrentRoleShortcut() throws {
+        // ⌘⌥⇧T 置顶当前分支：没建项目时没有可置顶的；建好后
+        // 按一次当前分支置顶、再按一次取消，别的分支不受影响。
+        // 快捷键已登记，敲“置顶”能查到。
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = RelayStore(dataURL: directory.appending(path: "local.json")) { _, _, _, _, _ in
+            AgentReply(text: "好的。")
+        }
+        try check(!store.togglePinCurrentRole())
+        store.addProject(name: "示例", directory: directory.path)
+        let developer = try require(store.project?.roles.first { $0.kind == .developer })
+        try check(store.role?.pinned == false)
+        try check(store.togglePinCurrentRole())
+        try check(store.role?.pinned == true)
+        try check(store.project?.role(developer.id)?.pinned == false)
+        try check(store.togglePinCurrentRole())
+        try check(store.role?.pinned == false)
+        try check(KeyboardShortcuts.all.contains { $0.id == "pin-current" && $0.keys == "⌘⌥⇧T" })
+        try check(KeyboardShortcuts.filter(query: "置顶").contains { $0.id == "pin-current" })
+    }
+
+    func markAllReadShortcut() async throws {
+        // ⌘⌥⇧R 本项目全部标为已读：没有未读时菜单项禁用、
+        // 按了什么都不做；攒了未读后一次清掉，再按一次没有
+        // 可清的。快捷键已登记，敲“已读”能查到。
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = RelayStore(dataURL: directory.appending(path: "local.json")) { _, _, _, _, _ in
+            AgentReply(text: "好的。")
+        }
+        store.addProject(name: "示例", directory: directory.path)
+        try check(store.currentProjectUnreadCount == 0)
+        try check(!store.markAllRead())
+        try check(store.send("核对退款规则"))
+        try await waitForTurns(store)
+        let business = try require(store.project?.business)
+        store.markUnread(business.id)
+        try check(store.currentProjectUnreadCount == 1)
+        try check(store.markAllRead())
+        try check(store.currentProjectUnreadCount == 0)
+        try check(!store.markAllRead())
+        try check(KeyboardShortcuts.all.contains { $0.id == "mark-all-read" && $0.keys == "⌘⌥⇧R" })
+        try check(KeyboardShortcuts.filter(query: "已读").contains { $0.id == "mark-all-read" })
+    }
+
+    func duplicateCurrentRoleShortcut() throws {
+        // ⌘⌥⇧N 复制当前分支：主业务分支不能复制、菜单项
+        // 禁用；切到开发分支后按一次多出一支副本并落到副本
+        // 上，⌘[ 能退回刚复制的那支。快捷键已登记。
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = RelayStore(dataURL: directory.appending(path: "local.json")) { _, _, _, _, _ in
+            AgentReply(text: "好的。")
+        }
+        store.addProject(name: "示例", directory: directory.path)
+        try check(!store.canDuplicateCurrentRole)
+        try check(!store.duplicateCurrentRole())
+        let developer = try require(store.project?.roles.first { $0.kind == .developer })
+        store.selectRole(developer.id)
+        try check(store.canDuplicateCurrentRole)
+        let before = try require(store.project?.roles.count)
+        try check(store.duplicateCurrentRole())
+        try check(store.project?.roles.count == before + 1)
+        try check(store.selectedRoleID != developer.id)
+        try check(store.role?.name.hasSuffix("副本") == true)
+        store.goBack()
+        try check(store.selectedRoleID == developer.id)
+        try check(KeyboardShortcuts.all.contains { $0.id == "duplicate-current" && $0.keys == "⌘⌥⇧N" })
+    }
+
+    func archiveCurrentRoleShortcut() throws {
+        // ⌘⌥⇧A 归档当前分支：主业务不能归档、菜单项禁用；
+        // 开发分支还有待确认卡时归档被拦下并报错，卡撤销后
+        // 按一次归档、再按一次恢复。快捷键已登记，敲“归档”
+        // 能查到。
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = RelayStore(dataURL: directory.appending(path: "local.json")) { _, _, _, _, _ in
+            AgentReply(text: "好的。")
+        }
+        store.addProject(name: "示例", directory: directory.path)
+        try check(!store.canToggleArchiveCurrentRole)
+        try check(!store.toggleArchiveCurrentRole())
+        let business = try require(store.project?.business)
+        let developer = try require(store.project?.roles.first { $0.kind == .developer })
+        store.selectRole(developer.id)
+        try check(store.canToggleArchiveCurrentRole)
+        let card = RelayCard(source: business.id, target: developer.id,
+                             title: "还没审", brief: "先处理这张")
+        store.saveCard(card)
+        try check(!store.toggleArchiveCurrentRole())
+        try check(store.errorMessage != nil)
+        try check(store.role?.archived == false)
+        store.cancelCard(card.id)
+        try check(store.toggleArchiveCurrentRole())
+        try check(store.role?.archived == true)
+        try check(store.toggleArchiveCurrentRole())
+        try check(store.role?.archived == false)
+        try check(KeyboardShortcuts.all.contains { $0.id == "archive-current" && $0.keys == "⌘⌥⇧A" })
+        try check(KeyboardShortcuts.filter(query: "归档").contains { $0.id == "archive-current" })
+    }
+
+    func roleSettingsShortcut() throws {
+        // ⌘⌥, 打开当前分支设置：没建项目时没有可打开的、菜单
+        // 项禁用；建好后请求一次计数加一，工作台看到就弹当前
+        // 分支的设置表单。快捷键已登记，敲“设置”能查到。
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = RelayStore(dataURL: directory.appending(path: "local.json")) { _, _, _, _, _ in
+            AgentReply(text: "好的。")
+        }
+        try check(!store.requestRoleSettings())
+        try check(store.showRoleSettingsRequest == 0)
+        store.addProject(name: "示例", directory: directory.path)
+        try check(store.requestRoleSettings())
+        try check(store.showRoleSettingsRequest == 1)
+        try check(KeyboardShortcuts.all.contains { $0.id == "role-settings" && $0.keys == "⌘⌥," })
+        try check(KeyboardShortcuts.filter(query: "设置").contains { $0.id == "role-settings" })
     }
 
     func dayCollapseTogglesExceptToday() throws {

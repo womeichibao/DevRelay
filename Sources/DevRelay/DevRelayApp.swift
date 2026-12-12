@@ -271,6 +271,48 @@ struct DevRelayApp: App {
                     .keyboardShortcut("x", modifiers: [.command, .shift])
                     .disabled(store.selectedRoleID == nil)
                 Divider()
+                // 置顶当前分支（Slack 钉选频道的键盘入口）：正在看
+                // 的这支想钉到侧边栏前面时 ⌘⌥⇧T 直接切换，不用回
+                // 侧边栏右键找；已经置顶时菜单写取消置顶，没选
+                // 分支或当前是已归档分支时禁用。
+                Button(store.role?.pinned == true ? "取消置顶当前分支" : "置顶当前分支") {
+                    store.togglePinCurrentRole()
+                }
+                .keyboardShortcut("t", modifiers: [.command, .option, .shift])
+                .disabled(store.role == nil || store.role?.archived == true)
+                // 本项目全部标为已读（Slack 全部标为已读的键盘
+                // 入口）：回来一看好几个分支都有未读角标时
+                // ⌘⌥⇧R 一次清掉，菜单里写清几条；没有未读时
+                // 禁用。只清本项目，别的项目的提醒留着。
+                Button(store.currentProjectUnreadCount > 0
+                       ? "本项目全部标为已读（\(store.currentProjectUnreadCount) 条）"
+                       : "本项目全部标为已读") { store.markAllRead() }
+                    .keyboardShortcut("r", modifiers: [.command, .option, .shift])
+                    .disabled(store.currentProjectUnreadCount == 0)
+                // 复制当前分支（VS Code 复制文件的键盘思路）：
+                // 照着这支的配置再开一支时 ⌘⌥⇧N 直接复制并落
+                // 到副本上；主业务、已归档、正在执行的禁用，
+                // 和侧边栏右键同一口径。
+                Button("复制当前分支") { store.duplicateCurrentRole() }
+                    .keyboardShortcut("n", modifiers: [.command, .option, .shift])
+                    .disabled(!store.canDuplicateCurrentRole)
+                // 归档 / 恢复当前分支（Linear 归档任务的键盘
+                // 思路）：这支做完了 ⌘⌥⇧A 直接收起来，归档错
+                // 了再按一次恢复；已经归档时菜单写恢复当前
+                // 分支，主业务和正在执行的禁用。
+                Button(store.role?.archived == true ? "恢复当前分支" : "归档当前分支") {
+                    store.toggleArchiveCurrentRole()
+                }
+                .keyboardShortcut("a", modifiers: [.command, .option, .shift])
+                .disabled(!store.canToggleArchiveCurrentRole)
+                // 打开当前分支设置（VS Code 打开当前文件设置的
+                // 键盘思路）：改模型、提示词、备注时 ⌘⌥, 直接
+                // 弹表单，不用回侧边栏右键找；没选分支时禁用。
+                // ⌘, 是模型设置，多按一个 ⌥ 是这一支的设置。
+                Button("当前分支设置…") { store.requestRoleSettings() }
+                    .keyboardShortcut(",", modifiers: [.command, .option])
+                    .disabled(store.role == nil)
+                Divider()
                 // 重新生成（ChatGPT 重新生成的键盘入口）：回复不满意
                 // 时 ⌘⇧R 直接再跑一次，不用摸鼠标找回复旁的小按钮；
                 // 没发过普通口令或正在执行时禁用。
