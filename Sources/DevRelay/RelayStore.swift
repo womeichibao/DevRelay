@@ -362,6 +362,14 @@ final class RelayStore {
         selectProject(data.projects[index].id)
     }
 
+    /// 按序号切项目（Slack 工作区 / VS Code 标签页序号快捷键的思路）：
+    /// 项目排好序后 ⌘1、⌘2 直接跳到第几个，不用在项目菜单里翻、
+    /// 也不用 ⌘⌥→ 一步步挪；序号超出项目数时什么都不做。
+    func selectProject(at index: Int) {
+        guard data.projects.indices.contains(index) else { return }
+        selectProject(data.projects[index].id)
+    }
+
     func selectRole(_ id: UUID) {
         guard let project, let role = project.role(id) else { return }
         // 点开前先记下未读位置：第一条未读的 id 交给对话视图去滚、去画分隔线；
@@ -1215,6 +1223,20 @@ final class RelayStore {
     func cancelCurrentTurn() {
         guard let id = selectedRoleID, isRunning(id) else { return }
         cancelTurn(for: id)
+    }
+
+    /// 全部项目里正在执行的轮次总数：菜单里写出来，停之前知道
+    /// 会停掉几个。
+    var runningTotalCount: Int { runningRoles.count }
+
+    /// 停止全部正在执行的轮次（Linear / Slack 批量停止的思路）：
+    /// 好几个分支、甚至好几个项目同时在跑，想全停时不用一个个
+    /// 切过去点“停止”；没在跑时什么都不做。排队等着发的消息
+    /// 不受影响，轮次停下后照常发出，和单个停止同一口径。
+    func cancelAllTurns() {
+        for roleID in Array(runningRoles) {
+            cancelTurn(for: roleID)
+        }
     }
 
     private func applyProgress(_ progress: AgentProgress, for roleID: UUID, epoch: Int) {

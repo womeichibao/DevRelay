@@ -54,6 +54,22 @@ struct DevRelayApp: App {
                 Button("下一个项目") { store.selectAdjacentProject(step: 1) }
                     .keyboardShortcut(.rightArrow, modifiers: [.command, .option])
                     .disabled(store.data.projects.count < 2)
+                // 按序号切项目（Slack 工作区 / VS Code 标签页序号快捷键的
+                // 思路）：项目排好序后 ⌘1、⌘2 直接跳，不用在项目菜单里
+                // 翻；只列前 9 个，当前项目打勾。
+                if !store.data.projects.isEmpty {
+                    Divider()
+                    ForEach(Array(store.data.projects.prefix(9).enumerated()), id: \.offset) { index, project in
+                        Button { store.selectProject(at: index) } label: {
+                            if store.selectedProjectID == project.id {
+                                Label(project.name, systemImage: "checkmark")
+                            } else {
+                                Text(project.name)
+                            }
+                        }
+                        .keyboardShortcut(KeyEquivalent(Character("\(index + 1)")), modifiers: .command)
+                    }
+                }
             }
             CommandMenu("显示") {
                 // 外观切换（ChatGPT / Linear / VS Code 的外观设置思路）：默认跟随系统，
@@ -122,6 +138,13 @@ struct DevRelayApp: App {
                 Button("停止当前轮次") { store.cancelCurrentTurn() }
                     .keyboardShortcut(".", modifiers: .command)
                     .disabled(store.selectedRoleID.map { !store.isRunning($0) } ?? true)
+                // 停止全部轮次（Linear / Slack 批量停止的思路）：好几个
+                // 分支、甚至好几个项目同时在跑时一键全停，菜单里写清
+                // 会停掉几个；没在跑时禁用。
+                Button(store.runningTotalCount > 0
+                       ? "停止全部轮次（\(store.runningTotalCount) 个）"
+                       : "停止全部轮次") { store.cancelAllTurns() }
+                    .disabled(store.runningTotalCount == 0)
             }
             CommandMenu("模型") {
                 // 直接选模型（VS Code 的模型选择器思路）：只靠 ⌘⌥M 循环切是盲切，

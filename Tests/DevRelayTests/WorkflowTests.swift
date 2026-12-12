@@ -140,6 +140,7 @@ struct WorkflowTests {
         try tests.diagnosticExportTextAndFilename()
         try tests.projectAdjacentIndexWrapsAround()
         try tests.projectSwitchShortcutsMoveBetweenProjects()
+        try tests.selectProjectByNumberJumpsAndIgnoresOutOfRange()
         try tests.conversationStartersForEachRole()
         try await tests.turnFailureStaysVisibleUntilRetry()
         try tests.roleSearchFiltersByNameModelNote()
@@ -152,6 +153,7 @@ struct WorkflowTests {
         try tests.projectOrderingMovesAndPersists()
         try await tests.deleteProjectBlocksWhileRunning()
         try await tests.runningCountCountsRunningRolesInProject()
+        try await tests.cancelAllTurnsStopsEveryRunningRole()
         try tests.projectDeleteMessageCountsBranchesMessagesAndCards()
         try tests.projectOverviewSummaryCounts()
         try tests.clearConversationMessageWarnsAboutStarred()
@@ -194,6 +196,7 @@ struct WorkflowTests {
         try tests.globalSearchFindsCards()
         try tests.globalSearchFindsCardsByNote()
         try tests.globalSearchFindsRolesByNote()
+        try tests.globalSearchFindsRolesByProjectName()
         try tests.globalSearchRoleHitShowsPendingCount()
         try tests.globalSearchRoleHitShowsRunning()
         try tests.globalSearchRoleHitShowsUnreadCount()
@@ -218,6 +221,7 @@ struct WorkflowTests {
         try tests.pendingOverviewFlattenedFollowsScreenOrder()
         try tests.pendingOverviewMarkdownExportsShownCards()
         try tests.pendingOverviewOverduePreferencePersists()
+        try tests.pendingOverviewSortNewestFirstReversesCards()
         try tests.pendingOverviewSectionsGroupByTargetRole()
         try tests.pendingOverviewSectionsFallbackForMissingTarget()
         try tests.pendingOverviewJumpSwitchesProjectAndOpensCard()
@@ -228,6 +232,7 @@ struct WorkflowTests {
         try tests.starredOverviewGroupsFilterByProject()
         try tests.starredOverviewFlattenedFollowsScreenOrder()
         try tests.starredOverviewMarkdownExportsShownEntries()
+        try tests.starredOverviewSortOldestFirstReversesEntries()
         try await tests.toggleStarredAcrossProjects()
         try await tests.clearFinishedCardsKeepsAwaitingAndSent()
         try tests.quickSwitchFiltersByNote()
@@ -299,7 +304,7 @@ struct WorkflowTests {
         try tests.appearancePreferenceMapsAndPersists()
         try tests.sidebarWidthClampsAndPersists()
         try tests.claudeSessionsCarryLastActive()
-        print("工作流、模型、项目设置、附件与 Markdown 312 项检查通过。")
+        print("工作流、模型、项目设置、附件与 Markdown 346 项检查通过。")
     }
 
     func routesApprovedTaskAndResult() async throws {
@@ -3404,6 +3409,32 @@ struct WorkflowTests {
         try check(store.selectedProjectID == projectB.id)
     }
 
+    func selectProjectByNumberJumpsAndIgnoresOutOfRange() throws {
+        // 按序号切项目：⌘1、⌘2 直接跳到第几个项目，序号超出项目数
+        // 或为负时什么都不做；快捷键一览里登记了这一条。
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let dirA = directory.appending(path: "a")
+        let dirB = directory.appending(path: "b")
+        try FileManager.default.createDirectory(at: dirA, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: dirB, withIntermediateDirectories: true)
+        let store = RelayStore(dataURL: directory.appending(path: "local.json")) { _, _, _, _, _ in AgentReply(text: "已核对。") }
+        store.addProject(name: "项目 A", directory: dirA.path)
+        let projectA = try require(store.project)
+        store.addProject(name: "项目 B", directory: dirB.path)
+        let projectB = try require(store.project)
+        try check(store.selectedProjectID == projectB.id)
+        store.selectProject(at: 0)
+        try check(store.selectedProjectID == projectA.id)
+        store.selectProject(at: 1)
+        try check(store.selectedProjectID == projectB.id)
+        store.selectProject(at: 2)
+        try check(store.selectedProjectID == projectB.id)
+        store.selectProject(at: -1)
+        try check(store.selectedProjectID == projectB.id)
+        try check(KeyboardShortcuts.all.contains { $0.keys == "⌘1 – ⌘9" })
+    }
+
     func deleteRoleCancelsPendingCardsAndKeepsSent() async throws {
         // 删除分支：主业务删不掉，不存在的删不掉；删开发分支时，它名下待确认
         // 的卡一起撤销，已送达的卡保留，当前选中切回主业务。
@@ -3623,6 +3654,46 @@ struct WorkflowTests {
         try check(store.runningCount(in: projectA.id) == 0)
         store.cancelTurn(for: businessB.id)
         try await waitForTurns(store)
+        try check(store.runningCount(in: projectB.id) == 0)
+    }
+
+    func cancelAllTurnsStopsEveryRunningRole() async throws {
+        // 停止全部轮次：两个项目各有一轮在跑时一次全停，总数归零；
+        // 没在跑时调用什么都不做。
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let dirA = directory.appending(path: "a")
+        let dirB = directory.appending(path: "b")
+        try FileManager.default.createDirectory(at: dirA, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: dirB, withIntermediateDirectories: true)
+        let store = RelayStore(dataURL: directory.appending(path: "local.json")) { _, _, _, _, _ in
+            try await Task.sleep(for: .milliseconds(500))
+            return AgentReply(text: "已核对。")
+        }
+        store.addProject(name: "项目 A", directory: dirA.path)
+        let projectA = try require(store.project)
+        store.addProject(name: "项目 B", directory: dirB.path)
+        let projectB = try require(store.project)
+        try check(store.runningTotalCount == 0)
+        store.cancelAllTurns()
+        try check(store.runningTotalCount == 0)
+        // 两个项目的主业务各发一句，都跑起来后总数是 2。
+        store.selectProject(projectA.id)
+        try check(store.send("甲的口令"))
+        store.selectProject(projectB.id)
+        try check(store.send("乙的口令"))
+        for _ in 0..<200 {
+            if store.runningTotalCount == 2 { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        try check(store.runningTotalCount == 2)
+        store.cancelAllTurns()
+        for _ in 0..<200 {
+            if store.runningTotalCount == 0 { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        try check(store.runningTotalCount == 0)
+        try check(store.runningCount(in: projectA.id) == 0)
         try check(store.runningCount(in: projectB.id) == 0)
     }
 
@@ -4500,6 +4571,23 @@ struct WorkflowTests {
         try check(GlobalSearch.searchRoles(in: project, query: "登录接口").isEmpty)
     }
 
+    func globalSearchFindsRolesByProjectName() throws {
+        // 全局搜索按项目名搜分支：只记得是哪个项目、忘了分支叫什么时，
+        // 敲项目名把那个项目的分支都列出来挑；别的项目不混进来，
+        // 已归档的分支照样不搜。
+        var projectA = RelayProject(name: "甲项目", directory: "/tmp/a")
+        let projectB = RelayProject(name: "乙项目", directory: "/tmp/b")
+        let hits = GlobalSearch.searchRoles(in: [projectA, projectB], query: "甲项目")
+        try check(hits.map(\.roleName) == ["主业务", "开发", "测试"])
+        try check(hits.allSatisfy { $0.projectName == "甲项目" })
+        try check(GlobalSearch.searchRoles(in: [projectA, projectB], query: "丙项目").isEmpty)
+        var archivedTester = try require(projectA.roles.first { $0.kind == .tester })
+        archivedTester.archived = true
+        projectA.roles.replaceByID(archivedTester)
+        try check(GlobalSearch.searchRoles(in: projectA, query: "甲项目").map(\.roleName)
+                  == ["主业务", "开发"])
+    }
+
     func globalSearchRoleHitShowsPendingCount() throws {
         // 全局搜索分支结果行显示待确认数：搜到分支、准备跳过去之前就知道
         // 有没有卡等着审；只数发给该分支、等审核的待确认卡，已发送的不算。
@@ -5088,6 +5176,45 @@ struct WorkflowTests {
         try check(PendingOverviewPreference.load() == false)
     }
 
+    func pendingOverviewSortNewestFirstReversesCards() throws {
+        // 待处理总览排序：默认最老优先，最新优先时段内卡倒过来，
+        // 接收分支段的顺序不变，键盘导航和导出跟着走；排序偏好和
+        // 只看超期存同一份，旧一段值照读、坏段只回退那一段。
+        let now = Date()
+        var project = RelayProject(name: "示例", directory: "/tmp")
+        let business = try require(project.business)
+        let developer = try require(project.roles.first { $0.kind == .developer })
+        let tester = try require(project.roles.first { $0.kind == .tester })
+        project.cards = [
+            RelayCard(source: business.id, target: developer.id, title: "开新", brief: "新",
+                      status: .pending, created: now.addingTimeInterval(-3600)),
+            RelayCard(source: business.id, target: developer.id, title: "开老", brief: "老",
+                      status: .pending, created: now.addingTimeInterval(-2 * 86400)),
+            RelayCard(source: business.id, target: tester.id, title: "测中", brief: "中",
+                      status: .pending, created: now.addingTimeInterval(-7200)),
+        ]
+        let oldest = PendingOverview.groups(projects: [project])
+        try check(oldest.first?.cards.map(\.title) == ["开老", "测中", "开新"])
+        let newest = PendingOverview.groups(projects: [project], sort: .newestFirst)
+        try check(newest.first?.cards.map(\.title) == ["开新", "测中", "开老"])
+        let sections = PendingOverview.sections(for: try require(newest.first))
+        try check(sections.map(\.targetName) == ["开发", "测试"])
+        try check(sections[0].cards.map(\.title) == ["开新", "开老"])
+        try check(PendingOverview.flattened(groups: newest).map(\.card.title)
+                  == ["开新", "开老", "测中"])
+        let markdown = PendingOverview.markdown(groups: newest, sort: .newestFirst, now: now)
+        try check(markdown.contains("按最新优先排"))
+        let newIndex = try require(markdown.range(of: "#### 开新")).lowerBound
+        let oldIndex = try require(markdown.range(of: "#### 开老")).lowerBound
+        try check(newIndex < oldIndex)
+        try check(PendingOverviewPreference.decodeSort("overdueOnly") == .oldestFirst)
+        try check(PendingOverviewPreference.decodeSort("all|newestFirst") == .newestFirst)
+        try check(PendingOverviewPreference.decodeSort("all|乱写的") == .oldestFirst)
+        try check(PendingOverviewPreference.decode("overdueOnly|newestFirst") == true)
+        try check(PendingOverviewPreference.encode(overdueOnly: true, sort: .newestFirst)
+                  == "overdueOnly|newestFirst")
+    }
+
     func pendingOverviewSectionsGroupByTargetRole() throws {
         // 待处理总览按接收分支分段：段按项目里分支的顺序排，段内卡按最老优先；
         // 只汇总待确认的卡，执行中的不算。
@@ -5393,6 +5520,36 @@ struct WorkflowTests {
         let filteredMarkdown = StarredOverview.markdown(groups: filtered, projects: [project])
         try check(filteredMarkdown.contains("共 1 条收藏。"))
         try check(!filteredMarkdown.contains("先定登录接口"))
+    }
+
+    func starredOverviewSortOldestFirstReversesEntries() throws {
+        // 收藏一览排序：默认最新在上，切最旧在上时段内倒过来，
+        // 键盘导航和导出跟着走；没收藏的消息不混进来。
+        let now = Date()
+        var project = RelayProject(name: "甲项目", directory: "/tmp/a")
+        var business = try require(project.business)
+        business.messages = [
+            RelayMessage(isUser: false, text: "新要点", starred: true,
+                         created: now.addingTimeInterval(-3600)),
+            RelayMessage(isUser: false, text: "老要点", starred: true,
+                         created: now.addingTimeInterval(-2 * 86400)),
+            RelayMessage(isUser: false, text: "中要点", starred: true,
+                         created: now.addingTimeInterval(-7200)),
+            RelayMessage(isUser: false, text: "没收藏的别混进来"),
+        ]
+        project.roles.replaceByID(business)
+        let newest = StarredOverview.groups(projects: [project])
+        try check(newest.first?.sections.first?.entries.map(\.message.text)
+                  == ["新要点", "中要点", "老要点"])
+        let oldest = StarredOverview.groups(projects: [project], sort: .oldestFirst)
+        try check(oldest.first?.sections.first?.entries.map(\.message.text)
+                  == ["老要点", "中要点", "新要点"])
+        try check(StarredOverview.flattened(groups: oldest).map(\.message.text)
+                  == ["老要点", "中要点", "新要点"])
+        let markdown = StarredOverview.markdown(groups: oldest, projects: [project])
+        let oldIndex = try require(markdown.range(of: "老要点")).lowerBound
+        let newIndex = try require(markdown.range(of: "新要点")).lowerBound
+        try check(oldIndex < newIndex)
     }
 
     func toggleStarredAcrossProjects() async throws {
