@@ -98,4 +98,20 @@ enum TurnLog {
     static func appending(_ record: TurnRecord, to records: [TurnRecord]) -> [TurnRecord] {
         Array((records + [record]).suffix(limit))
     }
+
+    /// 最近轮次的结果汇总（GitHub Actions 运行列表顶部的成功/失败计数
+    /// 思路）：逐行看 10 条才知道这个分支最近稳不稳，汇总一行先说清
+    /// 成功几轮、失败几轮、已中止几轮；没有的那类不写，免得一行全是
+    /// 0。没有记录时为 nil，分支设置里不显示。
+    static func summary(of records: [TurnRecord]) -> String? {
+        guard !records.isEmpty else { return nil }
+        let success = records.count { $0.outcome == .success }
+        let failed = records.count { $0.outcome == .failed }
+        let cancelled = records.count { $0.outcome == .cancelled }
+        var parts = ["最近 \(records.count) 轮"]
+        if success > 0 { parts.append("成功 \(success)") }
+        if failed > 0 { parts.append("失败 \(failed)") }
+        if cancelled > 0 { parts.append("已中止 \(cancelled)") }
+        return parts.joined(separator: " · ")
+    }
 }
