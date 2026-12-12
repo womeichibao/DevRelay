@@ -53,10 +53,13 @@ enum StarredOverview {
     /// 的搜索思路）：收藏攒多了，只记得大概说了什么时敲词找，不用
     /// 一个项目一个项目翻；不区分大小写，空查询返回全部。
     /// 按发送者筛时只留那一类，和关键字叠加；默认全部，和以前一样。
+    /// 按项目筛时只留那个项目的收藏（Linear 收件箱按项目过滤的
+    /// 思路，和待处理总览同一条线）：收藏攒在好几个项目里，只想
+    /// 回看一个项目的要点时收窄到那个项目；nil 看全部项目。
     static func groups(projects: [RelayProject], query: String = "",
-                       sender: Sender = .all) -> [Group] {
+                       sender: Sender = .all, projectID: UUID? = nil) -> [Group] {
         let query = query.trimmed
-        return projects.compactMap { project in
+        return projects.filter { projectID == nil || $0.id == projectID }.compactMap { project in
             let sections = project.roles.compactMap { role -> Section? in
                 let entries = role.messages.filter { message in
                     guard message.starred else { return false }
