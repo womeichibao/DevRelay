@@ -210,3 +210,60 @@ enum PendingJump {
         return nil
     }
 }
+
+/// 等待回传的分支之间跳转（Linear 按状态巡视队列的
+/// 思路，用在派单方）：任务派出去、还没回传的分支
+/// 散在几个项目时，侧边栏“等待回传”标记要挨个项目
+/// 翻；按项目顺序、项目内侧边栏顺序（置顶在前）从
+/// 当前分支往后/往前找下一个等回传的，找不到绕回
+/// 开头/末尾。已归档分支不算（侧边栏收在已归档
+/// 里），当前分支本身不算（正在看的这支在等也不原
+/// 地打转）。纯函数，方便测试。
+enum AwaitingJump {
+    /// 等待回传的分支 id 集合：只算已送达还没回传的
+    /// 任务卡的来源分支，和侧边栏“等待回传”状态同
+    /// 一口径（RoleStatus.awaitingReturn）。
+    static func awaitingRoleIDs(in project: RelayProject) -> Set<UUID> {
+        Set(project.cards.filter { $0.status == .sent }.map(\.source))
+    }
+
+    static func nextAwaiting(projects: [RelayProject],
+                             currentProjectID: UUID?,
+                             currentRoleID: UUID?) -> (projectID: UUID, roleID: UUID)? {
+        let ordered = UnreadJump.ordered(projects: projects)
+        guard !ordered.isEmpty else { return nil }
+        var awaiting: [UUID: Set<UUID>] = [:]
+        for project in projects { awaiting[project.id] = awaitingRoleIDs(in: project) }
+        let start = ordered.firstIndex {
+            $0.projectID == currentProjectID && $0.role.id == currentRoleID
+        }.map { $0 + 1 } ?? 0
+        for offset in 0..<ordered.count {
+            let entry = ordered[(start + offset) % ordered.count]
+            if entry.projectID == currentProjectID && entry.role.id == currentRoleID { continue }
+            if awaiting[entry.projectID]?.contains(entry.role.id) == true {
+                return (projectID: entry.projectID, roleID: entry.role.id)
+            }
+        }
+        return nil
+    }
+
+    static func previousAwaiting(projects: [RelayProject],
+                                 currentProjectID: UUID?,
+                                 currentRoleID: UUID?) -> (projectID: UUID, roleID: UUID)? {
+        let ordered = UnreadJump.ordered(projects: projects)
+        guard !ordered.isEmpty else { return nil }
+        var awaiting: [UUID: Set<UUID>] = [:]
+        for project in projects { awaiting[project.id] = awaitingRoleIDs(in: project) }
+        let start = ordered.firstIndex {
+            $0.projectID == currentProjectID && $0.role.id == currentRoleID
+        }.map { $0 - 1 } ?? ordered.count - 1
+        for offset in 0..<ordered.count {
+            let entry = ordered[((start - offset) % ordered.count + ordered.count) % ordered.count]
+            if entry.projectID == currentProjectID && entry.role.id == currentRoleID { continue }
+            if awaiting[entry.projectID]?.contains(entry.role.id) == true {
+                return (projectID: entry.projectID, roleID: entry.role.id)
+            }
+        }
+        return nil
+    }
+}

@@ -156,6 +156,21 @@ struct DevRelayApp: App {
                 }
                 .keyboardShortcut("z", modifiers: [.command, .shift])
                 .disabled(store.currentProjectOverviewText == nil)
+                // 复制全部项目概览（Linear / GitHub 统计
+                // 行的键盘思路）：周报里一口气写几个项目
+                // 各几个分支、几张卡待确认时 ⌘⌥⇧3 直接
+                // 进剪贴板，一行一个项目，不用逐个切项
+                // 目抄；菜单里写清几个项目，一个都没有时
+                // 禁用。⌘⇧Z 是当前项目，这个键是全部。
+                Button(store.projectTotalCount > 0
+                       ? "复制全部项目概览（\(store.projectTotalCount) 个项目）"
+                       : "复制全部项目概览") {
+                    if let text = store.allProjectsOverviewText {
+                        _ = copyMessageText(text)
+                    }
+                }
+                .keyboardShortcut("3", modifiers: [.command, .option, .shift])
+                .disabled(store.allProjectsOverviewText == nil)
                 // 复制本项目待确认清单（GitHub 清单贴汇报
                 // 的键盘思路）：只想把这一个项目等着审的卡
                 // 贴进周报时 ⌘⇧' 直接进剪贴板，不用先开
@@ -197,6 +212,18 @@ struct DevRelayApp: App {
                        : "导出全部项目待确认清单为 Markdown 文件…") { exportAllPending() }
                 .keyboardShortcut("0", modifiers: [.command, .option, .shift])
                 .disabled(store.allPendingMarkdown == nil)
+                // 导出本项目待确认清单为 Markdown 文件
+                // （GitHub 清单导出归档的键盘思路）：只想
+                // 把手头项目积的卡存档或发给别人时
+                // ⌘⌥⇧2 直接弹保存面板导走，不用先开待处
+                // 理总览按项目筛再点导出；菜单里写清几
+                // 张，本项目没有待确认卡时禁用。⌘⇧' 是复
+                // 制本项目清单，这个键是导出成文件。
+                Button(store.currentProjectPendingCount > 0
+                       ? "导出本项目待确认清单为 Markdown 文件（\(store.currentProjectPendingCount) 张）…"
+                       : "导出本项目待确认清单为 Markdown 文件…") { exportCurrentProjectPending() }
+                .keyboardShortcut("2", modifiers: [.command, .option, .shift])
+                .disabled(store.currentProjectPendingMarkdown == nil)
                 // 复制全部收藏清单（Slack Saved Items 导出
                 // 的键盘思路）：星标攒的是要点，整份贴进复
                 // 盘时 ⌘⇧; 直接进剪贴板，不用先开收藏一览
@@ -337,6 +364,21 @@ struct DevRelayApp: App {
                 Button("上一个有待确认卡的分支") { store.jumpToPreviousPendingRole() }
                     .keyboardShortcut(.leftArrow, modifiers: [.command, .option, .shift])
                     .disabled(store.previousPendingRoleTarget == nil)
+                // 下一个等待回传的分支（Linear 按状态巡视
+                // 队列的思路）：派出去的任务还没回传时挨
+                // 个落到派单分支上看等了多久，不用在侧边
+                // 栏翻“等待回传”标记；没有别的分支在等时
+                // 禁用。⌘⌥⇧→ 是下一个有待确认卡的分支，
+                // 少按一个 ⌥ 是下一个等待回传的。
+                Button("下一个等待回传的分支") { store.jumpToNextAwaitingRole() }
+                    .keyboardShortcut(.rightArrow, modifiers: [.command, .shift])
+                    .disabled(store.nextAwaitingRoleTarget == nil)
+                // 上一个等待回传的分支：⌘⇧→ 跳过头了
+                // ⌘⇧← 直接退回去，不用绕一整圈；没有别
+                // 的分支在等时同样禁用。
+                Button("上一个等待回传的分支") { store.jumpToPreviousAwaitingRole() }
+                    .keyboardShortcut(.leftArrow, modifiers: [.command, .shift])
+                    .disabled(store.previousAwaitingRoleTarget == nil)
                 Divider()
                 // 后退 / 前进到看过的分支（浏览器 / VS Code 的思路）：
                 // 在几个项目、几个分支之间来回跳着看时 ⌘[ 直接退回
@@ -1141,6 +1183,18 @@ struct DevRelayApp: App {
                 }
                 .keyboardShortcut("\\", modifiers: [.command, .shift])
                 .disabled(store.currentRoleAttachmentsMarkdown == nil)
+                // 导出当前分支附件清单为 Markdown 文件
+                // （Slack 文件浏览导出清单的键盘思路）：清
+                // 单要存档或发给别人时 ⌘⌥⇧4 直接弹保存
+                // 面板导走，不用先开附件一览再点复制粘到
+                // 文档里；菜单里写清几个，一个附件都没有
+                // 时禁用。⌘⇧\ 是复制清单，这个键是导出成
+                // 文件。
+                Button(store.currentRoleAttachmentCount > 0
+                       ? "导出当前分支附件清单为 Markdown 文件（\(store.currentRoleAttachmentCount) 个）…"
+                       : "导出当前分支附件清单为 Markdown 文件…") { exportRoleAttachments() }
+                .keyboardShortcut("4", modifiers: [.command, .option, .shift])
+                .disabled(store.currentRoleAttachmentsMarkdown == nil)
                 // 复制当前分支草稿（Slack 草稿汇总的键盘
                 // 思路）：写了一半的口令想贴到别的分支或
                 // 文档里接着写时 ⌘⌥⇧G 直接进剪贴板，不用
@@ -1246,8 +1300,36 @@ struct DevRelayApp: App {
                 }
                 .keyboardShortcut("\\", modifiers: [.command, .option, .shift])
                 .disabled(store.diagnosticsText == nil)
+                // 导出全部诊断日志为 Markdown 文件（Xcode
+                // 控制台导出日志的键盘思路）：日志要存档或
+                // 作为附件发出去时 ⌘⌥⇧1 直接弹保存面板整
+                // 份导走，不用先开诊断日志再点导出；菜单
+                // 里写清几条，一条记录都没有时禁用。
+                // ⌘⌥⇧\ 是复制日志，这个键是导出成文件。
+                Button(store.diagnosticCount > 0
+                       ? "导出全部诊断日志为 Markdown 文件（\(store.diagnosticCount) 条）…"
+                       : "导出全部诊断日志为 Markdown 文件…") { exportDiagnostics() }
+                .keyboardShortcut("1", modifiers: [.command, .option, .shift])
+                .disabled(store.diagnosticsText == nil)
             }
         }
+    }
+
+    /// 导出当前分支附件清单为 Markdown 文件：和附件
+    /// 一览“复制当前清单”同一份内容，默认文件名带日
+    /// 期，和对话导出同一口径。
+    private func exportRoleAttachments() {
+        guard let text = store.currentRoleAttachmentsMarkdown else { return }
+        exportMarkdown(text, base: "附件清单")
+    }
+
+    /// 导出全部诊断日志为 Markdown 文件：和诊断日志
+    /// 页“导出”同一份内容，只是导全部记录，不带日志
+    /// 页的来源/关键字筛选；默认文件名带日期，和对话
+    /// 导出同一口径。
+    private func exportDiagnostics() {
+        guard let text = store.diagnosticsText else { return }
+        exportMarkdown(text, base: "诊断日志")
     }
 
     /// 导出全部收藏为 Markdown 文件：和收藏一览“导出
@@ -1263,6 +1345,14 @@ struct DevRelayApp: App {
     /// 项目的，不带总览里的筛选。
     private func exportAllPending() {
         guard let text = store.allPendingMarkdown else { return }
+        exportMarkdown(text, base: "待确认清单")
+    }
+
+    /// 导出本项目待确认清单为 Markdown 文件：和待处
+    /// 理总览按项目筛后导出同一份内容，只含当前项目
+    /// 的一段，不带总览里的其它筛选。
+    private func exportCurrentProjectPending() {
+        guard let text = store.currentProjectPendingMarkdown else { return }
         exportMarkdown(text, base: "待确认清单")
     }
 
