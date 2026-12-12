@@ -480,6 +480,16 @@ struct DevRelayApp: App {
                 Button("导出对话为 PDF…") { store.requestExportConversationPDF() }
                     .keyboardShortcut("y", modifiers: [.command, .option, .shift])
                     .disabled(store.selectedRoleID == nil)
+                // 导出全部交接记录（Linear / GitHub 导出的
+                // 键盘入口）：汇报或归档时 ⌘⇧O 直接弹保存
+                // 面板，不用先打开交接面板再点导出菜单，
+                // 面板藏着时也能导；菜单里写清几张，一张
+                // 都没有时禁用。
+                Button(store.handoffRecordCount > 0
+                       ? "导出全部交接记录（\(store.handoffRecordCount) 张）…"
+                       : "导出全部交接记录…") { store.requestExportHandoffRecords() }
+                    .keyboardShortcut("o", modifiers: [.command, .shift])
+                    .disabled(store.handoffRecordCount == 0)
                 // 保存最后一条 AI 回复为文件（ChatGPT / Notion 把
                 // 回复带走的键盘入口）：整段方案想留一份到项目
                 // 文档里时 ⌘⌥X 直接弹保存面板，不用滚到那条
@@ -599,6 +609,17 @@ struct DevRelayApp: App {
                 Button("当前分支设置…") { store.requestRoleSettings() }
                     .keyboardShortcut(",", modifiers: [.command, .option])
                     .disabled(store.role == nil)
+                // 清空当前对话（Slack / Telegram 清空记录的
+                // 键盘入口）：对话太长想从头开始时 ⌘⌥⇧Z
+                // 直接弹确认框（写清条数与收藏数、可保留
+                // 收藏），不用先进分支设置找；菜单里写清
+                // 几条，没消息或正在执行时禁用。确认后才
+                // 清，不直接删。
+                Button(store.canClearCurrentConversation
+                       ? "清空当前对话（\(store.role?.messages.count ?? 0) 条）…"
+                       : "清空当前对话…") { store.requestClearCurrentConversation() }
+                    .keyboardShortcut("z", modifiers: [.command, .option, .shift])
+                    .disabled(!store.canClearCurrentConversation)
                 // 复制当前分支名（Finder / VS Code 复制名称的键盘
                 // 思路）：写文档、汇报里提这个分支时 ⌘⌥B 直接进
                 // 剪贴板，不用回侧边栏右键找；没选分支时禁用。
@@ -638,6 +659,15 @@ struct DevRelayApp: App {
                 Button("把当前分支标为未读") { store.markCurrentUnread() }
                     .keyboardShortcut("u", modifiers: [.command, .option])
                     .disabled(!store.canMarkCurrentUnread)
+                // 标当前分支已读（Slack 标为已读的键盘入口）：
+                // 看完了想把角标清掉、又不想切走再切回来时
+                // ⌘⌥⇧I 直接清，只清这一支；菜单里写清几条
+                // 未读，没有未读时禁用。
+                Button(store.canMarkCurrentRead
+                       ? "把当前分支标为已读（\(store.role?.unreadCount ?? 0) 条）"
+                       : "把当前分支标为已读") { store.markCurrentRead() }
+                    .keyboardShortcut("i", modifiers: [.command, .option, .shift])
+                    .disabled(!store.canMarkCurrentRead)
                 // 跳到第一条未读（Slack / Telegram 回到未读的
                 // 键盘入口）：往下看完或上翻看上下文之后想再
                 // 回到未读开头时 ⌘⌥J 直接滚回去，不用逐条
@@ -660,6 +690,29 @@ struct DevRelayApp: App {
                 }
                 .keyboardShortcut("a", modifiers: [.command, .option])
                 .disabled(store.currentRoleNote == nil)
+                // 复制当前分支模型名（VS Code 复制模型标识的
+                // 键盘思路）：汇报里写这一支用的什么模型时
+                // ⌘⇧B 直接进剪贴板，不用回侧边栏右键找；
+                // 模型为空时禁用。⌘⌥M 是切换到下一个模型，
+                // ⌘⇧B 直接复制当前这个。
+                Button("复制当前分支模型名") {
+                    if let model = store.currentRoleModelName {
+                        _ = copyMessageText(model)
+                    }
+                }
+                .keyboardShortcut("b", modifiers: [.command, .shift])
+                .disabled(store.currentRoleModelName == nil)
+                // 复制当前分支草稿（Slack 草稿汇总的键盘
+                // 思路）：写了一半的口令想贴到别的分支或
+                // 文档里接着写时 ⌘⌥⇧G 直接进剪贴板，不用
+                // 先点进输入框全选复制；没草稿时禁用。
+                Button("复制当前分支草稿") {
+                    if let draft = store.currentDraftText {
+                        _ = copyMessageText(draft)
+                    }
+                }
+                .keyboardShortcut("g", modifiers: [.command, .option, .shift])
+                .disabled(store.currentDraftText == nil)
                 Divider()
                 // 重新生成（ChatGPT 重新生成的键盘入口）：回复不满意
                 // 时 ⌘⇧R 直接再跑一次，不用摸鼠标找回复旁的小按钮；

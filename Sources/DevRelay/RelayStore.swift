@@ -274,6 +274,49 @@ final class RelayStore {
         exportConversationPDFRequest += 1
         return true
     }
+    /// 当前项目交接卡总数（Linear / GitHub 导出的键盘
+    /// 入口）：菜单里写清几张，一张都没有时导出项禁用，
+    /// 不用打开交接面板数。
+    var handoffRecordCount: Int { project?.cards.count ?? 0 }
+    /// 导出全部交接记录的请求次数（只记内存）：由应用
+    /// “对话”菜单的 ⌘⇧O 控制，对话视图看到次数变了
+    /// 就弹保存面板，和交接面板“导出全部交接记录”
+    /// 同一份内容；面板藏着时也能导。
+    var exportHandoffRecordsRequest = 0
+
+    /// 请求导出全部交接记录：汇报或归档时 ⌘⇧O 直接
+    /// 弹保存面板，不用先打开交接面板再点导出菜单；
+    /// 没选项目或一张卡都没有时什么都不做、返回 false。
+    @discardableResult
+    func requestExportHandoffRecords() -> Bool {
+        guard handoffRecordCount > 0 else { return false }
+        exportHandoffRecordsRequest += 1
+        return true
+    }
+    /// 当前分支能不能清空对话：没选分支、一条消息都没
+    /// 有、或正在执行时菜单项禁用，和分支设置里“清空
+    /// 对话”同一口径（执行中 clearMessages 本来就拦）。
+    /// 菜单里写清几条消息。
+    var canClearCurrentConversation: Bool {
+        guard let role else { return false }
+        return !role.messages.isEmpty && !isRunning(role.id)
+    }
+    /// 清空当前对话的请求次数（只记内存）：由应用“对话”
+    /// 菜单的 ⌘⌥⇧Z 控制，对话视图看到次数变了就弹确认
+    /// 框（写清条数与收藏数、可保留收藏），确认后才清，
+    /// 不直接删。
+    var clearCurrentConversationRequest = 0
+
+    /// 请求清空当前对话（Slack / Telegram 清空记录的
+    /// 键盘入口）：对话太长想从头开始时 ⌘⌥⇧Z 直接弹
+    /// 确认框，不用先进分支设置找“清空对话”；不能清
+    /// 时什么都不做、返回 false。
+    @discardableResult
+    func requestClearCurrentConversation() -> Bool {
+        guard canClearCurrentConversation else { return false }
+        clearCurrentConversationRequest += 1
+        return true
+    }
     /// 引用最后一条 AI 回复的请求次数（只记内存）：由应用“对话”
     /// 菜单的 ⌘⌥⇧Q 控制，对话视图看到次数变了就把最后一条回复
     /// 按引用块插进输入框，和点回复旁的引用按钮同一条路。
@@ -620,6 +663,31 @@ final class RelayStore {
     var currentRoleNote: String? {
         guard let note = role?.note.trimmed, !note.isEmpty else { return nil }
         return note
+    }
+    /// 当前分支用的模型名（VS Code 复制模型标识的键盘
+    /// 思路）：汇报里写这一支用的什么模型、贴进配置
+    /// 对照时 ⌘⇧B 直接进剪贴板，不用回侧边栏右键点
+    /// “复制模型名”、也不用先进分支设置对着模型菜单
+    /// 抄；没选分支或模型为空时为 nil，菜单项跟着
+    /// 禁用。⌘⌥M 是切换到下一个模型，⌘⇧B 是
+    /// 复制当前这个。复制的是去掉首尾空白的模型名，
+    /// 和侧边栏右键同一口径。
+    var currentRoleModelName: String? {
+        guard let model = role?.model.trimmed, !model.isEmpty else { return nil }
+        return model
+    }
+    /// 当前分支输入框里的草稿（Slack 草稿汇总的键盘
+    /// 思路）：写了一半的口令想贴到别的分支或文档里
+    /// 接着写时 ⌘⌥⇧G 直接进剪贴板，不用先点进输入框
+    /// 全选复制；没选分支、没草稿或只有空白时为 nil，
+    /// 菜单项跟着禁用。草稿每次按键都存进 UserDefaults，
+    /// 这里读的就是存下来的那份，和侧边栏右键复制草稿
+    /// 同一口径，复制原文不 trim。
+    var currentDraftText: String? {
+        guard let role else { return nil }
+        let drafts = ComposerDrafts.load()
+        guard ComposerDrafts.hasDraft(for: role.id, in: drafts) else { return nil }
+        return drafts[role.id]
     }
     /// 全局搜索跳过去的那条消息：ConversationView 看到它就滚到那条消息，
     /// 滚完自己清掉；分支切换时先选分支再设它，免得旧对话里找不到。
@@ -2065,6 +2133,25 @@ final class RelayStore {
         guard canMarkCurrentUnread, let role else { return false }
         markUnread(role.id)
         return self.role?.unreadCount == 1
+    }
+
+    /// 当前分支能不能标为已读：没选分支或没有未读时菜单
+    /// 项禁用，和侧边栏右键同一口径（右键只在有未读时给
+    /// “标为已读”）。菜单里写清几条未读。
+    var canMarkCurrentRead: Bool {
+        (role?.unreadCount ?? 0) > 0
+    }
+
+    /// 标当前分支已读（Slack 标为已读的键盘入口）：看完
+    /// 了想把角标清掉、又不想切走再切回来时 ⌘⌥⇧I 直接
+    /// 清，只清这一支、不动本项目其他分支的未读；⌘⌥U
+    /// 是标为未读，⌘⌥⇧R 是本项目全部标为已读。没有
+    /// 未读时什么都不做、返回 false。
+    @discardableResult
+    func markCurrentRead() -> Bool {
+        guard canMarkCurrentRead, let role else { return false }
+        markRead(role.id)
+        return self.role?.unreadCount == 0
     }
 
     /// 导出整份数据备份：和磁盘保存用同一份编码，导出的文件能直接恢复。

@@ -1272,6 +1272,9 @@ private struct ConversationView: View {
     @State private var refreshing = false
     @State private var historyReload = 0
     @State private var confirmArchive = false
+    // ⌘⌥⇧Z 清空当前对话前的确认：和分支设置里“清空对话”同一张
+    // 确认框（写清条数与收藏数、可保留收藏），确认后才清。
+    @State private var confirmClearConversation = false
     // 用户是否在底部附近：在底部附近时新消息才自动滚到底，上翻后不自动滚，改由“回到最新”按钮。
     @State private var isNearBottom = true
     @State private var viewportHeight: CGFloat = 0
@@ -1436,6 +1439,26 @@ private struct ConversationView: View {
     var body: some View {
         VStack(spacing: 0) {
             header
+                // ⌘⌥⇧Z 清空当前对话：菜单经 store 发请求，这里弹
+                // 确认框；挂在 header 上，不拉长 body 的修饰链。
+                .onChange(of: store.clearCurrentConversationRequest) { _, _ in
+                    confirmClearConversation = true
+                }
+                .confirmationDialog("清空这个分支的对话？", isPresented: $confirmClearConversation) {
+                    Button("清空对话", role: .destructive) {
+                        _ = store.clearMessages(for: role.id)
+                    }
+                    if role.messages.contains(where: \.starred) {
+                        Button("保留收藏并清空") {
+                            _ = store.clearMessages(for: role.id, keepStarred: true)
+                        }
+                    }
+                    Button("取消", role: .cancel) {}
+                } message: {
+                    Text(ClearConversation.message(roleName: role.name,
+                                                   messageCount: role.messages.count,
+                                                   starredCount: role.messages.filter(\.starred).count))
+                }
             Divider()
             if role.archived {
                 HStack {
@@ -1885,6 +1908,12 @@ private struct ConversationView: View {
                     // 面板（PDF 档），和对话头导出菜单同一份内容。
                     .onChange(of: store.exportConversationPDFRequest) { _, _ in
                         exportConversation(format: .pdf)
+                    }
+                    // ⌘⇧O 导出全部交接记录：走现成的交接
+                    // 导出保存面板，和交接面板“导出全部交接
+                    // 记录”同一份内容，面板藏着时也能导。
+                    .onChange(of: store.exportHandoffRecordsRequest) { _, _ in
+                        exportHandoffRecords()
                     }
                     // ⌘⌥⇧Q 引用最后一条 AI 回复：引用块插进输入框
                     // 光标处接着写，和点回复旁的引用按钮同一条路，
@@ -2398,6 +2427,26 @@ private struct ConversationView: View {
         let panel = NSSavePanel()
         panel.nameFieldStringValue = ConversationExport.filename(base: "\(project.name)-\(role.name)-收藏",
                                                                 fileExtension: "md")
+        panel.allowedContentTypes = [UTType(filenameExtension: "md") ?? .plainText]
+        panel.canCreateDirectories = true
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            try text.write(to: url, atomically: true, encoding: .utf8)
+        } catch {
+            store.errorMessage = "导出失败：\(error.localizedDescription)"
+        }
+    }
+
+    /// 导出全部交接记录：和交接面板“导出全部交接记录”同一份内容
+    /// （待处理最老优先在前、记录最新优先在后），只是不用先打开
+    /// 面板；⌘⇧O 触发，面板藏着时也能导。
+    private func exportHandoffRecords() {
+        let cards = project.awaitingCards() + project.historyCards()
+        guard !cards.isEmpty else { return }
+        let text = CardExport.markdown(projectName: project.name, cards: cards,
+                                       roleName: { project.role($0)?.name })
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = "\(project.name)-交接记录.md"
         panel.allowedContentTypes = [UTType(filenameExtension: "md") ?? .plainText]
         panel.canCreateDirectories = true
         guard panel.runModal() == .OK, let url = panel.url else { return }
