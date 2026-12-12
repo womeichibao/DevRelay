@@ -60,17 +60,22 @@ enum QuickSwitch {
     /// 叠加，关着时和以前一样。只看待确认同理（Linear 收件箱
     /// 只看待办的思路）：好几个分支都有卡等着审时只列有待确认
     /// 的，逐支清过去；两个开关可以叠加（既有未读又有待确认），
-    /// 都关着时和以前一样。
+    /// 都关着时和以前一样。只看执行中同理（Linear / Slack 只看
+    /// 进行中的思路）：好几个项目同时在跑时只列正在执行的，
+    /// 跳过去看进度或停掉，不用在全部支里找“执行中”标记；三个
+    /// 开关可以叠加，都关着时和以前一样。
     /// 顺序按项目分组：多个项目时先按项目排，段内未归档的在前、归档的
     /// 沉底，同组内按名字排；面板按这个顺序分段显示，键盘上下键走的
     /// 也是这个顺序，和屏幕上看到的一致。项目顺序取输入里第一次出现
     /// 的顺序，面板按 store.data.projects 的顺序拼，输入就是这个顺序。
     static func filter(_ items: [QuickSwitchItem], query: String,
                        unreadOnly: Bool = false,
-                       pendingOnly: Bool = false) -> [QuickSwitchItem] {
+                       pendingOnly: Bool = false,
+                       runningOnly: Bool = false) -> [QuickSwitchItem] {
         let needle = query.trimmed.lowercased()
         var scoped = unreadOnly ? items.filter { $0.unread > 0 } : items
         if pendingOnly { scoped = scoped.filter { $0.pending > 0 } }
+        if runningOnly { scoped = scoped.filter { $0.running } }
         let filtered: [QuickSwitchItem]
         if needle.isEmpty {
             filtered = scoped
