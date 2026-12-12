@@ -2463,6 +2463,10 @@ struct GlobalSearchSheet: View {
     // 现在搜的范围里出现过的，临时口径不持久化，和收藏一览
     // 按模型筛同一条线。
     @State private var filterModel: String?
+    // 只看有备注的卡片：备注里写着为什么先不确认、要等谁，
+    // 搜词时只看当时留过话的那几张；只筛卡片区，临时口径
+    // 不持久化，和按模型筛同一条线。
+    @State private var cardNotedOnly = false
     @Environment(\.dismiss) private var dismiss
     // 键盘选中的行：上下键在全部结果之间移动，回车打开当前行；
     // 查询或排序变了就回到第一行，旧下标别指到不存在的行。
@@ -2549,8 +2553,10 @@ struct GlobalSearchSheet: View {
 
     private var allCardHits: [GlobalSearch.CardHit] {
         GlobalSearch.filtered(
-            GlobalSearch.sorted(GlobalSearch.searchCards(in: scopedProjects, query: query, options: options), by: sort),
-            range: timeRange)
+            GlobalSearch.filtered(
+                GlobalSearch.sorted(GlobalSearch.searchCards(in: scopedProjects, query: query, options: options), by: sort),
+                range: timeRange),
+            notedOnly: cardNotedOnly)
     }
 
     private var allAttachmentHits: [GlobalSearch.AttachmentHit] {
@@ -2766,6 +2772,21 @@ struct GlobalSearchSheet: View {
                         .buttonStyle(.plain)
                         .help("消息结果只看收藏过的")
                         .accessibilityLabel("只看收藏的消息")
+                        // 卡片只看有备注：备注里写着为什么先不确认、
+                        // 要等谁，搜词时只看当时留过话的那几张；
+                        // 只筛卡片区，开关状态写在药丸上。
+                        Button { cardNotedOnly.toggle() } label: {
+                            Text("卡片有备注")
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(cardNotedOnly ? RelayPalette.paper : RelayPalette.muted)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 3)
+                                .background(cardNotedOnly ? RelayPalette.ink : Color.clear, in: Capsule())
+                                .overlay { Capsule().strokeBorder(RelayPalette.line).allowsHitTesting(false) }
+                        }
+                        .buttonStyle(.plain)
+                        .help("卡片结果只看写了备注的")
+                        .accessibilityLabel("只看有备注的卡片")
                     }
                 }
                 if query.trimmed.isEmpty {
@@ -3315,6 +3336,7 @@ struct GlobalSearchSheet: View {
             .onChange(of: starredOnly) { _, _ in selectedIndex = 0; savePreferences() }
             .onChange(of: attachmentsOnly) { _, _ in selectedIndex = 0; savePreferences() }
             .onChange(of: filterModel) { _, _ in selectedIndex = 0 }
+            .onChange(of: cardNotedOnly) { _, _ in selectedIndex = 0 }
             // 键盘导航（⌘K 快速切换同款）：搜索框获焦时上下键在结果之间
             // 移动，回车打开当前行；没结果时不拦截，免得挡住别的按键。
             // 还没敲字、列着最近搜索时同一套键在最近搜索之间移动，
@@ -3426,6 +3448,11 @@ struct PendingOverviewSheet: View {
     // 临时口径，不持久化，和接收分支筛选同一条线。选来源分支
     // 时项目筛选跟着切到它所在的项目，免得两个筛选互相打架。
     @State private var filterSourceID: UUID?
+    // 按时间范围筛（Slack / GitHub 搜索时间筛选的思路，和全局
+    // 搜索、收藏一览、附件一览、交接面板同一条线）：待确认卡
+    // 攒了几个月，只想先审这周新派的时收窄到最近；临时口径，
+    // 不持久化，和接收/来源筛选同一条线。
+    @State private var filterRange: GlobalSearch.TimeRange = .all
     // 排序（Linear 收件箱排序的思路）：默认最老优先先审等最久的，
     // 刚派完一轮想先看新回传时切最新优先；和只看超期一起记下来，
     // 下次打开接着上次的口径。
@@ -3439,7 +3466,8 @@ struct PendingOverviewSheet: View {
     private var groups: [PendingOverview.Group] {
         PendingOverview.groups(projects: store.data.projects, overdueOnly: overdueOnly,
                                query: query, kind: filterKind, projectID: filterProjectID,
-                               sort: sort, targetID: filterTargetID, sourceID: filterSourceID)
+                               sort: sort, targetID: filterTargetID, sourceID: filterSourceID,
+                               range: filterRange)
     }
 
     /// 有待确认卡的项目：项目菜单只列这些，选了没卡的项目只会
@@ -3531,7 +3559,7 @@ struct PendingOverviewSheet: View {
         DialogFrame(title: "待处理总览", symbol: "tray.full", width: 560) {
             VStack(alignment: .leading, spacing: 12) {
                 HStack(spacing: 8) {
-                    Text(!query.trimmed.isEmpty || filterKind != nil || filterProjectID != nil || filterTargetID != nil || filterSourceID != nil
+                    Text(!query.trimmed.isEmpty || filterKind != nil || filterProjectID != nil || filterTargetID != nil || filterSourceID != nil || filterRange != .all
                          ? "筛出 \(shownCount) 张待确认交接，按\(sort.title)排。"
                          : overdueOnly
                          ? "全部项目共 \(shownCount) 张超期待确认交接，按\(sort.title)排。"
@@ -3751,6 +3779,35 @@ struct PendingOverviewSheet: View {
                     .fixedSize()
                     .help("只看某个分支发出的待确认交接")
                     .accessibilityLabel("待确认来源分支，当前\(filterSourceName)")
+                    // 时间范围菜单：只看今天、最近 7 天或最近
+                    // 30 天建的待确认卡，和项目、类型、接收/
+                    // 来源、只看超期、关键字叠加筛，导出导的
+                    // 也是筛出来的这几张。
+                    Menu {
+                        ForEach(GlobalSearch.TimeRange.allCases) { option in
+                            Button {
+                                filterRange = option
+                            } label: {
+                                if filterRange == option {
+                                    Label(option.title, systemImage: "checkmark")
+                                } else {
+                                    Text(option.title)
+                                }
+                            }
+                        }
+                    } label: {
+                        HStack(spacing: 3) {
+                            Text(filterRange.title)
+                            Image(systemName: "chevron.up.chevron.down")
+                                .font(.system(size: 9, weight: .medium))
+                        }
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(filterRange == .all ? RelayPalette.muted : RelayPalette.accent)
+                    }
+                    .menuStyle(.borderlessButton)
+                    .fixedSize()
+                    .help("只看某个时间范围内建的待确认交接")
+                    .accessibilityLabel("待确认时间范围，当前\(filterRange.title)")
                 }
                 if groups.isEmpty {
                     VStack(spacing: 7) {
@@ -3767,6 +3824,8 @@ struct PendingOverviewSheet: View {
                              ? "这个项目暂无符合筛选的待确认交接"
                              : filterKind != nil
                              ? "暂无\(filterKind?.title ?? "")待确认交接"
+                             : filterRange != .all
+                             ? "这个时间范围内暂无符合筛选的待确认交接"
                              : overdueOnly ? "暂无超期待确认交接" : "暂无待确认交接")
                             .font(.system(size: 12, weight: .medium))
                     }
@@ -3894,6 +3953,8 @@ struct PendingOverviewSheet: View {
             .onChange(of: filterKind) { _, _ in selectedIndex = 0 }
             .onChange(of: filterProjectID) { _, _ in selectedIndex = 0 }
             .onChange(of: filterTargetID) { _, _ in selectedIndex = 0 }
+            .onChange(of: filterSourceID) { _, _ in selectedIndex = 0 }
+            .onChange(of: filterRange) { _, _ in selectedIndex = 0 }
             .onChange(of: overdueOnly) { _, _ in selectedIndex = 0 }
             .onChange(of: sort) { _, value in
                 selectedIndex = 0

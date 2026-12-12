@@ -43,11 +43,18 @@ enum PendingOverview {
     /// 只看超期、关键字叠加。来源分支同理（Linear 按创建人过滤
     /// 的思路）：回传卡是开发、测试发回来的，只想先审某一支
     /// 发回来的卡时按来源收窄；nil 看全部来源，和接收分支
-    /// 可以叠加（某一支发给另一支的）。
+    /// 可以叠加（某一支发给另一支的）。时间范围（Slack / GitHub
+    /// 搜索时间筛选的思路，和全局搜索、收藏一览、附件一览、
+    /// 交接面板、会话选择器同一条线）：待确认卡攒了几个月，
+    /// 只想先审这周新派的时按今天 / 最近 7 天 / 最近 30 天
+    /// 收窄，按卡片创建时间算，口径和全局搜索一致；默认全部
+    /// 时间，和以前一样。只看超期和今天叠加时结果为空（超期
+    /// 是放超过一天），是叠加口径的预期结果，空态文案写明。
     static func groups(projects: [RelayProject], overdueOnly: Bool = false,
                        query: String = "", kind: CardKind? = nil,
                        projectID: UUID? = nil, sort: Sort = .oldestFirst,
                        targetID: UUID? = nil, sourceID: UUID? = nil,
+                       range: GlobalSearch.TimeRange = .all,
                        now: Date = Date()) -> [Group] {
         let query = query.trimmed
         return projects.filter { projectID == nil || $0.id == projectID }.compactMap { project in
@@ -56,6 +63,7 @@ enum PendingOverview {
                 .filter { kind == nil || $0.kind == kind }
                 .filter { targetID == nil || $0.target == targetID }
                 .filter { sourceID == nil || $0.source == sourceID }
+                .filter { range.contains($0.created, now: now) }
                 .filter { query.isEmpty || matches($0, in: project, query: query) }
                 .sorted { sort == .oldestFirst ? $0.created < $1.created
                                                : $0.created > $1.created }
