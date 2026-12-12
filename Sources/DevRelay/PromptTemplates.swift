@@ -72,4 +72,19 @@ enum PromptTemplates {
         next.insert(copy, at: index + 1)
         return next
     }
+
+    /// 模板上移/下移一位（Raycast Snippets 排序的思路，和项目排序
+    /// 同一条线）：模板顺序就是斜杠建议和模板菜单里的列法，斜杠
+    /// 建议封顶 8 条，天天用的模板排在后面敲 `/` 露不出来；挪出
+    /// 范围、模板不在列表里或 offset 为 0 时原样返回。
+    static func moved(_ templates: [PromptTemplate], id: UUID,
+                      offset: Int) -> [PromptTemplate] {
+        guard offset != 0,
+              let from = templates.firstIndex(where: { $0.id == id }) else { return templates }
+        let to = from + offset
+        guard templates.indices.contains(to) else { return templates }
+        var next = templates
+        next.swapAt(from, to)
+        return next
+    }
 }
