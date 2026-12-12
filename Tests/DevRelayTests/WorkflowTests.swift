@@ -237,7 +237,7 @@ struct WorkflowTests {
         try tests.exportDiagnosticsShortcut()
         try tests.copyRolePromptShortcut()
         try tests.jumpPendingRoleShortcut()
-        try tests.jumpAwaitingRoleShortcut()
+        try await tests.jumpAwaitingRoleShortcut()
         try await tests.exportAllStarredShortcut()
         try tests.exportAllPendingShortcut()
         try tests.exportProjectPendingShortcut()
@@ -6028,7 +6028,7 @@ struct WorkflowTests {
         try check(KeyboardShortcuts.filter(query: "有待确认卡").contains { $0.id == "next-pending-role" })
     }
 
-    func jumpAwaitingRoleShortcut() throws {
+    func jumpAwaitingRoleShortcut() async throws {
         // ⌘⇧→ / ⌘⇧← 上下跳等待回传的分支：没有已送
         // 达未回传的卡时没有落点、菜单项禁用；两个项
         // 目各有一支在等回传时，下一个跨项目绕过去、
@@ -6048,14 +6048,22 @@ struct WorkflowTests {
         let projectA = try require(store.project)
         let businessA = try require(projectA.business)
         let developerA = try require(projectA.roles.first { $0.kind == .developer })
-        store.saveCard(RelayCard(source: businessA.id, target: developerA.id,
-                                 title: "甲的任务", brief: "做甲的事", status: .sent))
+        // saveCard 新卡一律落成待确认，要确认跑完一轮
+        // 才是已送达未回传，派单分支才算在等回传。
+        let cardA = RelayCard(source: businessA.id, target: developerA.id,
+                              title: "甲的任务", brief: "做甲的事")
+        store.saveCard(cardA)
+        store.confirmCard(cardA.id)
+        try await waitForTurns(store)
         store.addProject(name: "乙", directory: other.path)
         let projectB = try require(store.project)
         let businessB = try require(projectB.business)
         let testerB = try require(projectB.roles.first { $0.kind == .tester })
-        store.saveCard(RelayCard(source: businessB.id, target: testerB.id,
-                                 title: "乙的任务", brief: "做乙的事", status: .sent))
+        let cardB = RelayCard(source: businessB.id, target: testerB.id,
+                              title: "乙的任务", brief: "做乙的事")
+        store.saveCard(cardB)
+        store.confirmCard(cardB.id)
+        try await waitForTurns(store)
         // 当前在乙的主业务（自己也在等回传）：下一个
         // 绕回甲的主业务，再下一个回到乙的主业务，上
         // 一个退回甲的主业务。
