@@ -4777,6 +4777,12 @@ struct WorkflowTests {
         try check(cards.count == 3)
         store.confirmCard(cards[0].id)
         try await waitForTurns(store)
+        // 任务卡跑完是已送达（.sent，等回传），同时生成一张待确认的
+        // 回传卡；把回传卡也确认跑完，原任务卡才置为已回传（.returned），
+        // 回传卡本身置为已送达。
+        let resultCard = try require(store.project).cards.first { $0.kind == .result }
+        store.confirmCard(try require(resultCard).id)
+        try await waitForTurns(store)
         store.cancelCard(cards[1].id)
         // 跑完的原任务卡已回传、回传卡已送达等审核，撤销的已撤销，
         // 第三张还待确认。
