@@ -28,6 +28,7 @@ enum KeyboardShortcuts {
         KeyboardShortcutItem(id: "project-prev", keys: "⌘⌥←", action: "上一个项目"),
         KeyboardShortcutItem(id: "project-next", keys: "⌘⌥→", action: "下一个项目"),
         KeyboardShortcutItem(id: "project-number", keys: "⌘1 – ⌘9", action: "按序号切换到第几个项目"),
+        KeyboardShortcutItem(id: "role-number", keys: "⌘⌥1 – ⌘⌥9", action: "按序号切换到第几个分支"),
         KeyboardShortcutItem(id: "role-prev", keys: "⌘⌥↑", action: "上一个分支"),
         KeyboardShortcutItem(id: "role-next", keys: "⌘⌥↓", action: "下一个分支"),
         KeyboardShortcutItem(id: "slash", keys: "/", action: "唤出快捷指令"),
@@ -122,6 +123,10 @@ enum KeyboardShortcuts {
         KeyboardShortcutItem(id: "export-conversation-html", keys: "⌘⇧W", action: "导出当前对话为 HTML"),
         KeyboardShortcutItem(id: "export-conversation-plain-text", keys: "⌘⇧V", action: "导出当前对话为纯文本"),
         KeyboardShortcutItem(id: "delete-current-role", keys: "⌘⇧⌫", action: "删除当前分支"),
+        KeyboardShortcutItem(id: "export-conversation-json", keys: "⌘⇧K", action: "导出当前对话为 JSON"),
+        KeyboardShortcutItem(id: "delete-current-project", keys: "⌘⌥⌫", action: "删除当前项目"),
+        KeyboardShortcutItem(id: "save-current-draft-template", keys: "⌘⇧G", action: "把当前草稿存为常用口令"),
+        KeyboardShortcutItem(id: "mark-all-projects-read", keys: "⌘⇧Y", action: "全部项目全部标为已读"),
     ]
 
     /// 按按键或动作筛（Raycast 命令面板的搜索思路）：快捷键攒到二十多条，

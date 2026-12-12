@@ -203,6 +203,11 @@ struct WorkflowTests {
         try tests.exportConversationHTMLShortcut()
         try tests.exportConversationPlainTextShortcut()
         try tests.deleteCurrentRoleShortcut()
+        try tests.selectRoleByNumberShortcut()
+        try tests.exportConversationJSONShortcut()
+        try await tests.deleteCurrentProjectShortcut()
+        try tests.saveCurrentDraftAsTemplateShortcut()
+        try await tests.markAllProjectsReadShortcut()
         try tests.messageDaysJumpTargetsListDays()
         try tests.dayCollapseTogglesExceptToday()
         try tests.dayCollapseCollapseAllExcludesToday()
@@ -438,7 +443,7 @@ struct WorkflowTests {
         try tests.sidebarWidthClampsAndPersists()
         try tests.handoffPaneWidthClampsAndPersists()
         try tests.claudeSessionsCarryLastActive()
-        print("工作流、模型、项目设置、附件与 Markdown 1312 项检查通过。")
+        print("工作流、模型、项目设置、附件与 Markdown 1367 项检查通过。")
     }
 
     func routesApprovedTaskAndResult() async throws {
@@ -5049,6 +5054,165 @@ struct WorkflowTests {
         try check(DayCollapse.load(roleID: otherID).isEmpty)
         DayCollapse.save([], roleID: roleID)
         try check(DayCollapse.load(roleID: roleID).isEmpty)
+    }
+
+    func selectRoleByNumberShortcut() throws {
+        // ⌘⌥1–⌘⌥9 按序号切换分支：按侧边栏顺序（置顶在
+        // 前、已归档不算）直接跳到第几支，序号超出或为负
+        // 时什么都不做。快捷键已登记，敲“序号”能查到。
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = RelayStore(dataURL: directory.appending(path: "local.json")) { _, _, _, _, _ in
+            AgentReply(text: "好的。")
+        }
+        try check(!store.selectRole(at: 0))
+        store.addProject(name: "示例", directory: directory.path)
+        let business = try require(store.project?.business)
+        let developer = try require(store.project?.roles.first { $0.kind == .developer })
+        let tester = try require(store.project?.roles.first { $0.kind == .tester })
+        // 测试置顶后侧边栏顺序是测试、主业务、开发。
+        store.togglePin(tester.id)
+        try check(store.selectRole(at: 0))
+        try check(store.selectedRoleID == tester.id)
+        try check(store.selectRole(at: 2))
+        try check(store.selectedRoleID == developer.id)
+        try check(!store.selectRole(at: 3))
+        try check(store.selectedRoleID == developer.id)
+        try check(!store.selectRole(at: -1))
+        // 开发归档后序号只算剩下的两支。
+        store.archiveRole(developer.id)
+        try check(store.selectRole(at: 1))
+        try check(store.selectedRoleID == business.id)
+        try check(KeyboardShortcuts.all.contains { $0.id == "role-number" && $0.keys == "⌘⌥1 – ⌘⌥9" })
+        try check(KeyboardShortcuts.filter(query: "序号").contains { $0.id == "role-number" })
+    }
+
+    func exportConversationJSONShortcut() throws {
+        // ⌘⇧K 导出当前对话为 JSON：没选分支时请求不发；
+        // 选了分支请求计数加一，对话视图看到就弹保存面板。
+        // 快捷键已登记，敲“JSON”能查到。
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = RelayStore(dataURL: directory.appending(path: "local.json")) { _, _, _, _, _ in
+            AgentReply(text: "好的。")
+        }
+        try check(!store.requestExportConversationJSON())
+        try check(store.exportConversationJSONRequest == 0)
+        store.addProject(name: "示例", directory: directory.path)
+        try check(store.requestExportConversationJSON())
+        try check(store.exportConversationJSONRequest == 1)
+        try check(KeyboardShortcuts.all.contains { $0.id == "export-conversation-json" && $0.keys == "⌘⇧K" })
+        try check(KeyboardShortcuts.filter(query: "JSON").contains { $0.id == "export-conversation-json" })
+    }
+
+    func deleteCurrentProjectShortcut() async throws {
+        // ⌘⌥⌫ 删除当前项目：没选项目时请求不发；项目里有
+        // 分支正在执行时不能删、请求不发；空闲时请求计数
+        // 加一，工作台看到就弹确认框。快捷键已登记，敲
+        // “删除当前项目”能查到。
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = RelayStore(dataURL: directory.appending(path: "local.json")) { _, _, _, _, _ in
+            try await Task.sleep(for: .milliseconds(500))
+            return AgentReply(text: "好的。")
+        }
+        try check(!store.canDeleteCurrentProject)
+        try check(!store.requestDeleteCurrentProject())
+        store.addProject(name: "示例", directory: directory.path)
+        try check(store.canDeleteCurrentProject)
+        let business = try require(store.project?.business)
+        try check(store.send("核对退款规则"))
+        for _ in 0..<200 {
+            if store.isRunning(business.id) { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        try check(store.isRunning(business.id))
+        try check(!store.canDeleteCurrentProject)
+        try check(!store.requestDeleteCurrentProject())
+        try check(store.deleteCurrentProjectRequest == 0)
+        try await waitForTurns(store)
+        try check(store.canDeleteCurrentProject)
+        try check(store.requestDeleteCurrentProject())
+        try check(store.deleteCurrentProjectRequest == 1)
+        try check(KeyboardShortcuts.all.contains { $0.id == "delete-current-project" && $0.keys == "⌘⌥⌫" })
+        try check(KeyboardShortcuts.filter(query: "删除当前项目").contains { $0.id == "delete-current-project" })
+    }
+
+    func saveCurrentDraftAsTemplateShortcut() throws {
+        // ⌘⇧G 把当前草稿存为常用口令：没草稿或只有引用块
+        // 时不能存；存了草稿后标题取正文首行、引用块剥掉，
+        // 存过同一句再按不能重复存。快捷键已登记，敲
+        // “草稿”能查到。测完恢复原草稿。
+        let original = UserDefaults.standard.dictionary(forKey: ComposerDrafts.defaultsKey)
+        defer {
+            if let original {
+                UserDefaults.standard.set(original, forKey: ComposerDrafts.defaultsKey)
+            } else {
+                UserDefaults.standard.removeObject(forKey: ComposerDrafts.defaultsKey)
+            }
+        }
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = RelayStore(dataURL: directory.appending(path: "local.json")) { _, _, _, _, _ in
+            AgentReply(text: "好的。")
+        }
+        ComposerDrafts.save([:])
+        store.addProject(name: "示例", directory: directory.path)
+        let business = try require(store.role)
+        try check(!store.canSaveCurrentDraftAsTemplate)
+        try check(!store.saveCurrentDraftAsTemplate())
+        ComposerDrafts.save([business.id: "> 上一句结论"])
+        try check(!store.canSaveCurrentDraftAsTemplate)
+        ComposerDrafts.save([business.id: "> 上一句结论\n先查第一阶段，再派单"])
+        try check(store.canSaveCurrentDraftAsTemplate)
+        try check(store.saveCurrentDraftAsTemplate())
+        try check(store.data.promptTemplates.count == 1)
+        try check(store.data.promptTemplates.first?.body == "先查第一阶段，再派单")
+        try check(store.data.promptTemplates.first?.title == "先查第一阶段，再派单")
+        try check(!store.canSaveCurrentDraftAsTemplate)
+        try check(!store.saveCurrentDraftAsTemplate())
+        try check(store.data.promptTemplates.count == 1)
+        try check(KeyboardShortcuts.all.contains { $0.id == "save-current-draft-template" && $0.keys == "⌘⇧G" })
+        try check(KeyboardShortcuts.filter(query: "草稿").contains { $0.id == "save-current-draft-template" })
+    }
+
+    func markAllProjectsReadShortcut() async throws {
+        // ⌘⇧Y 全部项目全部标为已读：没有未读时菜单项
+        // 禁用、按了什么都不做；两个项目各攒一条未读后
+        // 一次全清掉，再按一次没有可清的。快捷键已登记，
+        // 敲“全部项目”能查到。
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let dirA = directory.appending(path: "a")
+        let dirB = directory.appending(path: "b")
+        try FileManager.default.createDirectory(at: dirA, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: dirB, withIntermediateDirectories: true)
+        let store = RelayStore(dataURL: directory.appending(path: "local.json")) { _, _, _, _, _ in
+            AgentReply(text: "好的。")
+        }
+        try check(store.totalUnreadCount == 0)
+        try check(!store.markAllProjectsRead())
+        store.addProject(name: "项目 A", directory: dirA.path)
+        let projectA = try require(store.project)
+        let businessA = try require(projectA.business)
+        try check(store.send("甲的口令"))
+        try await waitForTurns(store)
+        store.addProject(name: "项目 B", directory: dirB.path)
+        let projectB = try require(store.project)
+        let businessB = try require(projectB.business)
+        try check(store.send("乙的口令"))
+        try await waitForTurns(store)
+        store.selectProject(projectA.id)
+        store.markUnread(businessA.id)
+        store.selectProject(projectB.id)
+        store.markUnread(businessB.id)
+        try check(store.totalUnreadCount == 2)
+        try check(store.currentProjectUnreadCount == 1)
+        try check(store.markAllProjectsRead())
+        try check(store.totalUnreadCount == 0)
+        try check(!store.markAllProjectsRead())
+        try check(KeyboardShortcuts.all.contains { $0.id == "mark-all-projects-read" && $0.keys == "⌘⇧Y" })
+        try check(KeyboardShortcuts.filter(query: "全部项目").contains { $0.id == "mark-all-projects-read" })
     }
 
     func messageDaysJumpTargetsListDays() throws {

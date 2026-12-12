@@ -143,6 +143,15 @@ struct DevRelayApp: App {
                 }
                 .keyboardShortcut("p", modifiers: [.command, .option])
                 .disabled(store.currentProjectNote == nil)
+                // 删除当前项目（Linear 删除项目的键盘入口）：
+                // 项目做完了 ⌘⌥⌫ 直接弹确认框写清分支、消息、
+                // 卡数，确认后才删，不用先进项目设置找危险
+                // 操作；项目里有分支正在执行时禁用。⌘⇧⌫ 是
+                // 删除当前分支，⌘⌥⌫ 是删整个项目。
+                Button(store.project.map { "删除当前项目（\($0.roles.count) 个分支）…" }
+                       ?? "删除当前项目…") { store.requestDeleteCurrentProject() }
+                    .keyboardShortcut(.delete, modifiers: [.command, .option])
+                    .disabled(!store.canDeleteCurrentProject)
                 Divider()
                 // 导出数据备份（Time Machine / Notion 导出工作区的
                 // 键盘入口）：换电脑、重装前 ⌘⌥E 直接弹保存面板
@@ -220,6 +229,24 @@ struct DevRelayApp: App {
                 Button("下一个分支") { store.selectAdjacentRole(step: 1) }
                     .keyboardShortcut(.downArrow, modifiers: [.command, .option])
                     .disabled(!store.canSelectAdjacentRole)
+                // 按序号切分支（Slack 频道 / VS Code 标签页序号
+                // 快捷键的思路）：本项目分支按侧边栏顺序列前 9
+                // 支，⌘⌥1、⌘⌥2 直接跳，当前分支打勾；已归档
+                // 的不列，和上下切分支同一口径。
+                if !store.switchableRoles.isEmpty {
+                    Divider()
+                    ForEach(Array(store.switchableRoles.prefix(9).enumerated()), id: \.offset) { index, role in
+                        Button { store.selectRole(at: index) } label: {
+                            if store.selectedRoleID == role.id {
+                                Label(role.name, systemImage: "checkmark")
+                            } else {
+                                Text(role.name)
+                            }
+                        }
+                        .keyboardShortcut(KeyEquivalent(Character("\(index + 1)")),
+                                          modifiers: [.command, .option])
+                    }
+                }
                 Divider()
                 Button("上一个项目") { store.selectAdjacentProject(step: -1) }
                     .keyboardShortcut(.leftArrow, modifiers: [.command, .option])
@@ -521,6 +548,14 @@ struct DevRelayApp: App {
                 Button("导出对话为纯文本…") { store.requestExportConversationPlainText() }
                     .keyboardShortcut("v", modifiers: [.command, .shift])
                     .disabled(store.selectedRoleID == nil)
+                // 导出当前对话为 JSON（ChatGPT / Linear 导出
+                // 结构化数据的键盘入口）：整份对话要喂给脚本
+                // 或别的工具处理时 ⌘⇧K 直接弹保存面板，不用
+                // 摸到对话头的导出菜单再选格式；没选分支时
+                // 禁用。导出五档到此都有键。
+                Button("导出对话为 JSON…") { store.requestExportConversationJSON() }
+                    .keyboardShortcut("k", modifiers: [.command, .shift])
+                    .disabled(store.selectedRoleID == nil)
                 // 导出全部交接记录（Linear / GitHub 导出的
                 // 键盘入口）：汇报或归档时 ⌘⇧O 直接弹保存
                 // 面板，不用先打开交接面板再点导出菜单，
@@ -627,6 +662,16 @@ struct DevRelayApp: App {
                        : "本项目全部标为已读") { store.markAllRead() }
                     .keyboardShortcut("r", modifiers: [.command, .option, .shift])
                     .disabled(store.currentProjectUnreadCount == 0)
+                // 全部项目全部标为已读（Slack / Telegram 跨
+                // 工作区清未读的键盘入口）：几个项目都有未读
+                // 角标、又都看过了时 ⌘⇧Y 一次清掉全部项目
+                // 的，菜单里写清几条；没有未读时禁用。
+                // ⌘⌥⇧R 只清本项目，⌘⇧Y 清全部项目。
+                Button(store.totalUnreadCount > 0
+                       ? "全部项目全部标为已读（\(store.totalUnreadCount) 条）"
+                       : "全部项目全部标为已读") { store.markAllProjectsRead() }
+                    .keyboardShortcut("y", modifiers: [.command, .shift])
+                    .disabled(store.totalUnreadCount == 0)
                 // 复制当前分支（VS Code 复制文件的键盘思路）：
                 // 照着这支的配置再开一支时 ⌘⌥⇧N 直接复制并落
                 // 到副本上；主业务、已归档、正在执行的禁用，
@@ -765,6 +810,15 @@ struct DevRelayApp: App {
                 }
                 .keyboardShortcut("g", modifiers: [.command, .option, .shift])
                 .disabled(store.currentDraftText == nil)
+                // 把当前草稿存为常用口令（Raycast Snippets 从
+                // 现成文本存的键盘入口）：口令写到一半发现这句
+                // 以后还要反复发时 ⌘⇧G 直接存成模板，不用先发
+                // 出去再右键存；没草稿、只剩引用块或已经存过
+                // 时禁用。⌘⌥⇧G 是复制草稿，少按一个 ⌥ 是存
+                // 模板。
+                Button("把当前草稿存为常用口令") { store.saveCurrentDraftAsTemplate() }
+                    .keyboardShortcut("g", modifiers: [.command, .shift])
+                    .disabled(!store.canSaveCurrentDraftAsTemplate)
                 Divider()
                 // 重新生成（ChatGPT 重新生成的键盘入口）：回复不满意
                 // 时 ⌘⇧R 直接再跑一次，不用摸鼠标找回复旁的小按钮；

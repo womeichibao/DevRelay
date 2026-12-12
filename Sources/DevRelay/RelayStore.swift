@@ -308,6 +308,23 @@ final class RelayStore {
         exportConversationPlainTextRequest += 1
         return true
     }
+    /// 导出当前对话为 JSON 的请求次数（只记内存）：由应用
+    /// “对话”菜单的 ⌘⇧K 控制，对话视图看到次数变了就走
+    /// 现成的导出保存面板（JSON 档），不用摸到对话头的
+    /// 导出菜单再选格式。
+    var exportConversationJSONRequest = 0
+
+    /// 请求导出当前对话为 JSON（ChatGPT / Linear 导出结构化
+    /// 数据的键盘入口）：整份对话要喂给脚本或别的工具处理
+    /// 时 ⌘⇧K 直接弹保存面板；没选分支时什么都不做、
+    /// 返回 false。导出五档里 JSON 是最后一档没键的，
+    /// ⌘⇧K 和 ⌘⇧X / ⌘⇧W / ⌘⇧V 同属 ⇧ 一档导出键。
+    @discardableResult
+    func requestExportConversationJSON() -> Bool {
+        guard selectedRoleID != nil else { return false }
+        exportConversationJSONRequest += 1
+        return true
+    }
     /// 当前项目交接卡总数（Linear / GitHub 导出的键盘
     /// 入口）：菜单里写清几张，一张都没有时导出项禁用，
     /// 不用打开交接面板数。
@@ -377,6 +394,30 @@ final class RelayStore {
     func requestDeleteCurrentRole() -> Bool {
         guard canDeleteCurrentRole else { return false }
         deleteCurrentRoleRequest += 1
+        return true
+    }
+    /// 当前项目能不能删除：没选项目、或项目里有分支正在
+    /// 执行时菜单项禁用，和项目设置里“删除项目”同一口径
+    /// （deleteProject 本来就拦正在执行的）。菜单里写清
+    /// 几个分支。
+    var canDeleteCurrentProject: Bool {
+        guard let project else { return false }
+        return !project.roles.contains { isRunning($0.id) }
+    }
+    /// 删除当前项目的请求次数（只记内存）：由应用“文件”
+    /// 菜单的 ⌘⌥⌫ 控制，工作台看到次数变了就弹确认框
+    /// （写清分支、消息、卡数），确认后才删，不直接删。
+    var deleteCurrentProjectRequest = 0
+
+    /// 请求删除当前项目（Linear 删除项目的键盘入口）：
+    /// 项目做完了、临时项目不用了 ⌘⌥⌫ 直接弹确认框，
+    /// 不用先进项目设置找危险操作；不能删时什么都不
+    /// 做、返回 false。⌘⇧⌫ 是删除当前分支，⌘⌥⌫ 是
+    /// 删整个项目，所以一定先弹确认框写清要删多少。
+    @discardableResult
+    func requestDeleteCurrentProject() -> Bool {
+        guard canDeleteCurrentProject else { return false }
+        deleteCurrentProjectRequest += 1
         return true
     }
     /// 引用最后一条 AI 回复的请求次数（只记内存）：由应用“对话”
@@ -1039,6 +1080,20 @@ final class RelayStore {
             current: roles.firstIndex { $0.id == selectedRoleID },
             step: step) else { return }
         selectRole(roles[index].id)
+    }
+
+    /// 按序号切分支（Slack 频道 / VS Code 标签页序号快捷键的
+    /// 思路）：分支按侧边栏顺序排好后 ⌘⌥1、⌘⌥2 直接跳到
+    /// 第几支，不用 ⌘⌥↓ 一步步挪、也不用开 ⌘K 敲字；只算
+    /// 没归档的、置顶的排前面，和眼睛看到的顺序一致，序号
+    /// 超出分支数时什么都不做。⌘1–⌘9 是按序号切项目，
+    /// 多按一个 ⌥ 是切本项目的分支，⌘⌥0 仍是回主业务。
+    @discardableResult
+    func selectRole(at index: Int) -> Bool {
+        let roles = switchableRoles
+        guard roles.indices.contains(index) else { return false }
+        selectRole(roles[index].id)
+        return true
     }
 
     func selectRole(_ id: UUID) {
@@ -2154,6 +2209,32 @@ final class RelayStore {
         }
     }
 
+    /// 全部项目还没看的消息总数：「对话」菜单里写出来，
+    /// 清之前知道会清掉几条；没有未读时是 0，菜单项
+    /// 跟着禁用。
+    var totalUnreadCount: Int {
+        data.projects.reduce(0) { $0 + $1.unreadCount }
+    }
+
+    /// 全部项目全部标为已读（Slack / Telegram 跨工作区清
+    /// 未读的键盘入口）：几个项目都有未读角标、又都看过
+    /// 了时 ⌘⇧Y 一次清掉全部项目的，不用逐个项目切过去
+    /// 按 ⌘⌥⇧R；一个未读都没有时什么都不做、返回
+    /// false，菜单项禁用口径一致。⌘⌥⇧R 只清本项目，
+    /// ⌘⇧Y 清全部项目。
+    @discardableResult
+    func markAllProjectsRead() -> Bool {
+        guard totalUnreadCount > 0 else { return false }
+        var next = data
+        for projectIndex in next.projects.indices {
+            for roleIndex in next.projects[projectIndex].roles.indices {
+                next.projects[projectIndex].roles[roleIndex].readCount =
+                    next.projects[projectIndex].roles[roleIndex].messages.count
+            }
+        }
+        return apply(next)
+    }
+
     /// 单个分支标为已读（Slack 右键标为已读的思路）：只想清掉某一个分支的
     /// 未读角标、别的分支还留着提醒时，侧边栏右键直接清，不用点进去再退出来。
     func markRead(_ roleID: UUID) {
@@ -2413,6 +2494,32 @@ final class RelayStore {
               canSaveLastPromptAsTemplate else { return false }
         let body = PromptTemplates.bodyForSaving(
             from: ConversationExport.displayText(for: prompt, from: role, in: project))
+        saveTemplate(PromptTemplate(
+            title: PromptTemplates.suggestedTitle(from: body), body: body))
+        return true
+    }
+
+    /// 当前草稿能不能存为常用口令：开头的引用块先剥掉，
+    /// 只剩引用块时不给存；已经存过的同一句也不给存，和
+    /// 最后一条口令存模板同一口径。没草稿时不能存。
+    var canSaveCurrentDraftAsTemplate: Bool {
+        guard let draft = currentDraftText else { return false }
+        let body = PromptTemplates.bodyForSaving(from: draft)
+        return !body.isEmpty
+            && !PromptTemplates.alreadySaved(body: body, in: data.promptTemplates)
+    }
+
+    /// 把当前草稿存为常用口令（Raycast Snippets 从现成
+    /// 文本存的键盘入口）：口令还没发、写到一半发现这句
+    /// 以后还要反复发时 ⌘⇧G 直接存成模板，标题先用正文
+    /// 首行，不用先发出去再右键存；存不了时什么都不做、
+    /// 返回 false。⌘⌥⇧G 是复制草稿，少按一个 ⌥ 是存
+    /// 模板。没有已保存反馈，存完菜单项变禁用即是反馈。
+    @discardableResult
+    func saveCurrentDraftAsTemplate() -> Bool {
+        guard let draft = currentDraftText,
+              canSaveCurrentDraftAsTemplate else { return false }
+        let body = PromptTemplates.bodyForSaving(from: draft)
         saveTemplate(PromptTemplate(
             title: PromptTemplates.suggestedTitle(from: body), body: body))
         return true
