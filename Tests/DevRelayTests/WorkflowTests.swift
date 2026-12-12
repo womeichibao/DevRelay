@@ -218,6 +218,11 @@ struct WorkflowTests {
         try tests.resetPaneWidthsShortcut()
         try tests.unbindCurrentSessionShortcut()
         try tests.exportRoleConfigShortcut()
+        try await tests.copyProjectOverviewShortcut()
+        try await tests.jumpRunningShortcut()
+        try tests.clearCurrentDraftShortcut()
+        try tests.copyProjectPendingShortcut()
+        try tests.reviewProjectPendingShortcut()
         try tests.messageDaysJumpTargetsListDays()
         try tests.dayCollapseTogglesExceptToday()
         try tests.dayCollapseCollapseAllExcludesToday()
@@ -453,7 +458,7 @@ struct WorkflowTests {
         try tests.sidebarWidthClampsAndPersists()
         try tests.handoffPaneWidthClampsAndPersists()
         try tests.claudeSessionsCarryLastActive()
-        print("工作流、模型、项目设置、附件与 Markdown 1513 项检查通过。")
+        print("工作流、模型、项目设置、附件与 Markdown 1569 项检查通过。")
     }
 
     func routesApprovedTaskAndResult() async throws {
@@ -5572,6 +5577,186 @@ struct WorkflowTests {
         try check(store.exportRoleConfigRequest == 2)
         try check(KeyboardShortcuts.all.contains { $0.id == "export-role-config" && $0.keys == "⌘⌥`" })
         try check(KeyboardShortcuts.filter(query: "导出当前分支配置").contains { $0.id == "export-role-config" })
+    }
+
+    func copyProjectOverviewShortcut() async throws {
+        // ⌘⇧Z 复制当前项目概览：没建项目时没有可复制
+        // 的、菜单项禁用；建好后给出的就是项目设置里
+        // 同一份概览文案，发过一轮消息数跟着涨。快捷
+        // 键已登记，敲“项目概览”能查到。
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = RelayStore(dataURL: directory.appending(path: "local.json")) { _, _, _, _, _ in
+            AgentReply(text: "好的。")
+        }
+        try check(store.currentProjectOverviewText == nil)
+        store.addProject(name: "示例", directory: directory.path)
+        try check(store.currentProjectOverviewText == "3 个分支 · 0 条消息 · 0 张交接卡")
+        try check(store.send("核对退款规则"))
+        try await waitForTurns(store)
+        try check(store.currentProjectOverviewText == "3 个分支 · 2 条消息 · 0 张交接卡")
+        let project = try require(store.project)
+        try check(store.currentProjectOverviewText == ProjectOverview.summary(for: project))
+        try check(KeyboardShortcuts.all.contains { $0.id == "copy-project-overview" && $0.keys == "⌘⇧Z" })
+        try check(KeyboardShortcuts.filter(query: "项目概览").contains { $0.id == "copy-project-overview" })
+    }
+
+    func jumpRunningShortcut() async throws {
+        // ⌘⌥] / ⌘⌥[ 上下跳正在执行的分支：没在跑时没
+        // 有落点、菜单项禁用；两个项目各有一支在跑时，
+        // 下一个跨项目绕过去、上一个退回来，当前这支在
+        // 跑也不原地打转。快捷键已登记，敲“正在执行”
+        // 能查到。
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let other = directory.appending(path: "other")
+        try FileManager.default.createDirectory(at: other, withIntermediateDirectories: true)
+        let store = RelayStore(dataURL: directory.appending(path: "local.json")) { _, _, _, _, _ in
+            try await Task.sleep(for: .milliseconds(800))
+            return AgentReply(text: "好的。")
+        }
+        try check(store.nextRunningTarget == nil)
+        try check(!store.jumpToNextRunning())
+        try check(!store.jumpToPreviousRunning())
+        store.addProject(name: "甲", directory: directory.path)
+        let projectA = try require(store.project)
+        let businessA = try require(projectA.business)
+        try check(store.send("甲的第一句"))
+        store.addProject(name: "乙", directory: other.path)
+        let projectB = try require(store.project)
+        let businessB = try require(projectB.business)
+        try check(store.send("乙的第一句"))
+        for _ in 0..<200 {
+            if store.isRunning(businessA.id), store.isRunning(businessB.id) { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        try check(store.isRunning(businessA.id))
+        try check(store.isRunning(businessB.id))
+        // 当前在乙的主业务，下一个绕回甲的主业务。
+        try check(store.jumpToNextRunning())
+        try check(store.selectedProjectID == projectA.id)
+        try check(store.selectedRoleID == businessA.id)
+        // 上一个退回乙的主业务。
+        try check(store.jumpToPreviousRunning())
+        try check(store.selectedProjectID == projectB.id)
+        try check(store.selectedRoleID == businessB.id)
+        try await waitForTurns(store)
+        try check(store.nextRunningTarget == nil)
+        try check(!store.jumpToNextRunning())
+        try check(KeyboardShortcuts.all.contains { $0.id == "next-running" && $0.keys == "⌘⌥]" })
+        try check(KeyboardShortcuts.all.contains { $0.id == "prev-running" && $0.keys == "⌘⌥[" })
+        try check(KeyboardShortcuts.filter(query: "正在执行").contains { $0.id == "next-running" })
+        try check(KeyboardShortcuts.filter(query: "正在执行").contains { $0.id == "prev-running" })
+    }
+
+    func clearCurrentDraftShortcut() throws {
+        // ⌘⌥⇧; 清空当前草稿：没建项目、没草稿或只有
+        // 空白时请求不发、菜单项禁用；存了草稿后能请
+        // 求，请求走输入框共用通道。快捷键已登记，敲
+        // “清空当前草稿”能查到。测完恢复原草稿。
+        let original = UserDefaults.standard.dictionary(forKey: ComposerDrafts.defaultsKey)
+        defer {
+            if let original {
+                UserDefaults.standard.set(original, forKey: ComposerDrafts.defaultsKey)
+            } else {
+                UserDefaults.standard.removeObject(forKey: ComposerDrafts.defaultsKey)
+            }
+        }
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = RelayStore(dataURL: directory.appending(path: "local.json")) { _, _, _, _, _ in
+            AgentReply(text: "好的。")
+        }
+        try check(!store.canClearCurrentDraft)
+        try check(!store.requestClearCurrentDraft())
+        store.addProject(name: "示例", directory: directory.path)
+        let business = try require(store.role)
+        ComposerDrafts.save([:])
+        try check(!store.canClearCurrentDraft)
+        try check(!store.requestClearCurrentDraft())
+        ComposerDrafts.save([business.id: "   "])
+        try check(!store.canClearCurrentDraft)
+        ComposerDrafts.save([business.id: "先看第一阶段的 PRD"])
+        try check(store.canClearCurrentDraft)
+        let before = store.composerRequest.counter
+        try check(store.requestClearCurrentDraft())
+        try check(store.composerRequest.counter == before + 1)
+        try check(store.composerRequest.action == .clearDraft)
+        try check(KeyboardShortcuts.all.contains { $0.id == "clear-current-draft" && $0.keys == "⌘⌥⇧;" })
+        try check(KeyboardShortcuts.filter(query: "清空当前草稿").contains { $0.id == "clear-current-draft" })
+    }
+
+    func copyProjectPendingShortcut() throws {
+        // ⌘⇧' 复制本项目待确认清单：没建项目、或没有
+        // 待确认卡时没有可复制的、菜单项禁用；存了待
+        // 确认卡后给出的就是总览复制同一份 Markdown，
+        // 只含当前项目一段。快捷键已登记，敲“待确认
+        // 清单”能查到。
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = RelayStore(dataURL: directory.appending(path: "local.json")) { _, _, _, _, _ in
+            AgentReply(text: "好的。")
+        }
+        try check(store.currentProjectPendingCount == 0)
+        try check(store.currentProjectPendingMarkdown == nil)
+        store.addProject(name: "示例", directory: directory.path)
+        try check(store.currentProjectPendingMarkdown == nil)
+        let project = try require(store.project)
+        let business = try require(project.business)
+        let developer = try require(project.roles.first { $0.kind == .developer })
+        store.saveCard(RelayCard(source: business.id, target: developer.id,
+                                 title: "落地登录", brief: "实现登录表单"))
+        try check(store.currentProjectPendingCount == 1)
+        let markdown = try require(store.currentProjectPendingMarkdown)
+        try check(markdown.contains("落地登录"))
+        try check(markdown.contains("实现登录表单"))
+        let current = try require(store.project)
+        try check(markdown == PendingOverview.markdown(
+            groups: PendingOverview.groups(projects: [current])))
+        try check(KeyboardShortcuts.all.contains { $0.id == "copy-project-pending" && $0.keys == "⌘⇧'" })
+        try check(KeyboardShortcuts.filter(query: "待确认清单").contains { $0.id == "copy-project-pending" })
+    }
+
+    func reviewProjectPendingShortcut() throws {
+        // ⌘⌥⇧] 审本项目下一张待确认卡：没建项目、或本
+        // 项目没有待确认卡时没有落点、菜单项禁用；别
+        // 项目有更老的卡也不混进来，取的是本项目最老
+        // 的一张，选中切到它的接收分支。快捷键已登记，
+        // 敲“审本项目”能查到。
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let other = directory.appending(path: "other")
+        try FileManager.default.createDirectory(at: other, withIntermediateDirectories: true)
+        let store = RelayStore(dataURL: directory.appending(path: "local.json")) { _, _, _, _, _ in
+            AgentReply(text: "好的。")
+        }
+        try check(store.currentProjectNextPendingCardTarget == nil)
+        try check(!store.reviewNextPendingCardInCurrentProject())
+        store.addProject(name: "甲", directory: directory.path)
+        let projectA = try require(store.project)
+        let businessA = try require(projectA.business)
+        let developerA = try require(projectA.roles.first { $0.kind == .developer })
+        try check(!store.reviewNextPendingCardInCurrentProject())
+        // 甲先存一张更老的卡，再切到乙存两张。
+        let older = RelayCard(source: businessA.id, target: developerA.id,
+                              title: "甲的老卡", brief: "先派的")
+        store.saveCard(older)
+        store.addProject(name: "乙", directory: other.path)
+        let projectB = try require(store.project)
+        let businessB = try require(projectB.business)
+        let developerB = try require(projectB.roles.first { $0.kind == .developer })
+        let firstB = RelayCard(source: businessB.id, target: developerB.id,
+                               title: "乙的第一张", brief: "乙先派的")
+        store.saveCard(firstB)
+        store.saveCard(RelayCard(source: businessB.id, target: developerB.id,
+                                 title: "乙的第二张", brief: "乙后派的"))
+        try check(store.currentProjectNextPendingCardTarget?.cardID == firstB.id)
+        try check(store.reviewNextPendingCardInCurrentProject())
+        try check(store.selectedProjectID == projectB.id)
+        try check(store.selectedRoleID == developerB.id)
+        try check(store.pendingCardJump == firstB.id)
+        try check(KeyboardShortcuts.all.contains { $0.id == "review-project-pending" && $0.keys == "⌘⌥⇧]" })
+        try check(KeyboardShortcuts.filter(query: "审本项目").contains { $0.id == "review-project-pending" })
     }
 
     func messageDaysJumpTargetsListDays() throws {
