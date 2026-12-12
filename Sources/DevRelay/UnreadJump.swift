@@ -418,3 +418,96 @@ enum OverdueJump {
         return nil
     }
 }
+
+/// 上下跳有备注待确认卡的分支（Linear 私人备注巡视的
+/// 思路）：审卡时写下的顾虑散在几个项目、几个分支
+/// 里时，挨个落到有备注卡的接收分支上连上下文一起
+/// 处理，不用开待处理总览只看有备注再逐张点。只算
+/// 待确认且备注不是空白的卡，落点是接收分支；已归
+/// 档分支不参与摊平顺序，当前分支不原地打转。
+enum NotedJump {
+    /// 有备注待确认卡指向的分支 id 集合。
+    static func notedRoleIDs(in project: RelayProject) -> Set<UUID> {
+        Set(project.cards.filter {
+            $0.status == .pending && !$0.note.trimmed.isEmpty
+        }.map(\.target))
+    }
+
+    static func nextNoted(projects: [RelayProject],
+                          currentProjectID: UUID?,
+                          currentRoleID: UUID?) -> (projectID: UUID, roleID: UUID)? {
+        let ordered = UnreadJump.ordered(projects: projects)
+        guard !ordered.isEmpty else { return nil }
+        var noted: [UUID: Set<UUID>] = [:]
+        for project in projects { noted[project.id] = notedRoleIDs(in: project) }
+        let start = ordered.firstIndex {
+            $0.projectID == currentProjectID && $0.role.id == currentRoleID
+        }.map { $0 + 1 } ?? 0
+        for offset in 0..<ordered.count {
+            let entry = ordered[(start + offset) % ordered.count]
+            if entry.projectID == currentProjectID && entry.role.id == currentRoleID { continue }
+            if noted[entry.projectID]?.contains(entry.role.id) == true {
+                return (projectID: entry.projectID, roleID: entry.role.id)
+            }
+        }
+        return nil
+    }
+
+    static func previousNoted(projects: [RelayProject],
+                              currentProjectID: UUID?,
+                              currentRoleID: UUID?) -> (projectID: UUID, roleID: UUID)? {
+        let ordered = UnreadJump.ordered(projects: projects)
+        guard !ordered.isEmpty else { return nil }
+        var noted: [UUID: Set<UUID>] = [:]
+        for project in projects { noted[project.id] = notedRoleIDs(in: project) }
+        let start = ordered.firstIndex {
+            $0.projectID == currentProjectID && $0.role.id == currentRoleID
+        }.map { $0 - 1 } ?? ordered.count - 1
+        for offset in 0..<ordered.count {
+            let entry = ordered[((start - offset) % ordered.count + ordered.count) % ordered.count]
+            if entry.projectID == currentProjectID && entry.role.id == currentRoleID { continue }
+            if noted[entry.projectID]?.contains(entry.role.id) == true {
+                return (projectID: entry.projectID, roleID: entry.role.id)
+            }
+        }
+        return nil
+    }
+}
+
+/// 跳验收未完成卡的分支（Linear / GitHub 任务清单未
+/// 完成项巡视的思路）：验收没勾完的卡散在几个项
+/// 目、几个分支里时，挨个落到有未完成卡的接收分支
+/// 上连上下文一起处理，不用开待处理总览只看验收未
+/// 完成再逐张点。只算待确认且验收没勾完的卡（没写
+/// 验收、全勾完的不算），落点是接收分支；已归档分
+/// 支不参与摊平顺序，当前分支不原地打转。
+enum UncheckedJump {
+    /// 验收未完成待确认卡指向的分支 id 集合。
+    static func uncheckedRoleIDs(in project: RelayProject) -> Set<UUID> {
+        Set(project.cards.filter {
+            $0.status == .pending
+                && AcceptanceChecklist.hasUnchecked(acceptance: $0.acceptance,
+                                                    checked: Set($0.checkedAcceptance))
+        }.map(\.target))
+    }
+
+    static func nextUnchecked(projects: [RelayProject],
+                              currentProjectID: UUID?,
+                              currentRoleID: UUID?) -> (projectID: UUID, roleID: UUID)? {
+        let ordered = UnreadJump.ordered(projects: projects)
+        guard !ordered.isEmpty else { return nil }
+        var unchecked: [UUID: Set<UUID>] = [:]
+        for project in projects { unchecked[project.id] = uncheckedRoleIDs(in: project) }
+        let start = ordered.firstIndex {
+            $0.projectID == currentProjectID && $0.role.id == currentRoleID
+        }.map { $0 + 1 } ?? 0
+        for offset in 0..<ordered.count {
+            let entry = ordered[(start + offset) % ordered.count]
+            if entry.projectID == currentProjectID && entry.role.id == currentRoleID { continue }
+            if unchecked[entry.projectID]?.contains(entry.role.id) == true {
+                return (projectID: entry.projectID, roleID: entry.role.id)
+            }
+        }
+        return nil
+    }
+}
