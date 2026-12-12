@@ -466,6 +466,17 @@ final class RelayStore {
         jumpToMessageID = id
     }
 
+    /// 跳到上一条收藏消息（Slack 上一条收藏的思路）：⌘⇧J 跳过头了
+    /// ⌘⌥⇧J 直接退回去，不用绕一整圈；和下一条共用上次落点，
+    /// 来回跳不会乱，第一条之前绕回最后一条。
+    func jumpToPreviousStarred() {
+        guard let role,
+              let id = MessageJump.previous(in: role.messages, before: lastStarredJumpID,
+                                            where: \.starred) else { return }
+        lastStarredJumpID = id
+        jumpToMessageID = id
+    }
+
     /// 上次 ⌘⇧M 跳到的自己发的口令（只记内存）：和收藏跳转同一条
     /// 路，再按一次从这条往后找，最后一条之后绕回第一条。
     private var lastOwnJumpID: UUID? = nil
@@ -483,6 +494,18 @@ final class RelayStore {
         guard let role,
               let id = MessageJump.next(in: role.messages, after: lastOwnJumpID,
                                         where: { $0.isUser && $0.handoffCardIDs == nil })
+        else { return }
+        lastOwnJumpID = id
+        jumpToMessageID = id
+    }
+
+    /// 跳到上一条自己发的口令（Telegram 上一条自己发的思路）：
+    /// 复盘时从最近的口令往回翻，⌘⌥⇧M 一条一条退；和下一条
+    /// 共用上次落点，第一条之前绕回最后一条。
+    func jumpToPreviousOwn() {
+        guard let role,
+              let id = MessageJump.previous(in: role.messages, before: lastOwnJumpID,
+                                            where: { $0.isUser && $0.handoffCardIDs == nil })
         else { return }
         lastOwnJumpID = id
         jumpToMessageID = id
@@ -507,6 +530,40 @@ final class RelayStore {
                                         where: { $0.handoffCardIDs != nil })
         else { return }
         lastHandoffJumpID = id
+        jumpToMessageID = id
+    }
+
+    /// 跳到上一条交接消息（Linear 上一条关联议题的思路）：从最近
+    /// 一次派单/回传往回翻这条链，⌘⌥⇧H 一条一条退；和下一条
+    /// 共用上次落点，第一条之前绕回最后一条。
+    func jumpToPreviousHandoff() {
+        guard let role,
+              let id = MessageJump.previous(in: role.messages, before: lastHandoffJumpID,
+                                            where: { $0.handoffCardIDs != nil })
+        else { return }
+        lastHandoffJumpID = id
+        jumpToMessageID = id
+    }
+
+    /// 上次 ⌘⇧E 跳到的带附件消息（只记内存）：和收藏、口令、交接
+    /// 跳转同一条路，再按一次从这条往后找，最后一条之后绕回第一条。
+    private var lastAttachmentJumpID: UUID? = nil
+
+    /// 当前分支有没有带附件的消息（空附件数组不算）：「对话」菜单
+    /// 的禁用状态也看它，没有时菜单项是灰的。
+    var canJumpToNextAttachment: Bool {
+        role?.messages.contains { !($0.attachments ?? []).isEmpty } == true
+    }
+
+    /// 跳到下一条带附件的消息（Slack 跳到下一条带文件的思路）：
+    /// 截图和日志散在长对话里，附件一览只列文件、看不到当时
+    /// 上下文；⌘⇧E 一条一条跳过去，连上下文一起看。
+    func jumpToNextAttachment() {
+        guard let role,
+              let id = MessageJump.next(in: role.messages, after: lastAttachmentJumpID,
+                                        where: { !($0.attachments ?? []).isEmpty })
+        else { return }
+        lastAttachmentJumpID = id
         jumpToMessageID = id
     }
 
@@ -1296,6 +1353,21 @@ final class RelayStore {
         startTurn(project: project, role: role, message: prompt, files: [], cardID: nil,
                   appendUserMessage: false)
         return true
+    }
+
+    /// 当前分支能不能重新生成：「对话」菜单的禁用状态也看它，
+    /// 没发过普通口令、正在执行或没选分支时菜单项是灰的。
+    var canRetryCurrentTurn: Bool {
+        selectedRoleID.map { canRetry(for: $0) } ?? false
+    }
+
+    /// 重新生成当前分支的最后一条回复（ChatGPT 重新生成的键盘
+    /// 入口）：回复不满意时 ⌘⇧R 直接再跑一次，不用摸鼠标找回复
+    /// 旁那个小按钮；口径和按钮一致，不重复写用户消息。
+    @discardableResult
+    func retryCurrentTurn() -> Bool {
+        guard let selectedRoleID else { return false }
+        return retryLastTurn(for: selectedRoleID)
     }
 
     func isRunning(_ roleID: UUID) -> Bool { runningRoles.contains(roleID) }

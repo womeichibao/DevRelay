@@ -19,4 +19,20 @@ enum MessageJump {
         let next = candidates.first { $0 > current } ?? first
         return messages[next].id
     }
+
+    /// 上次跳到的那条之前，上一条符合条件的消息 id（Slack 上一条
+    /// 收藏、⇧⌘G 上一个匹配的思路）：还没跳过、或上次那条已经不在
+    /// 这个对话里时从最后一条算起；前面没有了就绕回最后一条；一条
+    /// 符合的都没有时返回 nil。⌘⇧J 跳过头了不用绕一整圈回来，
+    /// ⌘⌥⇧J 直接退回去。
+    static func previous(in messages: [RelayMessage], before id: UUID?,
+                         where matches: (RelayMessage) -> Bool) -> UUID? {
+        let candidates = messages.indices.filter { matches(messages[$0]) }
+        guard let last = candidates.last else { return nil }
+        guard let id, let current = messages.firstIndex(where: { $0.id == id }) else {
+            return messages[last].id
+        }
+        let previous = candidates.last { $0 < current } ?? last
+        return messages[previous].id
+    }
 }

@@ -155,11 +155,23 @@ struct DevRelayApp: App {
                 Button("下一条收藏消息") { store.jumpToNextStarred() }
                     .keyboardShortcut("j", modifiers: [.command, .shift])
                     .disabled(!store.canJumpToNextStarred)
+                // 上一条收藏（Slack 上一条收藏、⇧⌘G 上一个匹配的思路）：
+                // ⌘⇧J 跳过头了 ⌘⌥⇧J 直接退回去，不用绕一整圈；
+                // 没有收藏时同样禁用。
+                Button("上一条收藏消息") { store.jumpToPreviousStarred() }
+                    .keyboardShortcut("j", modifiers: [.command, .option, .shift])
+                    .disabled(!store.canJumpToNextStarred)
                 // 跳到下一条自己发的口令（Telegram 跳到下一条自己发的
                 // 思路）：复盘自己这一路下过什么口令时 ⌘⇧M 一条一条
                 // 跳，不用逐条滚过长回复；没发过口令时禁用。
                 Button("下一条自己发的口令") { store.jumpToNextOwn() }
                     .keyboardShortcut("m", modifiers: [.command, .shift])
+                    .disabled(!store.canJumpToNextOwn)
+                // 上一条自己发的口令（Telegram 上一条自己发的思路）：
+                // 复盘时从最近的口令往回翻，不用绕一整圈；
+                // 没发过口令时同样禁用。
+                Button("上一条自己发的口令") { store.jumpToPreviousOwn() }
+                    .keyboardShortcut("m", modifiers: [.command, .option, .shift])
                     .disabled(!store.canJumpToNextOwn)
                 // 跳到下一条交接消息（Linear 跳到下一条关联议题的
                 // 思路）：派出去、收回来的卡在对话里散着，⌘⇧H 一条
@@ -167,6 +179,19 @@ struct DevRelayApp: App {
                 Button("下一条交接消息") { store.jumpToNextHandoff() }
                     .keyboardShortcut("h", modifiers: [.command, .shift])
                     .disabled(!store.canJumpToNextHandoff)
+                // 上一条交接消息（Linear 上一条关联议题的思路）：从
+                // 最近一次派单/回传往回翻这条链，不用绕一整圈；
+                // 没有交接消息时同样禁用。
+                Button("上一条交接消息") { store.jumpToPreviousHandoff() }
+                    .keyboardShortcut("h", modifiers: [.command, .option, .shift])
+                    .disabled(!store.canJumpToNextHandoff)
+                // 跳到下一条带附件的消息（Slack 跳到下一条带文件的
+                // 思路）：截图和日志散在长对话里，附件一览只列文件、
+                // 看不到上下文；⌘⇧E 一条一条跳过去连上下文一起看；
+                // 没有带附件的消息时禁用。
+                Button("下一条带附件的消息") { store.jumpToNextAttachment() }
+                    .keyboardShortcut("e", modifiers: [.command, .shift])
+                    .disabled(!store.canJumpToNextAttachment)
                 Divider()
                 // 管理常用口令模板（Raycast Snippets 管理的思路）：模板
                 // 以前只能从输入框旁的菜单进管理页，键盘流敲 ⌘⇧L 直接
@@ -175,6 +200,12 @@ struct DevRelayApp: App {
                     .keyboardShortcut("l", modifiers: [.command, .shift])
                     .disabled(store.selectedRoleID == nil)
                 Divider()
+                // 重新生成（ChatGPT 重新生成的键盘入口）：回复不满意
+                // 时 ⌘⇧R 直接再跑一次，不用摸鼠标找回复旁的小按钮；
+                // 没发过普通口令或正在执行时禁用。
+                Button("重新生成最后一条回复") { store.retryCurrentTurn() }
+                    .keyboardShortcut("r", modifiers: [.command, .shift])
+                    .disabled(!store.canRetryCurrentTurn)
                 // 停止当前轮次（macOS 里 ⌘. 是通用的“取消”）：轮次跑太久时
                 // 键盘上直接停，不用摸到鼠标点“停止”。
                 Button("停止当前轮次") { store.cancelCurrentTurn() }
