@@ -302,6 +302,11 @@ struct WorkflowTests {
         try tests.jumpPreviousAttachmentPendingRoleShortcut()
         try tests.jumpNextPinnedRoleShortcut()
         try tests.jumpPreviousPinnedRoleShortcut()
+        try tests.jumpNextArchivedRoleShortcut()
+        try tests.jumpPreviousArchivedRoleShortcut()
+        try tests.jumpNextBranchNoteRoleShortcut()
+        try tests.jumpPreviousBranchNoteRoleShortcut()
+        try await tests.jumpNextCancelledRoleShortcut()
         try tests.reviewProjectNextUncheckedAcceptanceCardShortcut()
         try tests.copyDiagnosticsShortcut()
         try tests.exportDiagnosticsShortcut()
@@ -548,7 +553,7 @@ struct WorkflowTests {
         try tests.sidebarWidthClampsAndPersists()
         try tests.handoffPaneWidthClampsAndPersists()
         try tests.claudeSessionsCarryLastActive()
-        print("工作流、模型、项目设置、附件与 Markdown 2496 项检查通过。")
+        print("工作流、模型、项目设置、附件与 Markdown 2564 项检查通过。")
     }
 
     func routesApprovedTaskAndResult() async throws {
@@ -8617,6 +8622,208 @@ struct WorkflowTests {
         try check(store.selectedRoleID == developerB.id)
         try check(KeyboardShortcuts.all.contains { $0.id == "prev-pinned-role" && $0.keys == "⌃⌥⌘⇧M" })
         try check(KeyboardShortcuts.filter(query: "上一个置顶").contains { $0.id == "prev-pinned-role" })
+    }
+
+    func jumpNextArchivedRoleShortcut() throws {
+        // ⌃⌥⌘O 跳下一个已归档分支：没归档任何分支
+        // 时没有落点、菜单项禁用；两个项目各归档
+        // 一支开发时，从乙的主业务下一个绕回甲的
+        // 开发，再下一个到乙的开发。快捷键已登记，
+        // 敲“下一个已归档”能查到。
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let other = directory.appending(path: "other")
+        try FileManager.default.createDirectory(at: other, withIntermediateDirectories: true)
+        let store = RelayStore(dataURL: directory.appending(path: "local.json")) { _, _, _, _, _ in
+            AgentReply(text: "好的。")
+        }
+        try check(store.nextArchivedRoleTarget == nil)
+        try check(!store.jumpToNextArchivedRole())
+        store.addProject(name: "甲", directory: directory.path)
+        let projectA = try require(store.project)
+        let developerA = try require(projectA.roles.first { $0.kind == .developer })
+        try check(store.archiveRole(developerA.id))
+        store.addProject(name: "乙", directory: other.path)
+        let projectB = try require(store.project)
+        let businessB = try require(projectB.business)
+        let developerB = try require(projectB.roles.first { $0.kind == .developer })
+        try check(store.archiveRole(developerB.id))
+        try check(store.selectedRoleID == businessB.id)
+        try check(store.jumpToNextArchivedRole())
+        try check(store.selectedProjectID == projectA.id)
+        try check(store.selectedRoleID == developerA.id)
+        try check(store.jumpToNextArchivedRole())
+        try check(store.selectedProjectID == projectB.id)
+        try check(store.selectedRoleID == developerB.id)
+        try check(KeyboardShortcuts.all.contains { $0.id == "next-archived-role" && $0.keys == "⌃⌥⌘O" })
+        try check(KeyboardShortcuts.filter(query: "下一个已归档").contains { $0.id == "next-archived-role" })
+    }
+
+    func jumpPreviousArchivedRoleShortcut() throws {
+        // ⌃⌥⌘⇧O 跳上一个已归档分支：没归档任何分
+        // 支时没有落点、菜单项禁用；两个项目各归
+        // 档一支开发时，从乙的开发上一个退回甲的
+        // 开发，再上一个绕回乙的开发。快捷键已登
+        // 记，敲“上一个已归档”能查到。
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let other = directory.appending(path: "other")
+        try FileManager.default.createDirectory(at: other, withIntermediateDirectories: true)
+        let store = RelayStore(dataURL: directory.appending(path: "local.json")) { _, _, _, _, _ in
+            AgentReply(text: "好的。")
+        }
+        try check(store.previousArchivedRoleTarget == nil)
+        try check(!store.jumpToPreviousArchivedRole())
+        store.addProject(name: "甲", directory: directory.path)
+        let projectA = try require(store.project)
+        let developerA = try require(projectA.roles.first { $0.kind == .developer })
+        try check(store.archiveRole(developerA.id))
+        store.addProject(name: "乙", directory: other.path)
+        let projectB = try require(store.project)
+        let developerB = try require(projectB.roles.first { $0.kind == .developer })
+        try check(store.archiveRole(developerB.id))
+        store.selectRole(developerB.id)
+        try check(store.jumpToPreviousArchivedRole())
+        try check(store.selectedProjectID == projectA.id)
+        try check(store.selectedRoleID == developerA.id)
+        try check(store.jumpToPreviousArchivedRole())
+        try check(store.selectedProjectID == projectB.id)
+        try check(store.selectedRoleID == developerB.id)
+        try check(KeyboardShortcuts.all.contains { $0.id == "prev-archived-role" && $0.keys == "⌃⌥⌘⇧O" })
+        try check(KeyboardShortcuts.filter(query: "上一个已归档").contains { $0.id == "prev-archived-role" })
+    }
+
+    func jumpNextBranchNoteRoleShortcut() throws {
+        // ⌃⌥⌘R 跳下一个有分支备注的分支：没写备
+        // 注、或备注只有空白时没有落点、菜单项禁
+        // 用；两个项目各有一支开发写了备注时，从
+        // 乙的主业务下一个绕回甲的开发，再下一个
+        // 到乙的开发。快捷键已登记，敲“下一个有分
+        // 支备注”能查到。
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let other = directory.appending(path: "other")
+        try FileManager.default.createDirectory(at: other, withIntermediateDirectories: true)
+        let store = RelayStore(dataURL: directory.appending(path: "local.json")) { _, _, _, _, _ in
+            AgentReply(text: "好的。")
+        }
+        try check(store.nextBranchNoteRoleTarget == nil)
+        try check(!store.jumpToNextBranchNoteRole())
+        store.addProject(name: "甲", directory: directory.path)
+        let projectA = try require(store.project)
+        var testerA = try require(projectA.roles.first { $0.kind == .tester })
+        testerA.note = "   "
+        try check(store.saveRole(testerA))
+        try check(store.nextBranchNoteRoleTarget == nil)
+        var developerA = try require(projectA.roles.first { $0.kind == .developer })
+        developerA.note = "负责登录模块"
+        try check(store.saveRole(developerA))
+        store.addProject(name: "乙", directory: other.path)
+        let projectB = try require(store.project)
+        let businessB = try require(projectB.business)
+        var developerB = try require(projectB.roles.first { $0.kind == .developer })
+        developerB.note = "负责支付模块"
+        try check(store.saveRole(developerB))
+        try check(store.selectedRoleID == businessB.id)
+        try check(store.jumpToNextBranchNoteRole())
+        try check(store.selectedProjectID == projectA.id)
+        try check(store.selectedRoleID == developerA.id)
+        try check(store.jumpToNextBranchNoteRole())
+        try check(store.selectedProjectID == projectB.id)
+        try check(store.selectedRoleID == developerB.id)
+        try check(KeyboardShortcuts.all.contains { $0.id == "next-branch-note-role" && $0.keys == "⌃⌥⌘R" })
+        try check(KeyboardShortcuts.filter(query: "下一个有分支备注").contains { $0.id == "next-branch-note-role" })
+    }
+
+    func jumpPreviousBranchNoteRoleShortcut() throws {
+        // ⌃⌥⌘⇧R 跳上一个有分支备注的分支：没写备
+        // 注时没有落点、菜单项禁用；两个项目各有
+        // 一支开发写了备注时，从乙的开发上一个退
+        // 回甲的开发，再上一个绕回乙的开发。快捷
+        // 键已登记，敲“上一个有分支备注”能查到。
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let other = directory.appending(path: "other")
+        try FileManager.default.createDirectory(at: other, withIntermediateDirectories: true)
+        let store = RelayStore(dataURL: directory.appending(path: "local.json")) { _, _, _, _, _ in
+            AgentReply(text: "好的。")
+        }
+        try check(store.previousBranchNoteRoleTarget == nil)
+        try check(!store.jumpToPreviousBranchNoteRole())
+        store.addProject(name: "甲", directory: directory.path)
+        let projectA = try require(store.project)
+        var developerA = try require(projectA.roles.first { $0.kind == .developer })
+        developerA.note = "负责登录模块"
+        try check(store.saveRole(developerA))
+        store.addProject(name: "乙", directory: other.path)
+        let projectB = try require(store.project)
+        var developerB = try require(projectB.roles.first { $0.kind == .developer })
+        developerB.note = "负责支付模块"
+        try check(store.saveRole(developerB))
+        store.selectRole(developerB.id)
+        try check(store.jumpToPreviousBranchNoteRole())
+        try check(store.selectedProjectID == projectA.id)
+        try check(store.selectedRoleID == developerA.id)
+        try check(store.jumpToPreviousBranchNoteRole())
+        try check(store.selectedProjectID == projectB.id)
+        try check(store.selectedRoleID == developerB.id)
+        try check(KeyboardShortcuts.all.contains { $0.id == "prev-branch-note-role" && $0.keys == "⌃⌥⌘⇧R" })
+        try check(KeyboardShortcuts.filter(query: "上一个有分支备注").contains { $0.id == "prev-branch-note-role" })
+    }
+
+    func jumpNextCancelledRoleShortcut() async throws {
+        // ⌃⌥⌘S 跳下一个有已中止消息的分支：没有中
+        // 止过时没有落点、菜单项禁用；两个项目的
+        // 主业务各中止过一轮时，从乙的主业务下一
+        // 个绕回甲的主业务，再下一个回到乙的主业
+        // 务（当前这支有已中止也不原地打转）。快捷
+        // 键已登记，敲“下一个有已中止”能查到。
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let other = directory.appending(path: "other")
+        try FileManager.default.createDirectory(at: other, withIntermediateDirectories: true)
+        let store = RelayStore(dataURL: directory.appending(path: "local.json")) { _, _, _, _, context in
+            context.progress(AgentProgress(text: "写到一半", activity: []))
+            for _ in 0..<200 {
+                if context.cancellation.isCancelled { throw CancellationError() }
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            return AgentReply(text: "完整回复")
+        }
+        try check(store.nextCancelledRoleTarget == nil)
+        try check(!store.jumpToNextCancelledRole())
+        store.addProject(name: "甲", directory: directory.path)
+        let projectA = try require(store.project)
+        let businessA = try require(projectA.business)
+        try check(store.send("甲慢慢写"))
+        for _ in 0..<100 {
+            if store.streamingText[businessA.id] == "写到一半" { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        try check(store.streamingText[businessA.id] == "写到一半")
+        store.cancelTurn(for: businessA.id)
+        try await waitForTurns(store)
+        try check(store.role?.messages.last?.cancelled == true)
+        store.addProject(name: "乙", directory: other.path)
+        let projectB = try require(store.project)
+        let businessB = try require(projectB.business)
+        try check(store.send("乙慢慢写"))
+        for _ in 0..<100 {
+            if store.streamingText[businessB.id] == "写到一半" { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        try check(store.streamingText[businessB.id] == "写到一半")
+        store.cancelTurn(for: businessB.id)
+        try await waitForTurns(store)
+        try check(store.selectedRoleID == businessB.id)
+        try check(store.jumpToNextCancelledRole())
+        try check(store.selectedProjectID == projectA.id)
+        try check(store.selectedRoleID == businessA.id)
+        try check(store.jumpToNextCancelledRole())
+        try check(store.selectedProjectID == projectB.id)
+        try check(store.selectedRoleID == businessB.id)
+        try check(KeyboardShortcuts.all.contains { $0.id == "next-cancelled-role" && $0.keys == "⌃⌥⌘S" })
+        try check(KeyboardShortcuts.filter(query: "下一个有已中止").contains { $0.id == "next-cancelled-role" })
     }
 
     func reviewProjectNextUncheckedAcceptanceCardShortcut() throws {
