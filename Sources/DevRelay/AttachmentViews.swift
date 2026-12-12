@@ -92,9 +92,19 @@ struct SentAttachmentStrip: View {
                             Button("复制文件名") { _ = copyMessageText(attachment.name) }
                             if attachment.isImage, let url, let image = NSImage(contentsOf: url) {
                                 Button("复制图片") { copyImage(image) }
-                                Button("另存为…") { saveAttachment(attachment, from: url) }
                             }
                             if let url {
+                                // 复制文件和另存为（Finder 的思路，和附件
+                                // 一览、全局搜索附件行同一条线）：已发附件
+                                // 条以前只有图片能另存、非图片只能去
+                                // Finder 里找，日志、PDF 这类文件想粘到
+                                // 别处或留一份到自己的文件夹，右键直接
+                                // 带走，不用先跳附件一览。
+                                Button("复制文件") {
+                                    NSPasteboard.general.clearContents()
+                                    NSPasteboard.general.writeObjects([url as NSURL])
+                                }
+                                Button("另存为…") { saveAttachment(attachment, from: url) }
                                 Button("在 Finder 中显示") {
                                     NSWorkspace.shared.activateFileViewerSelecting([url])
                                 }
@@ -206,6 +216,19 @@ struct DraftAttachmentStrip: View {
                         RoundedRectangle(cornerRadius: 8)
                             .strokeBorder(RelayPalette.line)
                             .allowsHitTesting(false)
+                    }
+                    // 右键复制（Finder / Slack 的思路，和已发附件条同一
+                    // 条线）：草稿附件以前只有移除，口令里要引用这个
+                    // 文件名得对着截断的名字敲，截图想先贴到别处核对
+                    // 也没入口；右键直接复制文件名，图片还能复制图片。
+                    .contextMenu {
+                        Button("复制文件名") { _ = copyMessageText(draft.attachment.name) }
+                        if draft.attachment.isImage, let image = NSImage(data: draft.data) {
+                            Button("复制图片") {
+                                NSPasteboard.general.clearContents()
+                                NSPasteboard.general.writeObjects([image])
+                            }
+                        }
                     }
                 }
                 // 一次贴了好几张又都不想要：不用一张张点 ×，点一下全清掉；
