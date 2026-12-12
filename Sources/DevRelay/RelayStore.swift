@@ -1559,7 +1559,7 @@ final class RelayStore {
     /// 单里写出来，复制清单前知道会抄走几张；没选
     /// 项目时是 0。附件为空数组的不算，和总览只看
     /// 有附件同一条线。
-    var currentProjectAttachmentCount: Int {
+    var currentProjectAttachmentPendingCount: Int {
         guard let project else { return 0 }
         return project.cards.count {
             $0.status == .pending && !($0.attachments?.isEmpty ?? true)
@@ -1576,8 +1576,8 @@ final class RelayStore {
     /// 件的。没有这样的卡时为 nil，菜单项跟着禁
     /// 用。⌃⌥⌘A 是全部项目清单，这个键是当前项
     /// 目。
-    var currentProjectAttachmentMarkdown: String? {
-        guard let project, currentProjectAttachmentCount > 0 else { return nil }
+    var currentProjectAttachmentPendingMarkdown: String? {
+        guard let project, currentProjectAttachmentPendingCount > 0 else { return nil }
         return PendingOverview.markdown(
             groups: PendingOverview.groups(projects: [project],
                                            attachmentsOnly: true))
@@ -1587,7 +1587,7 @@ final class RelayStore {
     /// 件」菜单里写出来，复制清单前知道会抄走几
     /// 张；没选分支时是 0。附件为空数组的不算，和
     /// 总览只看有附件同一条线。
-    var currentRoleAttachmentCount: Int {
+    var currentRoleAttachmentPendingCount: Int {
         guard let project, let role else { return 0 }
         return project.cards.count {
             $0.status == .pending && $0.target == role.id
@@ -1605,8 +1605,8 @@ final class RelayStore {
     /// 且带了附件的。没有这样的卡时为 nil，菜单
     /// 项跟着禁用。⌃⌥⌘C 是当前项目清单，这个键
     /// 是当前分支。
-    var currentRoleAttachmentMarkdown: String? {
-        guard let project, let role, currentRoleAttachmentCount > 0 else { return nil }
+    var currentRoleAttachmentPendingMarkdown: String? {
+        guard let project, let role, currentRoleAttachmentPendingCount > 0 else { return nil }
         return PendingOverview.markdown(
             groups: PendingOverview.groups(projects: [project],
                                            targetID: role.id,

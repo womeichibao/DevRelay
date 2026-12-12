@@ -7991,8 +7991,8 @@ struct WorkflowTests {
         let store = RelayStore(dataURL: directory.appending(path: "local.json")) { _, _, _, _, _ in
             AgentReply(text: "好的。")
         }
-        try check(store.currentProjectAttachmentCount == 0)
-        try check(store.currentProjectAttachmentMarkdown == nil)
+        try check(store.currentProjectAttachmentPendingCount == 0)
+        try check(store.currentProjectAttachmentPendingMarkdown == nil)
         store.addProject(name: "甲", directory: directory.path)
         let projectA = try require(store.project)
         let businessA = try require(projectA.business)
@@ -8002,7 +8002,7 @@ struct WorkflowTests {
         store.saveCard(RelayCard(source: businessA.id, target: developerA.id,
                                  title: "甲附件空数组的", brief: "附件被摘掉了",
                                  attachments: []))
-        try check(store.currentProjectAttachmentMarkdown == nil)
+        try check(store.currentProjectAttachmentPendingMarkdown == nil)
         store.saveCard(RelayCard(source: businessA.id, target: developerA.id,
                                  title: "甲带了截图的", brief: "照截图改登录页",
                                  attachments: [RelayAttachment(name: "登录页.png", isImage: true)]))
@@ -8014,8 +8014,8 @@ struct WorkflowTests {
                                  title: "乙带了日志的", brief: "看日志查崩溃",
                                  attachments: [RelayAttachment(name: "崩溃日志.txt", isImage: false)]))
         store.selectProject(projectA.id)
-        try check(store.currentProjectAttachmentCount == 1)
-        let markdown = try require(store.currentProjectAttachmentMarkdown)
+        try check(store.currentProjectAttachmentPendingCount == 1)
+        let markdown = try require(store.currentProjectAttachmentPendingMarkdown)
         try check(markdown.contains("甲带了截图的"))
         try check(!markdown.contains("乙带了日志的"))
         try check(!markdown.contains("甲没带附件的"))
@@ -8045,7 +8045,7 @@ struct WorkflowTests {
         let developerA = try require(projectA.roles.first { $0.kind == .developer })
         store.saveCard(RelayCard(source: businessA.id, target: developerA.id,
                                  title: "甲没带附件的", brief: "纯口令派单"))
-        try check(store.currentProjectAttachmentMarkdown == nil)
+        try check(store.currentProjectAttachmentPendingMarkdown == nil)
         store.saveCard(RelayCard(source: businessA.id, target: developerA.id,
                                  title: "甲带了截图的", brief: "照截图改登录页",
                                  attachments: [RelayAttachment(name: "登录页.png", isImage: true)]))
@@ -8057,8 +8057,8 @@ struct WorkflowTests {
                                  title: "乙带了日志的", brief: "看日志查崩溃",
                                  attachments: [RelayAttachment(name: "崩溃日志.txt", isImage: false)]))
         store.selectProject(projectA.id)
-        try check(store.currentProjectAttachmentCount == 1)
-        let markdown = try require(store.currentProjectAttachmentMarkdown)
+        try check(store.currentProjectAttachmentPendingCount == 1)
+        let markdown = try require(store.currentProjectAttachmentPendingMarkdown)
         try check(markdown.contains("甲带了截图的"))
         try check(!markdown.contains("乙带了日志的"))
         try check(!markdown.contains("甲没带附件的"))
@@ -8081,8 +8081,8 @@ struct WorkflowTests {
         let store = RelayStore(dataURL: directory.appending(path: "local.json")) { _, _, _, _, _ in
             AgentReply(text: "好的。")
         }
-        try check(store.currentRoleAttachmentCount == 0)
-        try check(store.currentRoleAttachmentMarkdown == nil)
+        try check(store.currentRoleAttachmentPendingCount == 0)
+        try check(store.currentRoleAttachmentPendingMarkdown == nil)
         store.addProject(name: "示例", directory: directory.path)
         let project = try require(store.project)
         let business = try require(project.business)
@@ -8094,15 +8094,15 @@ struct WorkflowTests {
                                  title: "开发附件空数组的", brief: "附件被摘掉了",
                                  attachments: []))
         store.selectRole(developer.id)
-        try check(store.currentRoleAttachmentMarkdown == nil)
+        try check(store.currentRoleAttachmentPendingMarkdown == nil)
         store.saveCard(RelayCard(source: business.id, target: developer.id,
                                  title: "开发带了截图的", brief: "照截图改登录页",
                                  attachments: [RelayAttachment(name: "登录页.png", isImage: true)]))
         store.saveCard(RelayCard(source: business.id, target: tester.id,
                                  title: "测试带了日志的", brief: "看日志查崩溃",
                                  attachments: [RelayAttachment(name: "崩溃日志.txt", isImage: false)]))
-        try check(store.currentRoleAttachmentCount == 1)
-        let markdown = try require(store.currentRoleAttachmentMarkdown)
+        try check(store.currentRoleAttachmentPendingCount == 1)
+        let markdown = try require(store.currentRoleAttachmentPendingMarkdown)
         try check(markdown.contains("开发带了截图的"))
         try check(!markdown.contains("测试带了日志的"))
         try check(!markdown.contains("开发没带附件的"))
@@ -8133,15 +8133,15 @@ struct WorkflowTests {
         store.saveCard(RelayCard(source: business.id, target: developer.id,
                                  title: "开发没带附件的", brief: "纯口令派单"))
         store.selectRole(developer.id)
-        try check(store.currentRoleAttachmentMarkdown == nil)
+        try check(store.currentRoleAttachmentPendingMarkdown == nil)
         store.saveCard(RelayCard(source: business.id, target: developer.id,
                                  title: "开发带了截图的", brief: "照截图改登录页",
                                  attachments: [RelayAttachment(name: "登录页.png", isImage: true)]))
         store.saveCard(RelayCard(source: business.id, target: tester.id,
                                  title: "测试带了日志的", brief: "看日志查崩溃",
                                  attachments: [RelayAttachment(name: "崩溃日志.txt", isImage: false)]))
-        try check(store.currentRoleAttachmentCount == 1)
-        let markdown = try require(store.currentRoleAttachmentMarkdown)
+        try check(store.currentRoleAttachmentPendingCount == 1)
+        let markdown = try require(store.currentRoleAttachmentPendingMarkdown)
         try check(markdown.contains("开发带了截图的"))
         try check(!markdown.contains("测试带了日志的"))
         try check(!markdown.contains("开发没带附件的"))
