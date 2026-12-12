@@ -391,6 +391,69 @@ struct DevRelayApp: App {
                        : "导出全部验收未完成清单为 Markdown 文件…") { exportAllUncheckedAcceptance() }
                 .keyboardShortcut("v", modifiers: [.command, .control, .shift])
                 .disabled(store.allUncheckedAcceptanceMarkdown == nil)
+                // 复制当前项目验收未完成清单（Linear /
+                // GitHub 任务清单未完成项按项目收窄的
+                // 键盘思路）：只想把手头项目验收还没勾
+                // 完的卡贴进周报时 ⌃⌘G 直接进剪贴
+                // 板，不用先开待处理总览按项目筛完再只
+                // 看验收未完成复制；菜单里写清几张，本
+                // 项目没有这样的卡时禁用。⌃⌘V 是全部
+                // 项目清单，这个键是当前项目。
+                Button(store.currentProjectUncheckedAcceptanceCount > 0
+                       ? "复制当前项目验收未完成清单（\(store.currentProjectUncheckedAcceptanceCount) 张）"
+                       : "复制当前项目验收未完成清单") {
+                    if let text = store.currentProjectUncheckedAcceptanceMarkdown {
+                        _ = copyMessageText(text)
+                    }
+                }
+                .keyboardShortcut("g", modifiers: [.command, .control])
+                .disabled(store.currentProjectUncheckedAcceptanceMarkdown == nil)
+                // 导出当前项目验收未完成清单为 Markdown
+                // 文件（Linear / GitHub 任务清单未完成项
+                // 按项目导出归档的键盘思路）：手头项目
+                // 验收没勾完的卡清单要存档或发给别人
+                // 时 ⌃⌘⇧G 直接弹保存面板导走，不用先
+                // 开待处理总览按项目筛完再只看验收未
+                // 完成导出；菜单里写清几张，本项目没有
+                // 这样的卡时禁用。⌃⌘G 是复制清单，多
+                // 按一个 ⇧ 是导出成文件。
+                Button(store.currentProjectUncheckedAcceptanceCount > 0
+                       ? "导出当前项目验收未完成清单为 Markdown 文件（\(store.currentProjectUncheckedAcceptanceCount) 张）…"
+                       : "导出当前项目验收未完成清单为 Markdown 文件…") { exportCurrentProjectUncheckedAcceptance() }
+                .keyboardShortcut("g", modifiers: [.command, .control, .shift])
+                .disabled(store.currentProjectUncheckedAcceptanceMarkdown == nil)
+                // 复制当前分支验收未完成清单（Linear /
+                // GitHub 任务清单未完成项按接收方收窄
+                // 的键盘思路）：只想把派给这一支、验收
+                // 还没勾完的卡贴进交接说明时 ⌃⌘X 直
+                // 接进剪贴板，不用先开待处理总览按接收
+                // 分支筛完再只看验收未完成复制；菜单里
+                // 写清几张，这一支没有这样的卡时禁用。
+                // ⌃⌘G 是当前项目清单，这个键是当前分
+                // 支。
+                Button(store.currentRoleUncheckedAcceptanceCount > 0
+                       ? "复制当前分支验收未完成清单（\(store.currentRoleUncheckedAcceptanceCount) 张）"
+                       : "复制当前分支验收未完成清单") {
+                    if let text = store.currentRoleUncheckedAcceptanceMarkdown {
+                        _ = copyMessageText(text)
+                    }
+                }
+                .keyboardShortcut("x", modifiers: [.command, .control])
+                .disabled(store.currentRoleUncheckedAcceptanceMarkdown == nil)
+                // 导出当前分支验收未完成清单为 Markdown
+                // 文件（Linear / GitHub 任务清单未完成项
+                // 按接收方导出归档的键盘思路）：派给这
+                // 一支、验收没勾完的卡清单要存档或发给
+                // 别人时 ⌃⌘⇧X 直接弹保存面板导走，不
+                // 用先开待处理总览按接收分支筛完再只看
+                // 验收未完成导出；菜单里写清几张，这一
+                // 支没有这样的卡时禁用。⌃⌘X 是复制清
+                // 单，多按一个 ⇧ 是导出成文件。
+                Button(store.currentRoleUncheckedAcceptanceCount > 0
+                       ? "导出当前分支验收未完成清单为 Markdown 文件（\(store.currentRoleUncheckedAcceptanceCount) 张）…"
+                       : "导出当前分支验收未完成清单为 Markdown 文件…") { exportCurrentRoleUncheckedAcceptance() }
+                .keyboardShortcut("x", modifiers: [.command, .control, .shift])
+                .disabled(store.currentRoleUncheckedAcceptanceMarkdown == nil)
                 // 复制全部收藏清单（Slack Saved Items 导出
                 // 的键盘思路）：星标攒的是要点，整份贴进复
                 // 盘时 ⌘⇧; 直接进剪贴板，不用先开收藏一览
@@ -553,6 +616,21 @@ struct DevRelayApp: App {
                 }
                     .keyboardShortcut("i", modifiers: [.command, .control, .shift])
                     .disabled(store.currentProjectNextOverdueCardTarget == nil)
+                // 审下一张验收未完成卡（Linear / GitHub
+                // 任务清单未完成项巡视的思路）：验收还
+                // 没勾完的卡散在几个项目里时，⌃⌘Z 直
+                // 接打开放最久的一张，审完关掉再按接着
+                // 审下一张，不用先开待处理总览只看验收
+                // 未完成再点；菜单里写清几张，没有时禁
+                // 用。⌃⌘I 只审超期的，这个键只审验收
+                // 没勾完的。
+                Button(store.uncheckedAcceptanceTotal > 0
+                       ? "审下一张验收未完成卡（\(store.uncheckedAcceptanceTotal) 张）"
+                       : "审下一张验收未完成卡") {
+                    store.reviewNextUncheckedAcceptanceCard()
+                }
+                    .keyboardShortcut("z", modifiers: [.command, .control])
+                    .disabled(store.nextUncheckedAcceptanceCardTarget == nil)
                 Button("收藏一览…") { store.showStarredOverview = true }
                     .keyboardShortcut("s", modifiers: [.command, .shift])
                 // 跳到下一个未读分支（Slack 跳到下一个未读频道的思路）：
@@ -2063,6 +2141,28 @@ struct DevRelayApp: App {
     /// 目的验收未完成卡都写，不带总览里的其它筛选。
     private func exportAllUncheckedAcceptance() {
         guard let text = store.allUncheckedAcceptanceMarkdown else { return }
+        exportMarkdown(text, base: "验收未完成清单")
+    }
+
+    /// 导出当前项目验收未完成清单为 Markdown 文件
+    /// （Linear / GitHub 任务清单未完成项按项目导出
+    /// 归档的键盘思路）：和 ⌃⌘G 复制的是同一份清
+    /// 单，只含当前项目一段、只留验收没勾完的卡；
+    /// 默认文件名带日期，本项目没有这样的卡时菜单
+    /// 项禁用，走不到这里。
+    private func exportCurrentProjectUncheckedAcceptance() {
+        guard let text = store.currentProjectUncheckedAcceptanceMarkdown else { return }
+        exportMarkdown(text, base: "验收未完成清单")
+    }
+
+    /// 导出当前分支验收未完成清单为 Markdown 文件
+    /// （Linear / GitHub 任务清单未完成项按接收方导
+    /// 出归档的键盘思路）：和 ⌃⌘X 复制的是同一份
+    /// 清单，只留派给这一支且验收没勾完的卡；默认
+    /// 文件名带日期，这一支没有这样的卡时菜单项禁
+    /// 用，走不到这里。
+    private func exportCurrentRoleUncheckedAcceptance() {
+        guard let text = store.currentRoleUncheckedAcceptanceMarkdown else { return }
         exportMarkdown(text, base: "验收未完成清单")
     }
 
