@@ -59,3 +59,21 @@ enum PendingOverview {
         }
     }
 }
+
+/// 待处理总览“只看超期”偏好（Linear 收件箱视图状态的思路）：第四十二轮
+/// 加了开关、第四十四轮交接面板筛选也记住了，唯独总览这个开关每次打开
+/// 都回全看；天天先审超期卡的人每回都要重新点。记进 UserDefaults，
+/// 和全局搜索、交接面板偏好同一条线；没存过或存的值读不懂时回全看。
+enum PendingOverviewPreference {
+    static let defaultsKey = "DevRelay.pendingOverviewOverdueOnly"
+
+    static func decode(_ raw: String?) -> Bool { raw == "overdueOnly" }
+
+    static func load() -> Bool {
+        decode(UserDefaults.standard.string(forKey: defaultsKey))
+    }
+
+    static func save(_ overdueOnly: Bool) {
+        UserDefaults.standard.set(overdueOnly ? "overdueOnly" : "all", forKey: defaultsKey)
+    }
+}

@@ -682,9 +682,12 @@ private struct SessionPickerSheet: View {
 
     /// 筛出来的会话：空查询返回全部；筛完把选中的那一行清掉，免得
     /// 选中的会话不在列表里、“使用选中的会话”还亮着。按最后活动时间排，
-    /// 最近动过的在上面，拿不到时间的沉底。
+    /// 最近动过的在上面，拿不到时间的沉底；当前绑定的置顶，第一眼
+    /// 就确认现在绑的是哪个。
     private var filteredSessions: [SessionChoice] {
-        SessionChoiceFilter.sortedByRecency(SessionChoiceFilter.filter(sessions, query: searchText))
+        SessionChoiceFilter.boundFirst(
+            SessionChoiceFilter.sortedByRecency(SessionChoiceFilter.filter(sessions, query: searchText)),
+            boundID: role.sessionID)
     }
 
     var body: some View {
@@ -914,6 +917,9 @@ struct CardReviewSheet: View {
     // 复制整张卡后的“已复制”提示：和复制口令各记各的，免得两个按钮一起变。
     @State private var copiedCard = false
     @State private var cardCopyCount = 0
+    // 复制未完成验收项后的“已复制”提示：和复制口令同一口径，两秒后恢复。
+    @State private var copiedUnchecked = false
+    @State private var uncheckedCopyCount = 0
 
     private enum ReviewConfirmation {
         case cancel
@@ -1210,6 +1216,25 @@ struct CardReviewSheet: View {
                     Text("\(items.filter(\.checked).count)/\(items.count) 已完成")
                         .font(.system(size: 11, weight: .medium))
                         .foregroundStyle(RelayPalette.muted)
+                    // 复制未完成项：还有几项没过时贴回对话催改，不用逐行抄；
+                    // 全勾上了没东西可复制，不给入口。
+                    if items.contains(where: { !$0.checked }) {
+                        Button(copiedUnchecked ? "已复制" : "复制未完成") {
+                            copiedUnchecked = copyMessageText(
+                                AcceptanceChecklist.uncheckedText(items: items))
+                            if copiedUnchecked { uncheckedCopyCount += 1 }
+                        }
+                        .buttonStyle(.borderless)
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(copiedUnchecked ? RelayPalette.sent : RelayPalette.accent)
+                        .help("把没勾选的验收项复制成清单")
+                        .accessibilityLabel(copiedUnchecked ? "已复制未完成验收项" : "复制未完成验收项")
+                        .task(id: uncheckedCopyCount) {
+                            guard copiedUnchecked, (try? await Task.sleep(for: .seconds(2))) != nil,
+                                  !Task.isCancelled else { return }
+                            copiedUnchecked = false
+                        }
+                    }
                     // 全选 / 全不选（Linear / GitHub 的清单全选思路）：验收项一多，
                     // 交付明显通过时一项一项点太费事；全勾上了点一下全取消。
                     Button(AcceptanceChecklist.allChecked(Set(card.checkedAcceptance), count: items.count)
@@ -1478,6 +1503,17 @@ struct TemplatesSheet: View {
                                 TextField("模板标题", text: $template.title)
                                     .relayInput()
                                     .accessibilityLabel("模板标题")
+                                // 复制一条：和旧模板只差几个字时，复制完改几个字就行。
+                                Button {
+                                    templates = PromptTemplates.duplicated(
+                                        $template.wrappedValue, in: templates)
+                                } label: {
+                                    Label("复制模板", systemImage: "doc.on.doc").labelStyle(.iconOnly)
+                                }
+                                .buttonStyle(.plain)
+                                .foregroundStyle(RelayPalette.muted)
+                                .help("复制这条模板")
+                                .accessibilityLabel("复制这条模板")
                                 Button { templates.removeAll { $0.id == $template.wrappedValue.id } } label: {
                                     Label("删除模板", systemImage: "trash").labelStyle(.iconOnly)
                                 }
@@ -2134,25 +2170,41 @@ struct GlobalSearchSheet: View {
                                 .foregroundStyle(RelayPalette.muted)
                             }
                             ForEach(recents, id: \.self) { term in
-                                Button { query = term } label: {
-                                    HStack(spacing: 6) {
-                                        Image(systemName: "magnifyingglass")
-                                            .font(.system(size: 11, weight: .medium))
-                                            .foregroundStyle(RelayPalette.muted)
-                                            .accessibilityHidden(true)
-                                        Text(term)
-                                            .font(.system(size: 12))
-                                            .foregroundStyle(RelayPalette.ink)
-                                            .lineLimit(1)
-                                        Spacer()
+                                HStack(spacing: 6) {
+                                    Button { query = term } label: {
+                                        HStack(spacing: 6) {
+                                            Image(systemName: "magnifyingglass")
+                                                .font(.system(size: 11, weight: .medium))
+                                                .foregroundStyle(RelayPalette.muted)
+                                                .accessibilityHidden(true)
+                                            Text(term)
+                                                .font(.system(size: 12))
+                                                .foregroundStyle(RelayPalette.ink)
+                                                .lineLimit(1)
+                                            Spacer()
+                                        }
+                                        .contentShape(Rectangle())
                                     }
-                                    .padding(.horizontal, 12)
-                                    .padding(.vertical, 7)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                    .background(RelayPalette.paper.opacity(0.75), in: RoundedRectangle(cornerRadius: 10))
+                                    .buttonStyle(.plain)
+                                    .accessibilityLabel("搜索\(term)")
+                                    // 单条删除：敲错的词只删这一条，不用全清把好词一起删掉。
+                                    Button {
+                                        recents = RecentSearches.removing(term, from: recents)
+                                        RecentSearches.save(recents)
+                                    } label: {
+                                        Label("删除这条最近搜索", systemImage: "xmark")
+                                            .labelStyle(.iconOnly)
+                                            .font(.system(size: 10, weight: .medium))
+                                    }
+                                    .buttonStyle(.plain)
+                                    .foregroundStyle(RelayPalette.muted)
+                                    .help("删除这条最近搜索")
+                                    .accessibilityLabel("删除最近搜索\(term)")
                                 }
-                                .buttonStyle(.plain)
-                                .accessibilityLabel("搜索\(term)")
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 7)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .background(RelayPalette.paper.opacity(0.75), in: RoundedRectangle(cornerRadius: 10))
                             }
                         }
                     }
@@ -2558,8 +2610,9 @@ struct PendingOverviewSheet: View {
     let store: RelayStore
     @Environment(\.dismiss) private var dismiss
     // 只看超期：总览里几十张待确认卡时，先把放超过一天的挑出来审，
-    // 和交接面板的“只看超期”药丸同一条线；默认全看，和以前一样。
-    @State private var overdueOnly = false
+    // 和交接面板的“只看超期”药丸同一条线；开关记下来，下次打开
+    // 接着上次的口径，不用每回重新点。
+    @State private var overdueOnly = PendingOverviewPreference.load()
 
     private var groups: [PendingOverview.Group] {
         PendingOverview.groups(projects: store.data.projects, overdueOnly: overdueOnly)
@@ -2585,6 +2638,9 @@ struct PendingOverviewSheet: View {
                         .toggleStyle(.switch)
                         .help("只列放超过一天的待确认卡")
                         .accessibilityLabel("只看超期")
+                        .onChange(of: overdueOnly) { _, value in
+                            PendingOverviewPreference.save(value)
+                        }
                 }
                 if groups.isEmpty {
                     VStack(spacing: 7) {

@@ -68,4 +68,14 @@ enum AcceptanceChecklist {
         guard !items.isEmpty else { return 0 }
         return Double(items.filter(\.checked).count) / Double(items.count)
     }
+
+    /// 未完成项的清单文本（Linear / GitHub 把未完成项带走的思路）：
+    /// 审卡发现还有几项没过，想贴回对话或文档里催改，以前只能逐行抄；
+    /// 只列没勾的，每行“- ”开头，贴出去就是一份现成的清单；
+    /// 全勾上了返回空，界面上不给入口。
+    static func uncheckedText(items: [AcceptanceChecklistItem]) -> String {
+        items.filter { !$0.checked }
+            .map { "- \($0.text)" }
+            .joined(separator: "\n")
+    }
 }
