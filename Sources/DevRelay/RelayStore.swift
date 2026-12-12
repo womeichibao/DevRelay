@@ -3214,6 +3214,116 @@ final class RelayStore {
         return true
     }
 
+    /// 下一个已归档分支（Slack / Linear 归档巡视
+    /// 的思路）：「前往」菜单的禁用状态也看它，
+    /// 没有别的分支已归档时菜单项是灰的。
+    var nextArchivedRoleTarget: (projectID: UUID, roleID: UUID)? {
+        ArchivedJump.nextArchived(projects: data.projects,
+                                  currentProjectID: selectedProjectID,
+                                  currentRoleID: selectedRoleID)
+    }
+
+    /// 跳到下一个已归档分支（⌃⌥⌘O）：做完收起
+    /// 来的分支散在几个项目里，挨个落过去巡视，
+    /// 看完决定恢复还是删掉，不用 ⌘K 只看已归档
+    /// 再敲字选；跨项目先切项目、再切分支，和跳
+    /// 未读同一条路；没有时什么都不做、返回
+    /// false。
+    @discardableResult
+    func jumpToNextArchivedRole() -> Bool {
+        guard let target = nextArchivedRoleTarget else { return false }
+        select(projectID: target.projectID, roleID: target.roleID)
+        return true
+    }
+
+    /// 上一个已归档分支：「前往」菜单的禁用状态
+    /// 也看它，没有别的分支已归档时菜单项是灰
+    /// 的。
+    var previousArchivedRoleTarget: (projectID: UUID, roleID: UUID)? {
+        ArchivedJump.previousArchived(projects: data.projects,
+                                      currentProjectID: selectedProjectID,
+                                      currentRoleID: selectedRoleID)
+    }
+
+    /// 跳到上一个已归档分支（⌃⌥⌘⇧O）：⌃⌥⌘O
+    /// 跳过头了直接退回去，不用绕一整圈；没有时
+    /// 什么都不做、返回 false。
+    @discardableResult
+    func jumpToPreviousArchivedRole() -> Bool {
+        guard let target = previousArchivedRoleTarget else { return false }
+        select(projectID: target.projectID, roleID: target.roleID)
+        return true
+    }
+
+    /// 下一个有分支备注的分支（Linear / Notion 分
+    /// 支说明巡视的思路）：「前往」菜单的禁用状
+    /// 态也看它，没有别的分支写了备注时菜单项是
+    /// 灰的。
+    var nextBranchNoteRoleTarget: (projectID: UUID, roleID: UUID)? {
+        BranchNoteJump.nextBranchNote(projects: data.projects,
+                                      currentProjectID: selectedProjectID,
+                                      currentRoleID: selectedRoleID)
+    }
+
+    /// 跳到下一个有分支备注的分支（⌃⌥⌘R）：备
+    /// 注写了「这支负责什么」，挨个落到各项目写
+    /// 了备注的分支上巡视，顺手把过时的备注改
+    /// 掉，不用 ⌘K 按备注过滤再敲字选；跨项目先
+    /// 切项目、再切分支，和跳未读同一条路；没有
+    /// 时什么都不做、返回 false。⌃⌥⌘J 是下一个
+    /// 有备注待确认卡的分支，这个键只跳分支本身
+    /// 写了备注的。
+    @discardableResult
+    func jumpToNextBranchNoteRole() -> Bool {
+        guard let target = nextBranchNoteRoleTarget else { return false }
+        select(projectID: target.projectID, roleID: target.roleID)
+        return true
+    }
+
+    /// 上一个有分支备注的分支：「前往」菜单的禁
+    /// 用状态也看它，没有别的分支写了备注时菜单
+    /// 项是灰的。
+    var previousBranchNoteRoleTarget: (projectID: UUID, roleID: UUID)? {
+        BranchNoteJump.previousBranchNote(projects: data.projects,
+                                          currentProjectID: selectedProjectID,
+                                          currentRoleID: selectedRoleID)
+    }
+
+    /// 跳到上一个有分支备注的分支（⌃⌥⌘⇧R）：
+    /// ⌃⌥⌘R 跳过头了直接退回去，不用绕一整圈；
+    /// 没有时什么都不做、返回 false。
+    @discardableResult
+    func jumpToPreviousBranchNoteRole() -> Bool {
+        guard let target = previousBranchNoteRoleTarget else { return false }
+        select(projectID: target.projectID, roleID: target.roleID)
+        return true
+    }
+
+    /// 下一个有已中止消息的分支（GitHub Actions
+    /// 失败运行巡视的思路）：「前往」菜单的禁用
+    /// 状态也看它，没有别的分支有已中止消息时菜
+    /// 单项是灰的。
+    var nextCancelledRoleTarget: (projectID: UUID, roleID: UUID)? {
+        CancelledJump.nextCancelled(projects: data.projects,
+                                    currentProjectID: selectedProjectID,
+                                    currentRoleID: selectedRoleID)
+    }
+
+    /// 跳到下一个有已中止消息的分支（⌃⌥⌘S）：
+    /// 中止过的轮次多半还欠一个交代，挨个落到各
+    /// 项目有已中止消息的分支上巡视，决定重新生
+    /// 成还是就这么算了，不用全局搜索只看已中止
+    /// 逐条点；跨项目先切项目、再切分支，和跳未
+    /// 读同一条路；没有时什么都不做、返回
+    /// false。⌘⇧= 是下一条已中止消息，这个键跳
+    /// 的是分支。
+    @discardableResult
+    func jumpToNextCancelledRole() -> Bool {
+        guard let target = nextCancelledRoleTarget else { return false }
+        select(projectID: target.projectID, roleID: target.roleID)
+        return true
+    }
+
     /// 正在看的分支新消息算已读：轮次里追加消息时，如果该分支正被看着，
     /// 已读数跟到当前消息数，免得切走再回来时把刚看过的消息算成未读。
     private func markReadIfSelected(_ roleID: UUID, in project: inout RelayProject) {

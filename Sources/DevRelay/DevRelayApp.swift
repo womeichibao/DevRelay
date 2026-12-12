@@ -1076,6 +1076,50 @@ struct DevRelayApp: App {
                 Button("上一个置顶分支") { store.jumpToPreviousPinnedRole() }
                     .keyboardShortcut("m", modifiers: [.command, .control, .option, .shift])
                     .disabled(store.previousPinnedRoleTarget == nil)
+                // 下一个已归档分支（Slack / Linear 归
+                // 档巡视的思路）：做完收起来的分支散
+                // 在几个项目里时，⌃⌥⌘O 挨个落过去
+                // 巡视，看完决定恢复还是删掉，不用
+                // ⌘K 只看已归档再敲字选；没有别的分
+                // 支已归档时禁用。
+                Button("下一个已归档分支") { store.jumpToNextArchivedRole() }
+                    .keyboardShortcut("o", modifiers: [.command, .control, .option])
+                    .disabled(store.nextArchivedRoleTarget == nil)
+                // 上一个已归档分支：⌃⌥⌘O 跳过头了
+                // ⌃⌥⌘⇧O 直接退回去，不用绕一整圈；
+                // 没有别的分支已归档时同样禁用。
+                Button("上一个已归档分支") { store.jumpToPreviousArchivedRole() }
+                    .keyboardShortcut("o", modifiers: [.command, .control, .option, .shift])
+                    .disabled(store.previousArchivedRoleTarget == nil)
+                // 下一个有分支备注的分支（Linear /
+                // Notion 分支说明巡视的思路）：备注
+                // 写了「这支负责什么」，⌃⌥⌘R 挨个
+                // 落到各项目写了备注的分支上巡视，
+                // 不用 ⌘K 按备注过滤再敲字选；没有
+                // 别的分支写了备注时禁用。⌃⌥⌘J 是
+                // 下一个有备注待确认卡的分支，这个
+                // 键只跳分支本身写了备注的。
+                Button("下一个有分支备注的分支") { store.jumpToNextBranchNoteRole() }
+                    .keyboardShortcut("r", modifiers: [.command, .control, .option])
+                    .disabled(store.nextBranchNoteRoleTarget == nil)
+                // 上一个有分支备注的分支：⌃⌥⌘R 跳
+                // 过头了 ⌃⌥⌘⇧R 直接退回去，不用绕
+                // 一整圈；没有别的分支写了备注时同
+                // 样禁用。
+                Button("上一个有分支备注的分支") { store.jumpToPreviousBranchNoteRole() }
+                    .keyboardShortcut("r", modifiers: [.command, .control, .option, .shift])
+                    .disabled(store.previousBranchNoteRoleTarget == nil)
+                // 下一个有已中止消息的分支（GitHub
+                // Actions 失败运行巡视的思路）：中
+                // 止过的轮次多半还欠一个交代，
+                // ⌃⌥⌘S 挨个落到各项目有已中止消
+                // 息的分支上巡视，不用全局搜索只看
+                // 已中止逐条点；没有别的分支有已中
+                // 止消息时禁用。⌘⇧= 是下一条已中
+                // 止消息，这个键跳的是分支。
+                Button("下一个有已中止消息的分支") { store.jumpToNextCancelledRole() }
+                    .keyboardShortcut("s", modifiers: [.command, .control, .option])
+                    .disabled(store.nextCancelledRoleTarget == nil)
                 Divider()
                 // 后退 / 前进到看过的分支（浏览器 / VS Code 的思路）：
                 // 在几个项目、几个分支之间来回跳着看时 ⌘[ 直接退回
