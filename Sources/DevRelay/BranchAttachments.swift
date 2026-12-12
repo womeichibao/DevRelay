@@ -42,6 +42,18 @@ enum BranchAttachments {
         }
     }
 
+    /// 是否有筛选动过默认（Linear 清除筛选的思路，和待处理总览、
+    /// 全局搜索一键清除同一条线）：类型、发送者、排序、时间范围
+    /// 都记进偏好下次打开接着上次口径，找完文件想回到全看时
+    /// 一个一个点回去太绕；任一处不是默认就给“清除筛选”入口，
+    /// 点一下全回默认、偏好跟着存盘。文件名搜索有自己的清空
+    /// 按钮，不算在这里，清除筛选也不动它。纯函数，方便测试。
+    static func hasActiveFilter(kind: Kind = .all, sender: Sender = .all,
+                                sort: Sort = .messageOrder,
+                                range: GlobalSearch.TimeRange = .all) -> Bool {
+        kind != .all || sender != .all || sort != .messageOrder || range != .all
+    }
+
     /// 按类型筛附件：图片是 isImage 的，其余是文件；全部不限制。
     static func filter(entries: [BranchAttachmentEntry], kind: Kind) -> [BranchAttachmentEntry] {
         switch kind {
