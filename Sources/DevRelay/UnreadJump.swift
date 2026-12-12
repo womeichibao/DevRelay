@@ -12,6 +12,15 @@ enum UnreadJump {
         return (messages[read].id, messages.count - read)
     }
 
+    /// 全部项目按项目顺序、项目内侧边栏顺序（置顶在前）摊平的
+    /// 没归档分支：下一个/上一个未读共用同一份顺序。
+    private static func ordered(projects: [RelayProject]) -> [(projectID: UUID, role: RelayRole)] {
+        projects.flatMap { project in
+            RoleOrdering.sorted(project.roles.filter { !$0.archived })
+                .map { (projectID: project.id, role: $0) }
+        }
+    }
+
     /// 下一个有未读的分支（Slack 跳到下一个未读频道的思路）：未读角标
     /// 散在几个项目、几个分支上时，一个一个点过去太绕；按项目顺序、
     /// 项目内侧边栏顺序（置顶在前）从当前分支往后找，找不到绕回开头。
@@ -19,16 +28,34 @@ enum UnreadJump {
     /// 分支本身不算（正在看的分支标了未读也不原地打转）。没有时 nil。
     static func nextUnread(projects: [RelayProject], currentProjectID: UUID?,
                            currentRoleID: UUID?) -> (projectID: UUID, roleID: UUID)? {
-        let ordered: [(projectID: UUID, role: RelayRole)] = projects.flatMap { project in
-            RoleOrdering.sorted(project.roles.filter { !$0.archived })
-                .map { (projectID: project.id, role: $0) }
-        }
+        let ordered = ordered(projects: projects)
         guard !ordered.isEmpty else { return nil }
         let start = ordered.firstIndex {
             $0.projectID == currentProjectID && $0.role.id == currentRoleID
         }.map { $0 + 1 } ?? 0
         for offset in 0..<ordered.count {
             let entry = ordered[(start + offset) % ordered.count]
+            if entry.projectID == currentProjectID && entry.role.id == currentRoleID { continue }
+            if entry.role.unreadCount > 0 {
+                return (projectID: entry.projectID, roleID: entry.role.id)
+            }
+        }
+        return nil
+    }
+
+    /// 上一个有未读的分支（Slack 上一个未读频道的思路）：⌘⇧U 清
+    /// 未读时跳过头了、或想先回头看刚跳过的那个，不用绕一整圈；
+    /// 顺序和下一个未读同一份，从当前分支往前找，找不到绕回末尾。
+    /// 已归档分支和当前分支本身同样不算。没有时 nil。
+    static func previousUnread(projects: [RelayProject], currentProjectID: UUID?,
+                               currentRoleID: UUID?) -> (projectID: UUID, roleID: UUID)? {
+        let ordered = ordered(projects: projects)
+        guard !ordered.isEmpty else { return nil }
+        let start = ordered.firstIndex {
+            $0.projectID == currentProjectID && $0.role.id == currentRoleID
+        }.map { $0 - 1 } ?? ordered.count - 1
+        for offset in 0..<ordered.count {
+            let entry = ordered[((start - offset) % ordered.count + ordered.count) % ordered.count]
             if entry.projectID == currentProjectID && entry.role.id == currentRoleID { continue }
             if entry.role.unreadCount > 0 {
                 return (projectID: entry.projectID, roleID: entry.role.id)
