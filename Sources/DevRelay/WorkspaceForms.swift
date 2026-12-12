@@ -2678,6 +2678,31 @@ struct GlobalSearchSheet: View {
                                 .buttonStyle(.plain)
                                 .id(GlobalSearch.NavigationItem.message(hit).id)
                                 .accessibilityLabel("跳到\(hit.roleName)的消息")
+                                // 右键直接处理（Linear 列表里直接处理的思路，和
+                                // 卡片行、附件行同一条线）：搜到一句话想带走或
+                                // 留个星标，不用先跳过去再找；收藏按消息所在
+                                // 的项目处理，搜到别的项目的消息也生效。复制的
+                                // 是显示口径的正文（剥掉角色前缀和交接块），
+                                // 和对话里复制同一份。
+                                .contextMenu {
+                                    Button("复制消息") {
+                                        let project = store.data.projects
+                                            .first { $0.id == hit.projectID }
+                                        let role = project?.role(hit.roleID)
+                                        let text = if let project, let role {
+                                            ConversationExport.displayText(
+                                                for: hit.message, from: role, in: project)
+                                        } else {
+                                            GlobalSearch.searchableText(hit.message)
+                                        }
+                                        _ = copyMessageText(text)
+                                    }
+                                    Button(hit.message.starred ? "取消收藏" : "收藏消息") {
+                                        store.toggleStarred(messageID: hit.message.id,
+                                                            for: hit.roleID,
+                                                            in: hit.projectID)
+                                    }
+                                }
                             }
                             // 附件命中：只记得文件名、不记得发在哪个分支时也不用
                             // 一个个附件一览翻；点一下跳到它所在的那条消息。
@@ -2985,9 +3010,31 @@ struct PendingOverviewSheet: View {
             }
             .padding(24)
         } actions: {
+            // 导出总览（Linear 收件箱导出 / GitHub 清单贴汇报的思路）：
+            // 审卡前把全部待确认清单发给别人或贴进周报，导的就是现在
+            // 筛出来的这几张，和屏幕上看到的一致；没有卡时不给入口。
+            Button("导出为 Markdown…") { exportOverview() }
+                .relayAction()
+                .disabled(groups.isEmpty)
+                .help("把现在列出来的待确认交接导出成 Markdown 文件")
             Button("关闭", role: .cancel) { dismiss() }
                 .relayAction(prominent: true)
                 .keyboardShortcut(.cancelAction)
+        }
+    }
+
+    private func exportOverview() {
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = ConversationExport.filename(
+            base: "待处理总览", fileExtension: "md")
+        panel.allowedContentTypes = [UTType(filenameExtension: "md") ?? .plainText]
+        panel.canCreateDirectories = true
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            try PendingOverview.markdown(groups: groups)
+                .write(to: url, atomically: true, encoding: .utf8)
+        } catch {
+            store.errorMessage = "导出失败：\(error.localizedDescription)"
         }
     }
 }
@@ -3145,9 +3192,31 @@ struct StarredOverviewSheet: View {
             }
             .padding(24)
         } actions: {
+            // 导出收藏（Slack Saved Items 导出 / Notion 把要点带走的思路）：
+            // 星标攒的是要点，整份贴进复盘或文档时不用一条一条跳过去抄；
+            // 导的就是现在筛出来的这几条，没有收藏时不给入口。
+            Button("导出为 Markdown…") { exportStarred() }
+                .relayAction()
+                .disabled(groups.isEmpty)
+                .help("把现在列出来的收藏导出成 Markdown 文件")
             Button("关闭", role: .cancel) { dismiss() }
                 .relayAction(prominent: true)
                 .keyboardShortcut(.cancelAction)
+        }
+    }
+
+    private func exportStarred() {
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = ConversationExport.filename(
+            base: "收藏一览", fileExtension: "md")
+        panel.allowedContentTypes = [UTType(filenameExtension: "md") ?? .plainText]
+        panel.canCreateDirectories = true
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            try StarredOverview.markdown(groups: groups, projects: store.data.projects)
+                .write(to: url, atomically: true, encoding: .utf8)
+        } catch {
+            store.errorMessage = "导出失败：\(error.localizedDescription)"
         }
     }
 }
