@@ -153,6 +153,11 @@ struct WorkflowTests {
         try tests.duplicateCurrentRoleShortcut()
         try tests.archiveCurrentRoleShortcut()
         try tests.roleSettingsShortcut()
+        try tests.openProjectFinderShortcut()
+        try tests.moveCurrentProjectShortcut()
+        try tests.projectSettingsShortcut()
+        try tests.exportProjectShortcut()
+        try tests.copyProjectDirectoryShortcut()
         try tests.messageDaysJumpTargetsListDays()
         try tests.dayCollapseTogglesExceptToday()
         try tests.dayCollapseCollapseAllExcludesToday()
@@ -388,7 +393,7 @@ struct WorkflowTests {
         try tests.sidebarWidthClampsAndPersists()
         try tests.handoffPaneWidthClampsAndPersists()
         try tests.claudeSessionsCarryLastActive()
-        print("工作流、模型、项目设置、附件与 Markdown 818 项检查通过。")
+        print("工作流、模型、项目设置、附件与 Markdown 901 项检查通过。")
     }
 
     func routesApprovedTaskAndResult() async throws {
@@ -3715,6 +3720,114 @@ struct WorkflowTests {
         try check(store.showRoleSettingsRequest == 1)
         try check(KeyboardShortcuts.all.contains { $0.id == "role-settings" && $0.keys == "⌘⌥," })
         try check(KeyboardShortcuts.filter(query: "设置").contains { $0.id == "role-settings" })
+    }
+
+    func openProjectFinderShortcut() throws {
+        // ⌘⌥⇧O 在 Finder 中打开当前项目目录：没建项目时没有
+        // 可打开的、菜单项禁用；建好后给出的就是项目目录的
+        // URL。快捷键已登记，敲“Finder”能查到。
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = RelayStore(dataURL: directory.appending(path: "local.json")) { _, _, _, _, _ in
+            AgentReply(text: "好的。")
+        }
+        try check(store.currentProjectDirectoryURL == nil)
+        store.addProject(name: "示例", directory: directory.path)
+        try check(store.currentProjectDirectoryURL?.path == store.project?.directory)
+        try check(store.currentProjectDirectoryURL?.lastPathComponent == directory.lastPathComponent)
+        try check(KeyboardShortcuts.all.contains { $0.id == "open-project-finder" && $0.keys == "⌘⌥⇧O" })
+        try check(KeyboardShortcuts.filter(query: "Finder").contains { $0.id == "open-project-finder" })
+    }
+
+    func moveCurrentProjectShortcut() throws {
+        // ⌘⌥⇧↑ / ⌘⌥⇧↓ 当前项目上移 / 下移：没建项目时
+        // 两个方向都挪不动；当前项目在最后时只能上移，挪到
+        // 最前后再上移什么都不做，选中项目不变。两个项目用
+        // 不同目录，免得 addProject 选中已有项目不新建。
+        // 快捷键已登记，敲“上移”能查到。
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let first = directory.appending(path: "first")
+        let second = directory.appending(path: "second")
+        try FileManager.default.createDirectory(at: first, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: second, withIntermediateDirectories: true)
+        let store = RelayStore(dataURL: directory.appending(path: "local.json")) { _, _, _, _, _ in
+            AgentReply(text: "好的。")
+        }
+        try check(!store.canMoveCurrentProject(offset: -1))
+        try check(!store.canMoveCurrentProject(offset: 1))
+        try check(!store.moveCurrentProject(offset: -1))
+        store.addProject(name: "甲", directory: first.path)
+        store.addProject(name: "乙", directory: second.path)
+        try check(store.data.projects.map(\.name) == ["甲", "乙"])
+        try check(store.canMoveCurrentProject(offset: -1))
+        try check(!store.canMoveCurrentProject(offset: 1))
+        try check(!store.moveCurrentProject(offset: 1))
+        try check(store.data.projects.map(\.name) == ["甲", "乙"])
+        try check(store.moveCurrentProject(offset: -1))
+        try check(store.data.projects.map(\.name) == ["乙", "甲"])
+        try check(store.project?.name == "乙")
+        try check(!store.canMoveCurrentProject(offset: -1))
+        try check(store.canMoveCurrentProject(offset: 1))
+        try check(KeyboardShortcuts.all.contains { $0.id == "move-project-up" && $0.keys == "⌘⌥⇧↑" })
+        try check(KeyboardShortcuts.all.contains { $0.id == "move-project-down" && $0.keys == "⌘⌥⇧↓" })
+        try check(KeyboardShortcuts.filter(query: "上移").contains { $0.id == "move-project-up" })
+    }
+
+    func projectSettingsShortcut() throws {
+        // ⌘⌥⇧, 打开当前项目设置：没建项目时没有可打开的、
+        // 菜单项禁用；建好后请求一次计数加一，工作台看到就
+        // 弹当前项目的设置表单。快捷键已登记，敲“项目设置”
+        // 能查到。
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = RelayStore(dataURL: directory.appending(path: "local.json")) { _, _, _, _, _ in
+            AgentReply(text: "好的。")
+        }
+        try check(!store.requestProjectSettings())
+        try check(store.showProjectSettingsRequest == 0)
+        store.addProject(name: "示例", directory: directory.path)
+        try check(store.requestProjectSettings())
+        try check(store.showProjectSettingsRequest == 1)
+        try check(KeyboardShortcuts.all.contains { $0.id == "project-settings" && $0.keys == "⌘⌥⇧," })
+        try check(KeyboardShortcuts.filter(query: "项目设置").contains { $0.id == "project-settings" })
+    }
+
+    func exportProjectShortcut() throws {
+        // ⌘⌥⇧X 导出整个项目为 Markdown：没建项目时没有可
+        // 导出的、菜单项禁用；建好后请求一次计数加一，工作
+        // 台看到就弹现成的导出保存面板。快捷键已登记，敲
+        // “导出整个项目”能查到。
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = RelayStore(dataURL: directory.appending(path: "local.json")) { _, _, _, _, _ in
+            AgentReply(text: "好的。")
+        }
+        try check(!store.requestExportProject())
+        try check(store.exportProjectRequest == 0)
+        store.addProject(name: "示例", directory: directory.path)
+        try check(store.requestExportProject())
+        try check(store.exportProjectRequest == 1)
+        try check(KeyboardShortcuts.all.contains { $0.id == "export-project" && $0.keys == "⌘⌥⇧X" })
+        try check(KeyboardShortcuts.filter(query: "导出整个项目").contains { $0.id == "export-project" })
+    }
+
+    func copyProjectDirectoryShortcut() throws {
+        // ⌘⌥⇧P 复制当前项目工作目录路径：没建项目时没有
+        // 可复制的、菜单项禁用；建好后给出的就是存下来的
+        // 项目目录，和 Finder 打开同一口径。快捷键已登记，
+        // 敲“工作目录”能查到。
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = RelayStore(dataURL: directory.appending(path: "local.json")) { _, _, _, _, _ in
+            AgentReply(text: "好的。")
+        }
+        try check(store.currentProjectDirectoryPath == nil)
+        store.addProject(name: "示例", directory: directory.path)
+        try check(store.currentProjectDirectoryPath == store.project?.directory)
+        try check(store.currentProjectDirectoryPath?.hasSuffix(directory.lastPathComponent) == true)
+        try check(KeyboardShortcuts.all.contains { $0.id == "copy-project-directory" && $0.keys == "⌘⌥⇧P" })
+        try check(KeyboardShortcuts.filter(query: "工作目录").contains { $0.id == "copy-project-directory" })
     }
 
     func dayCollapseTogglesExceptToday() throws {

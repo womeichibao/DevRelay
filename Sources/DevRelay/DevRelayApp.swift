@@ -29,6 +29,57 @@ struct DevRelayApp: App {
                 Button("新建项目…") { store.showNewProject = true }
                     .keyboardShortcut("n", modifiers: [.command, .shift])
                 Divider()
+                // 在 Finder 中打开当前项目目录（VS Code 在 Finder
+                // 中打开的键盘思路）：项目目录是每天都要打开的
+                // 地方，⌘⌥⇧O 直接打开，不用先开项目菜单再点；
+                // 没选项目时禁用。
+                Button("在 Finder 中打开当前项目目录") {
+                    if let url = store.currentProjectDirectoryURL {
+                        NSWorkspace.shared.open(url)
+                    }
+                }
+                .keyboardShortcut("o", modifiers: [.command, .option, .shift])
+                .disabled(store.currentProjectDirectoryURL == nil)
+                // 当前项目上移 / 下移（Linear / Slack 工作区排序
+                // 的键盘入口）：顺序决定菜单列法和 ⌘⌥←/→ 循环
+                // 走法，⌘⌥⇧↑ / ⌘⌥⇧↓ 直接挪当前项目，不用开
+                // 项目菜单点上移 / 下移；已经在最前 / 最后时
+                // 对应菜单项禁用。
+                Button("当前项目上移") { store.moveCurrentProject(offset: -1) }
+                    .keyboardShortcut(.upArrow, modifiers: [.command, .option, .shift])
+                    .disabled(!store.canMoveCurrentProject(offset: -1))
+                Button("当前项目下移") { store.moveCurrentProject(offset: 1) }
+                    .keyboardShortcut(.downArrow, modifiers: [.command, .option, .shift])
+                    .disabled(!store.canMoveCurrentProject(offset: 1))
+                // 打开当前项目设置（VS Code 打开工作区设置的
+                // 键盘思路）：改项目名、工作目录、备注时
+                // ⌘⌥⇧, 直接弹表单，不用开项目菜单找；没选
+                // 项目时禁用。⌘, 是模型设置、⌘⌥, 是当前分支
+                // 设置，再多按一个 ⇧ 是当前项目的。
+                Button("当前项目设置…") { store.requestProjectSettings() }
+                    .keyboardShortcut(",", modifiers: [.command, .option, .shift])
+                    .disabled(store.project == nil)
+                // 导出整个项目为 Markdown（Notion 导出整个
+                // 工作区的键盘入口）：全部支的对话存一个文件
+                // 归档时 ⌘⌥⇧X 直接弹保存面板，不用开项目
+                // 菜单找；没选项目时禁用。⌘⇧X 是导出当前
+                // 对话，多按一个 ⌥ 是整个项目。
+                Button("导出整个项目为 Markdown…") { store.requestExportProject() }
+                    .keyboardShortcut("x", modifiers: [.command, .option, .shift])
+                    .disabled(store.project == nil)
+                // 复制当前项目工作目录路径（VS Code 复制路径
+                // 的键盘思路）：路径贴进终端 cd、贴进任务卡
+                // 时 ⌘⌥⇧P 直接进剪贴板，不用开项目菜单点；
+                // 没选项目时禁用。菜单点完即关、没有已复制
+                // 反馈，和复制项目名同一口径。
+                Button("复制当前项目工作目录路径") {
+                    if let path = store.currentProjectDirectoryPath {
+                        _ = copyMessageText(path)
+                    }
+                }
+                .keyboardShortcut("p", modifiers: [.command, .option, .shift])
+                .disabled(store.currentProjectDirectoryPath == nil)
+                Divider()
                 Button("导出数据备份…") { exportBackup() }
                 Button("从备份恢复…") { importBackup() }
             }

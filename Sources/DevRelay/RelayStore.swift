@@ -175,6 +175,57 @@ final class RelayStore {
         showRoleSettingsRequest += 1
         return true
     }
+    /// 当前项目工作目录的 URL（VS Code 在 Finder 中打开的键盘
+    /// 思路）：项目目录是每天都要打开的地方，⌘⌥⇧O 直接在
+    /// Finder 里打开，不用先开项目菜单再点；没选项目或目录
+    /// 为空时为 nil，菜单项跟着禁用。真正打开由界面层调
+    /// NSWorkspace，这里只给地址，方便测试。
+    var currentProjectDirectoryURL: URL? {
+        guard let directory = project?.directory.trimmed, !directory.isEmpty else { return nil }
+        return URL(fileURLWithPath: directory)
+    }
+    /// 打开当前项目设置的请求次数（只记内存）：由应用“文件”
+    /// 菜单的 ⌘⌥⇧, 控制，工作台看到次数变了就弹当前项目的
+    /// 设置表单，和项目菜单“项目设置…”同一张表单。
+    var showProjectSettingsRequest = 0
+
+    /// 请求打开当前项目设置（VS Code 打开工作区设置的键盘
+    /// 思路）：改项目名、工作目录、备注时 ⌘⌥⇧, 直接弹
+    /// 表单，不用开项目菜单找；没选项目时什么都不做、返回
+    /// false，菜单项跟着禁用。⌘, 是模型设置、⌘⌥, 是当前
+    /// 分支设置，再多按一个 ⇧ 是当前项目的。
+    @discardableResult
+    func requestProjectSettings() -> Bool {
+        guard project != nil else { return false }
+        showProjectSettingsRequest += 1
+        return true
+    }
+    /// 导出整个项目为 Markdown 的请求次数（只记内存）：由
+    /// 应用“文件”菜单的 ⌘⌥⇧X 控制，工作台看到次数变了就
+    /// 走现成的导出保存面板，和项目菜单“导出整个项目为
+    /// Markdown…”同一份内容。
+    var exportProjectRequest = 0
+
+    /// 请求导出整个项目（Notion 导出整个工作区的键盘入口）：
+    /// 全部支的对话存一个 Markdown 文件归档时 ⌘⌥⇧X 直接
+    /// 弹保存面板，不用开项目菜单找；没选项目时什么都不
+    /// 做、返回 false，菜单项跟着禁用。⌘⇧X 是导出当前
+    /// 对话，多按一个 ⌥ 是整个项目。
+    @discardableResult
+    func requestExportProject() -> Bool {
+        guard project != nil else { return false }
+        exportProjectRequest += 1
+        return true
+    }
+    /// 当前项目工作目录的路径文本（VS Code 复制路径的键盘
+    /// 思路）：把目录路径贴进终端 cd、贴进任务卡时
+    /// ⌘⌥⇧P 直接进剪贴板，不用开项目菜单点“复制工作
+    /// 目录路径”；没选项目或目录为空时为 nil，菜单项
+    /// 跟着禁用。和 Finder 打开同一口径，复制的就是存
+    /// 下来的目录。
+    var currentProjectDirectoryPath: String? {
+        currentProjectDirectoryURL?.path
+    }
     /// 全局搜索跳过去的那条消息：ConversationView 看到它就滚到那条消息，
     /// 滚完自己清掉；分支切换时先选分支再设它，免得旧对话里找不到。
     var jumpToMessageID: UUID? = nil
@@ -976,12 +1027,32 @@ final class RelayStore {
     /// 项目上移 / 下移一位（Linear / Slack 工作区排序的思路）：项目顺序
     /// 决定项目菜单的列法和 ⌘⌥←/→ 循环切换的走法，天天用的项目挪到
     /// 前面去，不用每次在菜单里翻、循环切时绕一圈。挪不动时不写盘。
-    func moveProject(_ id: UUID, offset: Int) {
+    @discardableResult
+    func moveProject(_ id: UUID, offset: Int) -> Bool {
         let reordered = ProjectOrdering.moved(projects: data.projects, id: id, offset: offset)
-        guard reordered.map(\.id) != data.projects.map(\.id) else { return }
+        guard reordered.map(\.id) != data.projects.map(\.id) else { return false }
         var next = data
         next.projects = reordered
-        _ = apply(next)
+        return apply(next)
+    }
+
+    /// 当前项目能不能上移 / 下移一位：「文件」菜单的禁用状态
+    /// 看它——已经在最前 / 最后、或没选项目时菜单项是灰的，
+    /// 和项目菜单里上移 / 下移的禁用口径一致。
+    func canMoveCurrentProject(offset: Int) -> Bool {
+        guard let id = selectedProjectID,
+              let index = data.projects.firstIndex(where: { $0.id == id }) else { return false }
+        return data.projects.indices.contains(index + offset)
+    }
+
+    /// 当前项目上移 / 下移一位（Linear / Slack 工作区排序的
+    /// 键盘入口）：项目顺序决定菜单列法和 ⌘⌥←/→ 循环走法，
+    /// ⌘⌥⇧↑ / ⌘⌥⇧↓ 直接挪，不用开项目菜单点上移 / 下移；
+    /// 挪不动时什么都不做、返回 false。
+    @discardableResult
+    func moveCurrentProject(offset: Int) -> Bool {
+        guard canMoveCurrentProject(offset: offset), let id = selectedProjectID else { return false }
+        return moveProject(id, offset: offset)
     }
 
     /// 删除一个项目（Linear 的删除项目思路）：项目里任何分支正在执行都不能删；
