@@ -1013,6 +1013,24 @@ final class RelayStore {
     var currentProjectOverviewText: String? {
         project.map { ProjectOverview.summary(for: $0) }
     }
+
+    /// 全部项目的概览文本（Linear / GitHub 统计行的
+    /// 键盘思路）：周报里要一口气写几个项目各几个分
+    /// 支、多少条消息、几张卡待确认时 ⌘⌥⇧3 直接进
+    /// 剪贴板，一行一个项目，不用逐个切项目抄概览；
+    /// 每行和项目设置同一份 ProjectOverview 文案，前
+    /// 面带项目名。一个项目都没有时为 nil，菜单项跟
+    /// 着禁用。⌘⇧Z 是当前项目，这个键是全部项目。
+    var allProjectsOverviewText: String? {
+        guard !data.projects.isEmpty else { return nil }
+        return data.projects
+            .map { "\($0.name)：\(ProjectOverview.summary(for: $0))" }
+            .joined(separator: "\n")
+    }
+
+    /// 项目总数：「文件」菜单里写出来，复制全部项目
+    /// 概览前知道会抄走几行。
+    var projectTotalCount: Int { data.projects.count }
     /// 当前分支输入框里的草稿（Slack 草稿汇总的键盘
     /// 思路）：写了一半的口令想贴到别的分支或文档里
     /// 接着写时 ⌘⌥⇧G 直接进剪贴板，不用先点进输入框
@@ -2000,6 +2018,46 @@ final class RelayStore {
     @discardableResult
     func jumpToPreviousPendingRole() -> Bool {
         guard let target = previousPendingRoleTarget else { return false }
+        select(projectID: target.projectID, roleID: target.roleID)
+        return true
+    }
+
+    /// 下一个等待回传的分支（Linear 按状态巡视队列的
+    /// 思路）：「前往」菜单的禁用状态也看它，没有别
+    /// 的分支在等回传时菜单项是灰的。
+    var nextAwaitingRoleTarget: (projectID: UUID, roleID: UUID)? {
+        AwaitingJump.nextAwaiting(projects: data.projects,
+                                  currentProjectID: selectedProjectID,
+                                  currentRoleID: selectedRoleID)
+    }
+
+    /// 跳到下一个等待回传的分支（⌘⇧→）：派出去的任
+    /// 务还没回传时挨个落到派单分支上看等了多久、要
+    /// 不要催，不用在侧边栏翻“等待回传”标记；跨项目
+    /// 先切项目、再切分支，和跳未读同一条路；没有时
+    /// 什么都不做、返回 false。⌘⌥⇧→ 是下一个有待确
+    /// 认卡的分支，少按一个 ⌥ 是下一个等待回传的。
+    @discardableResult
+    func jumpToNextAwaitingRole() -> Bool {
+        guard let target = nextAwaitingRoleTarget else { return false }
+        select(projectID: target.projectID, roleID: target.roleID)
+        return true
+    }
+
+    /// 上一个等待回传的分支：「前往」菜单的禁用状态
+    /// 也看它，没有别的分支在等回传时菜单项是灰的。
+    var previousAwaitingRoleTarget: (projectID: UUID, roleID: UUID)? {
+        AwaitingJump.previousAwaiting(projects: data.projects,
+                                      currentProjectID: selectedProjectID,
+                                      currentRoleID: selectedRoleID)
+    }
+
+    /// 跳到上一个等待回传的分支（⌘⇧←）：⌘⇧→ 跳过
+    /// 头了直接退回去，不用绕一整圈；没有时什么都不
+    /// 做、返回 false。
+    @discardableResult
+    func jumpToPreviousAwaitingRole() -> Bool {
+        guard let target = previousAwaitingRoleTarget else { return false }
         select(projectID: target.projectID, roleID: target.roleID)
         return true
     }

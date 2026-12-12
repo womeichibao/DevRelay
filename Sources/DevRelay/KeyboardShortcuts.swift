@@ -163,6 +163,12 @@ enum KeyboardShortcuts {
         KeyboardShortcutItem(id: "export-all-pending", keys: "⌘⌥⇧0", action: "导出全部项目待确认清单为 Markdown 文件"),
         KeyboardShortcutItem(id: "copy-all-templates", keys: "⌘⌥⇧.", action: "复制全部口令模板清单"),
         KeyboardShortcutItem(id: "copy-shortcuts", keys: "⌘⌥⇧/", action: "复制快捷键一览"),
+        KeyboardShortcutItem(id: "next-awaiting-role", keys: "⌘⇧→", action: "跳到下一个等待回传的分支"),
+        KeyboardShortcutItem(id: "prev-awaiting-role", keys: "⌘⇧←", action: "跳到上一个等待回传的分支"),
+        KeyboardShortcutItem(id: "export-diagnostics", keys: "⌘⌥⇧1", action: "导出全部诊断日志为 Markdown 文件"),
+        KeyboardShortcutItem(id: "export-project-pending", keys: "⌘⌥⇧2", action: "导出本项目待确认清单为 Markdown 文件"),
+        KeyboardShortcutItem(id: "copy-all-projects-overview", keys: "⌘⌥⇧3", action: "复制全部项目概览"),
+        KeyboardShortcutItem(id: "export-role-attachments", keys: "⌘⌥⇧4", action: "导出当前分支附件清单为 Markdown 文件"),
     ]
 
     /// 按按键或动作筛（Raycast 命令面板的搜索思路）：快捷键攒到二十多条，
