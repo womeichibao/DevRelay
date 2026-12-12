@@ -201,6 +201,14 @@ struct DevRelayApp: App {
                 Button("前进到下一个看过的分支") { store.goForward() }
                     .keyboardShortcut("]", modifiers: .command)
                     .disabled(!store.canGoForward)
+                // 回到主业务分支（Slack 回到主频道的思路）：在
+                // 开发、测试之间看完一圈，⌘⌥0 直接回主业务
+                // 接着派单、审回传，不用翻侧边栏找那一行；
+                // 已经在主业务时禁用。⌘1–⌘9 是按序号切项目，
+                // ⌘⌥0 是回本项目的主业务。
+                Button("回到主业务分支") { store.goToBusinessRole() }
+                    .keyboardShortcut("0", modifiers: [.command, .option])
+                    .disabled(!store.canGoToBusiness)
                 Divider()
                 // 上下切分支（Slack 上下切频道的思路）：本项目分支
                 // 之间来回看时 ⌘⌥↑ / ⌘⌥↓ 按侧边栏顺序循环，不用
@@ -282,6 +290,14 @@ struct DevRelayApp: App {
                 Toggle("回车发送消息", isOn: Binding(
                     get: { store.enterSends },
                     set: { store.setEnterSends($0) }))
+                // 切换回车发送（Slack / Telegram 发送键设置的
+                // 键盘入口）：写长口令怕误发时 ⌘⌥↩ 切到
+                // ⌘+回车发送，写完再按切回来，不用开菜单
+                // 找开关；菜单里写当前是哪一档。
+                Button(store.enterSends
+                       ? "切换发送键（当前：回车发送）"
+                       : "切换发送键（当前：⌘+回车发送）") { store.toggleEnterSends() }
+                    .keyboardShortcut(.return, modifiers: [.command, .option])
                 Toggle("轮次完成时发系统通知", isOn: $turnNotificationsEnabled)
                     .onChange(of: turnNotificationsEnabled) { _, value in
                         TurnNotificationPreference.save(value)
@@ -384,6 +400,16 @@ struct DevRelayApp: App {
                 }
                 .keyboardShortcut("c", modifiers: [.command, .shift])
                 .disabled(store.lastAssistantReplyText == nil)
+                // 复制最后一条 AI 回复为纯文本（ChatGPT 复制为
+                // 纯文本的键盘入口）：回复要贴到不支持 Markdown
+                // 的地方时 ⌘⌥Y 直接去掉标记进剪贴板，不用滚到
+                // 那条回复上右键；还没有回复时禁用。⌘⇧C 是
+                // 复制 Markdown 原文，多按一个 ⌥ 是纯文本。
+                Button("复制最后一条 AI 回复为纯文本") {
+                    if let text = store.lastAssistantReplyPlainText { copyMessageText(text) }
+                }
+                .keyboardShortcut("y", modifiers: [.command, .option])
+                .disabled(store.lastAssistantReplyPlainText == nil)
                 // 复制最后一条自己发的口令（Telegram 复制自己消息
                 // 的键盘入口）：刚下的口令想原样贴到别的分支时
                 // ⌘⌥⇧C 直接进剪贴板，不用滚上去右键复制；还没
@@ -445,6 +471,14 @@ struct DevRelayApp: App {
                 // 导出菜单；没选分支时禁用。
                 Button("导出对话为 Markdown…") { store.exportConversationRequest += 1 }
                     .keyboardShortcut("x", modifiers: [.command, .shift])
+                    .disabled(store.selectedRoleID == nil)
+                // 导出当前对话为 PDF（Notion / ChatGPT 导出 PDF
+                // 的键盘入口）：整份对话要发给别人看或归档成
+                // 定版时 ⌘⌥⇧Y 直接弹保存面板，不用摸到对话头
+                // 的导出菜单再选格式；没选分支时禁用。⌘⇧X
+                // 是导出 Markdown，多按一个 ⌥ 是 PDF。
+                Button("导出对话为 PDF…") { store.requestExportConversationPDF() }
+                    .keyboardShortcut("y", modifiers: [.command, .option, .shift])
                     .disabled(store.selectedRoleID == nil)
                 // 保存最后一条 AI 回复为文件（ChatGPT / Notion 把
                 // 回复带走的键盘入口）：整段方案想留一份到项目
@@ -667,6 +701,13 @@ struct DevRelayApp: App {
                 }
                 Button("下一个模型") { store.cycleModel() }
                     .keyboardShortcut("m", modifiers: [.command, .option])
+                    .disabled(store.role == nil || store.role.map { store.isRunning($0.id) } == true)
+                // 上一个模型（Raycast 循环切换的反方向）：⌘⌥M
+                // 切过头、想回到刚才那个模型时 ⌘⌥- 直接退
+                // 回来，不用再绕一整圈；正在执行或没选分支
+                // 时禁用，和下一个模型同一口径。
+                Button("上一个模型") { store.cycleModelPrevious() }
+                    .keyboardShortcut("-", modifiers: [.command, .option])
                     .disabled(store.role == nil || store.role.map { store.isRunning($0.id) } == true)
                 // 模型设置 ⌘,（macOS 设置快捷键的惯例）：换模型、加接入
                 // 是高频操作，不用每次都点开“模型”菜单再找最后一项。
