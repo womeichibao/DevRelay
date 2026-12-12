@@ -128,6 +128,11 @@ struct WorkflowTests {
         try tests.recentRolesRemoveSingleEntry()
         try tests.messageDaysGroupsByDayAndLabels()
         try tests.messageDaysFullLabelAlwaysWritesYear()
+        try tests.messageJumpNextStarredCycles()
+        try tests.messageJumpNextOwnSkipsHandoff()
+        try tests.messageJumpNextHandoffOnlyCards()
+        try tests.templatesShortcutRegistered()
+        try tests.panelShortcutsRegistered()
         try tests.messageDaysJumpTargetsListDays()
         try tests.dayCollapseTogglesExceptToday()
         try tests.dayCollapseCollapseAllExcludesToday()
@@ -362,7 +367,7 @@ struct WorkflowTests {
         try tests.sidebarWidthClampsAndPersists()
         try tests.handoffPaneWidthClampsAndPersists()
         try tests.claudeSessionsCarryLastActive()
-        print("工作流、模型、项目设置、附件与 Markdown 705 项检查通过。")
+        print("工作流、模型、项目设置、附件与 Markdown 724 项检查通过。")
     }
 
     func routesApprovedTaskAndResult() async throws {
@@ -3185,6 +3190,70 @@ struct WorkflowTests {
         try check(MessageDays.fullLabel(for: today) == "2026年12月11日")
         try check(MessageDays.fullLabel(for: yesterday) == "2026年12月10日")
         try check(MessageDays.fullLabel(for: lastYear) == "2025年1月2日")
+    }
+
+    func messageJumpNextStarredCycles() throws {
+        // 下一条收藏：还没跳过从第一条算起，之后一条一条往后，
+        // 最后一条之后绕回第一条；上次那条不在这个对话里也从
+        // 第一条算起；一条收藏都没有时没有落点。快捷键已登记。
+        let messages = [
+            RelayMessage(isUser: true, text: "口令一"),
+            RelayMessage(isUser: false, text: "好回复一", starred: true),
+            RelayMessage(isUser: true, text: "口令二"),
+            RelayMessage(isUser: false, text: "好回复二", starred: true),
+        ]
+        try check(MessageJump.next(in: messages, after: nil, where: \.starred) == messages[1].id)
+        try check(MessageJump.next(in: messages, after: messages[1].id, where: \.starred) == messages[3].id)
+        try check(MessageJump.next(in: messages, after: messages[3].id, where: \.starred) == messages[1].id)
+        try check(MessageJump.next(in: messages, after: UUID(), where: \.starred) == messages[1].id)
+        try check(MessageJump.next(in: [messages[0]], after: nil, where: \.starred) == nil)
+        try check(KeyboardShortcuts.all.contains { $0.id == "next-starred" && $0.keys == "⌘⇧J" })
+    }
+
+    func messageJumpNextOwnSkipsHandoff() throws {
+        // 下一条自己发的口令：只认自己发的普通消息，交接消息和
+        // AI 回复都跳过；最后一条之后绕回第一条。快捷键已登记。
+        let messages = [
+            RelayMessage(isUser: true, text: "口令一"),
+            RelayMessage(isUser: false, text: "回复一"),
+            RelayMessage(isUser: true, text: "交接", handoffCardIDs: [UUID()]),
+            RelayMessage(isUser: true, text: "口令二"),
+        ]
+        let own: (RelayMessage) -> Bool = { $0.isUser && $0.handoffCardIDs == nil }
+        try check(MessageJump.next(in: messages, after: nil, where: own) == messages[0].id)
+        try check(MessageJump.next(in: messages, after: messages[0].id, where: own) == messages[3].id)
+        try check(MessageJump.next(in: messages, after: messages[3].id, where: own) == messages[0].id)
+        try check(KeyboardShortcuts.all.contains { $0.id == "next-own" && $0.keys == "⌘⇧M" })
+    }
+
+    func messageJumpNextHandoffOnlyCards() throws {
+        // 下一条交接消息：只认带交接卡的消息，普通口令和 AI 回复
+        // 都跳过；最后一条之后绕回第一条。快捷键已登记。
+        let messages = [
+            RelayMessage(isUser: true, text: "口令一"),
+            RelayMessage(isUser: false, text: "交接一", handoffCardIDs: [UUID()]),
+            RelayMessage(isUser: false, text: "回复一"),
+            RelayMessage(isUser: true, text: "交接二", handoffCardIDs: [UUID(), UUID()]),
+        ]
+        let handoff: (RelayMessage) -> Bool = { $0.handoffCardIDs != nil }
+        try check(MessageJump.next(in: messages, after: nil, where: handoff) == messages[1].id)
+        try check(MessageJump.next(in: messages, after: messages[1].id, where: handoff) == messages[3].id)
+        try check(MessageJump.next(in: messages, after: messages[3].id, where: handoff) == messages[1].id)
+        try check(KeyboardShortcuts.all.contains { $0.id == "next-handoff" && $0.keys == "⌘⇧H" })
+    }
+
+    func templatesShortcutRegistered() throws {
+        // 管理口令模板的快捷键登记在一览表里，敲“模板”能查到。
+        try check(KeyboardShortcuts.all.contains { $0.id == "templates" && $0.keys == "⌘⇧L" })
+        try check(KeyboardShortcuts.filter(query: "模板").contains { $0.id == "templates" })
+    }
+
+    func panelShortcutsRegistered() throws {
+        // 模型设置、快捷键一览、诊断日志的快捷键都登记在一览表里，
+        // 按动作名能查到各自的键。
+        try check(KeyboardShortcuts.all.contains { $0.id == "model-settings" && $0.keys == "⌘," })
+        try check(KeyboardShortcuts.all.contains { $0.id == "shortcuts" && $0.keys == "⌘/" })
+        try check(KeyboardShortcuts.all.contains { $0.id == "diagnostics" && $0.keys == "⌘⇧D" })
     }
 
     func dayCollapseTogglesExceptToday() throws {

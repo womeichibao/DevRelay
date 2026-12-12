@@ -12,7 +12,7 @@ swiftc -swift-version 6 -parse-as-library \
   Sources/DevRelay/LaunchSupport.swift Sources/DevRelay/RelayStore.swift \
   Sources/DevRelay/ConversationMerge.swift Sources/DevRelay/ConversationScroll.swift \
   Sources/DevRelay/ConversationSearch.swift Sources/DevRelay/SlashCommands.swift \
-  Sources/DevRelay/SentPromptHistory.swift \
+  Sources/DevRelay/SentPromptHistory.swift Sources/DevRelay/MessageJump.swift \
   Sources/DevRelay/CardFilter.swift Sources/DevRelay/ConversationExport.swift Sources/DevRelay/QuickSwitch.swift \
   Sources/DevRelay/RoleOrdering.swift Sources/DevRelay/MessageQuote.swift Sources/DevRelay/CardExport.swift \
   Sources/DevRelay/CardTimeline.swift Sources/DevRelay/ComposerDrafts.swift Sources/DevRelay/KeyboardShortcuts.swift \

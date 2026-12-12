@@ -107,6 +107,9 @@ final class RelayStore {
     /// 附件一览是否打开：由对话头按钮和“对话”菜单的 ⌘⇧A 控制，
     /// 打开的是当前分支发过的所有附件。
     var showAttachments = false
+    /// 常用口令模板管理是否打开：由输入框旁的模板菜单和“对话”
+    /// 菜单的 ⌘⇧L 控制，模板是全局的，不绑某个分支。
+    var showTemplates = false
     /// 右侧交接面板是否显示（VS Code / Slack 的面板开关思路）：14 英寸屏幕上
     /// 302 宽的面板一直占着，对话区就窄了；藏起来专心看对话，要审卡时再打开。
     /// 偏好存在 UserDefaults，重启后还在。
@@ -439,6 +442,72 @@ final class RelayStore {
     func jumpToMessage(_ messageID: UUID, in roleID: UUID) {
         selectRole(roleID)
         jumpToMessageID = messageID
+    }
+
+    /// 上次 ⌘⇧J 跳到的收藏消息（只记内存）：再按一次从这条往后找，
+    /// 最后一条之后绕回第一条；切到别的分支后这条不在新对话里，
+    /// MessageJump 会从第一条算起，不用在这里清。
+    private var lastStarredJumpID: UUID? = nil
+
+    /// 当前分支有没有收藏消息：「对话」菜单的禁用状态也看它，
+    /// 没有收藏时菜单项是灰的，不用点了才发现什么都不发生。
+    var canJumpToNextStarred: Bool {
+        role?.messages.contains(where: \.starred) == true
+    }
+
+    /// 跳到下一条收藏消息（Slack 跳到下一条收藏的思路）：只看收藏
+    /// 筛选会把上下文一起筛掉，逐条滚又太慢；一条一条跳过去看，
+    /// 落点和全局搜索跳转一样有三秒高亮，折起来的那天会自动展开。
+    func jumpToNextStarred() {
+        guard let role,
+              let id = MessageJump.next(in: role.messages, after: lastStarredJumpID,
+                                        where: \.starred) else { return }
+        lastStarredJumpID = id
+        jumpToMessageID = id
+    }
+
+    /// 上次 ⌘⇧M 跳到的自己发的口令（只记内存）：和收藏跳转同一条
+    /// 路，再按一次从这条往后找，最后一条之后绕回第一条。
+    private var lastOwnJumpID: UUID? = nil
+
+    /// 当前分支有没有自己发的口令（交接消息不算）：「对话」菜单的
+    /// 禁用状态也看它，没有时菜单项是灰的。
+    var canJumpToNextOwn: Bool {
+        role?.messages.contains { $0.isUser && $0.handoffCardIDs == nil } == true
+    }
+
+    /// 跳到下一条自己发的口令（Telegram 跳到下一条自己发的思路）：
+    /// 复盘时想看自己这一路都下过什么口令，AI 回复一条比一条长，
+    /// 逐条滚过去太慢；一条一条跳，落点有三秒高亮。
+    func jumpToNextOwn() {
+        guard let role,
+              let id = MessageJump.next(in: role.messages, after: lastOwnJumpID,
+                                        where: { $0.isUser && $0.handoffCardIDs == nil })
+        else { return }
+        lastOwnJumpID = id
+        jumpToMessageID = id
+    }
+
+    /// 上次 ⌘⇧H 跳到的交接消息（只记内存）：和收藏、口令跳转同一
+    /// 条路，再按一次从这条往后找，最后一条之后绕回第一条。
+    private var lastHandoffJumpID: UUID? = nil
+
+    /// 当前分支有没有交接消息：「对话」菜单的禁用状态也看它，
+    /// 没有时菜单项是灰的。
+    var canJumpToNextHandoff: Bool {
+        role?.messages.contains { $0.handoffCardIDs != nil } == true
+    }
+
+    /// 跳到下一条交接消息（Linear 跳到下一条关联议题的思路）：
+    /// 这个分支派出去、收回来的卡在对话里散着，交接面板只列卡
+    /// 本身、看不到当时上下文；一条一条跳过去，连上下文一起看。
+    func jumpToNextHandoff() {
+        guard let role,
+              let id = MessageJump.next(in: role.messages, after: lastHandoffJumpID,
+                                        where: { $0.handoffCardIDs != nil })
+        else { return }
+        lastHandoffJumpID = id
+        jumpToMessageID = id
     }
 
     /// 全局搜索跨项目跳到某条消息：先切项目、再切分支，再把消息 id 交给对话视图去滚。

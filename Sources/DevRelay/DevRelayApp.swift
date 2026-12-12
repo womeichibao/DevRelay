@@ -149,6 +149,31 @@ struct DevRelayApp: App {
                 Button("跳到对话底部") { store.scrollConversationBottomRequest += 1 }
                     .keyboardShortcut(.downArrow, modifiers: .command)
                     .disabled(store.selectedRoleID == nil)
+                // 跳到下一条收藏（Slack 跳到下一条收藏的思路）：只看收藏
+                // 筛选会把上下文一起筛掉，⌘⇧J 一条一条跳过去看，最后
+                // 一条之后绕回第一条；没有收藏时禁用。
+                Button("下一条收藏消息") { store.jumpToNextStarred() }
+                    .keyboardShortcut("j", modifiers: [.command, .shift])
+                    .disabled(!store.canJumpToNextStarred)
+                // 跳到下一条自己发的口令（Telegram 跳到下一条自己发的
+                // 思路）：复盘自己这一路下过什么口令时 ⌘⇧M 一条一条
+                // 跳，不用逐条滚过长回复；没发过口令时禁用。
+                Button("下一条自己发的口令") { store.jumpToNextOwn() }
+                    .keyboardShortcut("m", modifiers: [.command, .shift])
+                    .disabled(!store.canJumpToNextOwn)
+                // 跳到下一条交接消息（Linear 跳到下一条关联议题的
+                // 思路）：派出去、收回来的卡在对话里散着，⌘⇧H 一条
+                // 一条跳过去连上下文一起看；没有交接消息时禁用。
+                Button("下一条交接消息") { store.jumpToNextHandoff() }
+                    .keyboardShortcut("h", modifiers: [.command, .shift])
+                    .disabled(!store.canJumpToNextHandoff)
+                Divider()
+                // 管理常用口令模板（Raycast Snippets 管理的思路）：模板
+                // 以前只能从输入框旁的菜单进管理页，键盘流敲 ⌘⇧L 直接
+                // 打开；没选分支时对话视图不在，菜单项跟着禁用。
+                Button("管理口令模板…") { store.showTemplates = true }
+                    .keyboardShortcut("l", modifiers: [.command, .shift])
+                    .disabled(store.selectedRoleID == nil)
                 Divider()
                 // 停止当前轮次（macOS 里 ⌘. 是通用的“取消”）：轮次跑太久时
                 // 键盘上直接停，不用摸到鼠标点“停止”。
@@ -183,11 +208,18 @@ struct DevRelayApp: App {
                 Button("下一个模型") { store.cycleModel() }
                     .keyboardShortcut("m", modifiers: [.command, .option])
                     .disabled(store.role == nil || store.role.map { store.isRunning($0.id) } == true)
+                // 模型设置 ⌘,（macOS 设置快捷键的惯例）：换模型、加接入
+                // 是高频操作，不用每次都点开“模型”菜单再找最后一项。
                 Button("模型设置…") { store.showModels = true }
+                    .keyboardShortcut(",", modifiers: .command)
             }
             CommandMenu("帮助") {
+                // 快捷键一览 ⌘/（VS Code 快捷键表的思路）、诊断日志
+                // ⌘⇧D：查键和查日志都是键盘流的事，不用先点开菜单。
                 Button("快捷键一览…") { store.showShortcuts = true }
+                    .keyboardShortcut("/", modifiers: .command)
                 Button("诊断日志…") { store.showDiagnostics = true }
+                    .keyboardShortcut("d", modifiers: [.command, .shift])
             }
         }
     }

@@ -1300,7 +1300,7 @@ private struct ConversationView: View {
     // 按发言人筛选（Slack / ChatGPT 的消息筛选）：只看我发的、只看 AI 回的、只看交接。
     @State private var speakerFilter: MessageSpeaker = .all
     // 常用口令模板（Raycast / Slack 的 Snippets）：点一下把存好的口令填进输入框。
-    @State private var showTemplates = false
+    // 打开状态在 store 里，输入框旁的菜单和“对话”菜单的 ⌘⇧L 都能开。
     // 输入框高度（Slack / ChatGPT 的自适应输入框）：内容长了框跟着长高，
     // 56 到 180 之间，超过 180 在框内滚动。
     @State private var composerHeight: CGFloat = 56
@@ -1464,7 +1464,10 @@ private struct ConversationView: View {
         } message: {
             Text("你仍可查看对话与任务记录，也可以恢复分支。")
         }
-        .sheet(isPresented: $showTemplates) { TemplatesSheet(store: store) }
+        .sheet(isPresented: Binding(
+            get: { store.showTemplates },
+            set: { store.showTemplates = $0 }
+        )) { TemplatesSheet(store: store) }
         // 分支附件一览（Slack / Linear 的文件浏览）：本分支发过的所有
         // 附件集中看；对话头按钮和“对话”菜单的 ⌘⇧A 都走 store
         // 的标志位，和收藏一览同一条线。
@@ -2655,7 +2658,7 @@ private struct ConversationView: View {
                         Button(template.title) { insertTemplate(template) }
                     }
                     if !store.data.promptTemplates.isEmpty { Divider() }
-                    Button("管理口令模板…") { showTemplates = true }
+                    Button("管理口令模板…") { store.showTemplates = true }
                 } label: {
                     Label("口令模板", systemImage: "text.badge.plus").labelStyle(.iconOnly)
                 }
