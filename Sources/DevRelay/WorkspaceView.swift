@@ -1881,6 +1881,11 @@ private struct ConversationView: View {
                     .onChange(of: store.exportConversationRequest) { _, _ in
                         exportConversation(format: .markdown)
                     }
+                    // ⌘⌥⇧Y 导出当前对话为 PDF：走现成的导出保存
+                    // 面板（PDF 档），和对话头导出菜单同一份内容。
+                    .onChange(of: store.exportConversationPDFRequest) { _, _ in
+                        exportConversation(format: .pdf)
+                    }
                     // ⌘⌥⇧Q 引用最后一条 AI 回复：引用块插进输入框
                     // 光标处接着写，和点回复旁的引用按钮同一条路，
                     // 原文 id 也跟着记，发送后能点引用跳回去。

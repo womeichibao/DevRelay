@@ -188,6 +188,11 @@ struct WorkflowTests {
         try await tests.saveLastReplyShortcut()
         try await tests.editLastPromptShortcut()
         try await tests.saveLastPromptAsTemplateShortcut()
+        try tests.goToBusinessShortcut()
+        try tests.cycleModelPreviousShortcut()
+        try tests.toggleEnterSendsShortcut()
+        try await tests.copyLastReplyPlainShortcut()
+        try tests.exportConversationPDFShortcut()
         try tests.messageDaysJumpTargetsListDays()
         try tests.dayCollapseTogglesExceptToday()
         try tests.dayCollapseCollapseAllExcludesToday()
@@ -423,7 +428,7 @@ struct WorkflowTests {
         try tests.sidebarWidthClampsAndPersists()
         try tests.handoffPaneWidthClampsAndPersists()
         try tests.claudeSessionsCarryLastActive()
-        print("工作流、模型、项目设置、附件与 Markdown 1190 项检查通过。")
+        print("工作流、模型、项目设置、附件与 Markdown 1229 项检查通过。")
     }
 
     func routesApprovedTaskAndResult() async throws {
@@ -4604,6 +4609,131 @@ struct WorkflowTests {
         try check(!store.saveLastPromptAsTemplate())
         try check(KeyboardShortcuts.all.contains { $0.id == "save-last-prompt-template" && $0.keys == "⌘⌥K" })
         try check(KeyboardShortcuts.filter(query: "存为常用口令").contains { $0.id == "save-last-prompt-template" })
+    }
+
+    func goToBusinessShortcut() throws {
+        // ⌘⌥0 回到主业务分支：没建项目时没有可回的；建好后
+        // 落点就是主业务，再按什么都不做；切到开发后能回，
+        // 回来后 ⌘[ 还能退回开发。快捷键已登记，敲“回到
+        // 主业务”能查到。
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = RelayStore(dataURL: directory.appending(path: "local.json")) { _, _, _, _, _ in
+            AgentReply(text: "好的。")
+        }
+        try check(!store.canGoToBusiness)
+        try check(!store.goToBusinessRole())
+        store.addProject(name: "示例", directory: directory.path)
+        let business = try require(store.project?.business)
+        let developer = try require(store.project?.roles.first { $0.kind == .developer })
+        try check(store.selectedRoleID == business.id)
+        try check(!store.canGoToBusiness)
+        try check(!store.goToBusinessRole())
+        store.selectRole(developer.id)
+        try check(store.canGoToBusiness)
+        try check(store.goToBusinessRole())
+        try check(store.selectedRoleID == business.id)
+        try check(store.canGoBack)
+        store.goBack()
+        try check(store.selectedRoleID == developer.id)
+        try check(KeyboardShortcuts.all.contains { $0.id == "go-business" && $0.keys == "⌘⌥0" })
+        try check(KeyboardShortcuts.filter(query: "回到主业务").contains { $0.id == "go-business" })
+    }
+
+    func cycleModelPreviousShortcut() throws {
+        // ⌘⌥- 上一个模型：列表里往前退一位、到了开头绕回
+        // 最后一个、当前不在列表里从最后一个开始；店里切
+        // 过头能退回来。快捷键已登记，敲“上一个模型”能查到。
+        let choices = ["a", "b", "c"].map { ModelChoice(selection: ModelSelection(model: $0), title: $0) }
+        try check(ModelCycle.previous(choices: choices, current: ModelSelection(model: "b"))?.title == "a")
+        try check(ModelCycle.previous(choices: choices, current: ModelSelection(model: "a"))?.title == "c")
+        try check(ModelCycle.previous(choices: choices, current: ModelSelection(model: "不在列表"))?.title == "c")
+        try check(ModelCycle.previous(choices: [], current: ModelSelection()) == nil)
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = RelayStore(dataURL: directory.appending(path: "local.json")) { _, _, _, _, _ in
+            AgentReply(text: "收到。")
+        }
+        let connection = ModelConnection(
+            name: "测试网关", endpoint: "http://127.0.0.1:8081/v1",
+            discoveredModels: ["model-a", "model-b"], enabledModels: ["model-a", "model-b"])
+        try store.saveConnection(connection, key: "")
+        store.addProject(name: "样本项目", directory: directory.path)
+        var business = try require(store.role)
+        business.provider = .compatible
+        business.modelConnectionID = connection.id
+        business.model = "model-b"
+        try check(store.saveRole(business))
+        store.cycleModelPrevious()
+        try check(store.role?.model == "model-a")
+        store.cycleModelPrevious()
+        try check(store.role?.model == "model-b")
+        try check(KeyboardShortcuts.all.contains { $0.id == "prev-model" && $0.keys == "⌘⌥-" })
+        try check(KeyboardShortcuts.filter(query: "上一个模型").contains { $0.id == "prev-model" })
+    }
+
+    func toggleEnterSendsShortcut() throws {
+        // ⌘⌥↩ 切换回车发送：按一次切到 ⌘+回车发送、偏好
+        // 跟着存，再按一次切回来。快捷键已登记，敲“切换
+        // 回车发送”能查到。测完把偏好恢复原样。
+        let original = UserDefaults.standard.string(forKey: SendKeyPreference.defaultsKey)
+        defer {
+            if let original {
+                UserDefaults.standard.set(original, forKey: SendKeyPreference.defaultsKey)
+            } else {
+                UserDefaults.standard.removeObject(forKey: SendKeyPreference.defaultsKey)
+            }
+        }
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = RelayStore(dataURL: directory.appending(path: "local.json")) { _, _, _, _, _ in
+            AgentReply(text: "好的。")
+        }
+        store.setEnterSends(true)
+        try check(!store.toggleEnterSends())
+        try check(!store.enterSends)
+        try check(!SendKeyPreference.load())
+        try check(store.toggleEnterSends())
+        try check(store.enterSends)
+        try check(SendKeyPreference.load())
+        try check(KeyboardShortcuts.all.contains { $0.id == "toggle-enter-sends" && $0.keys == "⌘⌥↩" })
+        try check(KeyboardShortcuts.filter(query: "切换回车发送").contains { $0.id == "toggle-enter-sends" })
+    }
+
+    func copyLastReplyPlainShortcut() async throws {
+        // ⌘⌥Y 复制最后一条回复为纯文本：还没回复时没有可
+        // 复制的；回复带 Markdown 标记时纯文本去掉标记只留
+        // 文字。快捷键已登记，敲“纯文本”能查到。
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = RelayStore(dataURL: directory.appending(path: "local.json")) { _, _, _, _, _ in
+            AgentReply(text: "## 结论\n**完成**，见 `报告.md`。")
+        }
+        store.addProject(name: "示例", directory: directory.path)
+        try check(store.lastAssistantReplyPlainText == nil)
+        store.send("汇报一下")
+        try await waitForTurns(store)
+        try check(store.lastAssistantReplyPlainText == "结论\n完成，见 报告.md。")
+        try check(KeyboardShortcuts.all.contains { $0.id == "copy-last-reply-plain" && $0.keys == "⌘⌥Y" })
+        try check(KeyboardShortcuts.filter(query: "纯文本").contains { $0.id == "copy-last-reply-plain" })
+    }
+
+    func exportConversationPDFShortcut() throws {
+        // ⌘⌥⇧Y 导出当前对话为 PDF：没选分支时请求不发；
+        // 选了分支请求计数加一，对话视图看到就弹保存面板。
+        // 快捷键已登记，敲“导出当前对话为 PDF”能查到。
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = RelayStore(dataURL: directory.appending(path: "local.json")) { _, _, _, _, _ in
+            AgentReply(text: "好的。")
+        }
+        try check(!store.requestExportConversationPDF())
+        try check(store.exportConversationPDFRequest == 0)
+        store.addProject(name: "示例", directory: directory.path)
+        try check(store.requestExportConversationPDF())
+        try check(store.exportConversationPDFRequest == 1)
+        try check(KeyboardShortcuts.all.contains { $0.id == "export-conversation-pdf" && $0.keys == "⌘⌥⇧Y" })
+        try check(KeyboardShortcuts.filter(query: "导出当前对话为 PDF").contains { $0.id == "export-conversation-pdf" })
     }
 
     func dayCollapseTogglesExceptToday() throws {

@@ -236,6 +236,15 @@ final class RelayStore {
         enterSends = value
         SendKeyPreference.save(value)
     }
+
+    /// 切换回车发送（Slack / Telegram 发送键设置的键盘入口）：
+    /// 写长口令怕误发时 ⌘⌥↩ 切到 ⌘+回车发送，写完再按切
+    /// 回来，不用开“显示”菜单找开关；偏好照常存 UserDefaults。
+    @discardableResult
+    func toggleEnterSends() -> Bool {
+        setEnterSends(!enterSends)
+        return enterSends
+    }
     /// 聚焦输入框的请求次数（只记内存）：由应用“对话”菜单的 ⌘L 控制，
     /// 对话视图看到次数变了就把键盘焦点交回输入框，不用鼠标点回去。
     var focusComposerRequest = 0
@@ -249,6 +258,22 @@ final class RelayStore {
     /// “对话”菜单的 ⌘⇧X 控制，对话视图看到次数变了就走现成的
     /// 导出保存面板，不用摸到对话头的导出菜单。
     var exportConversationRequest = 0
+    /// 导出当前对话为 PDF 的请求次数（只记内存）：由应用
+    /// “对话”菜单的 ⌘⌥⇧Y 控制，对话视图看到次数变了就走
+    /// 现成的导出保存面板（PDF 档），不用摸到对话头的
+    /// 导出菜单再选格式。
+    var exportConversationPDFRequest = 0
+
+    /// 请求导出当前对话为 PDF（Notion / ChatGPT 导出 PDF 的
+    /// 键盘入口）：整份对话要发给别人看或归档成定版时
+    /// ⌘⌥⇧Y 直接弹保存面板；没选分支时什么都不做、返回
+    /// false。⌘⇧X 是导出 Markdown，多按一个 ⌥ 是 PDF。
+    @discardableResult
+    func requestExportConversationPDF() -> Bool {
+        guard selectedRoleID != nil else { return false }
+        exportConversationPDFRequest += 1
+        return true
+    }
     /// 引用最后一条 AI 回复的请求次数（只记内存）：由应用“对话”
     /// 菜单的 ⌘⌥⇧Q 控制，对话视图看到次数变了就把最后一条回复
     /// 按引用块插进输入框，和点回复旁的引用按钮同一条路。
@@ -956,6 +981,25 @@ final class RelayStore {
         suppressVisitRecording = false
     }
 
+    /// 能不能回到主业务分支：「前往」菜单的禁用状态看它，
+    /// 没选项目、或已经在主业务时菜单项是灰的。
+    var canGoToBusiness: Bool {
+        guard let businessID = project?.business?.id else { return false }
+        return selectedRoleID != businessID
+    }
+
+    /// 回到主业务分支（Slack 回到主频道的思路）：在开发、测试
+    /// 之间看完一圈，⌘⌥0 直接回主业务接着派单、审回传，不用
+    /// 翻侧边栏找那一行；已经在主业务或没选项目时什么都不做。
+    /// 走 selectRole，未读分隔线和访问历史照常记，⌘[ 能退回
+    /// 刚看的那支。
+    @discardableResult
+    func goToBusinessRole() -> Bool {
+        guard canGoToBusiness, let businessID = project?.business?.id else { return false }
+        selectRole(businessID)
+        return true
+    }
+
     /// 点开分支前记下未读位置：第一条未读的 id 交给对话视图（已有的
     /// jumpToMessageID 机制去滚），分隔线 id 和条数也一起记下来画线；
     /// 没有未读时清掉旧的分隔线，免得上一个分支的线留在新对话里。
@@ -1338,6 +1382,17 @@ final class RelayStore {
         let choices = modelCatalog.choices(for: role.provider)
         guard let next = ModelCycle.next(choices: choices, current: role.modelSelection) else { return }
         switchModel(next.selection, for: role.id)
+    }
+
+    /// 模型快速切换退一步（Raycast 循环切换的反方向）：
+    /// ⌘⌥M 切过头、想回到刚才那个模型时 ⌘⌥- 直接退回来，
+    /// 不用再绕一整圈；正在执行、没有分支或只有一个模型
+    /// 时不动，和下一个模型同一口径。
+    func cycleModelPrevious() {
+        guard let role, !isRunning(role.id) else { return }
+        let choices = modelCatalog.choices(for: role.provider)
+        guard let previous = ModelCycle.previous(choices: choices, current: role.modelSelection) else { return }
+        switchModel(previous.selection, for: role.id)
     }
 
     @discardableResult
@@ -2079,6 +2134,19 @@ final class RelayStore {
     /// 还没有回复时为 nil，「对话」菜单项跟着禁用。
     var lastAssistantReplyText: String? {
         lastAssistantReply?.text
+    }
+
+    /// 最后一条 AI 回复的纯文本（ChatGPT 复制为纯文本的键盘
+    /// 入口）：回复要贴到不支持 Markdown 的地方（工单、聊天
+    /// 窗口）时 ⌘⌥Y 直接去掉标记进剪贴板，不用滚到那条
+    /// 回复上右键选复制纯文本；交接块不带进去，和右键复制
+    /// 纯文本同一口径。还没有回复时为 nil，「对话」菜单项
+    /// 跟着禁用。⌘⇧C 是复制 Markdown 原文，多按一个 ⌥
+    /// 是纯文本。
+    var lastAssistantReplyPlainText: String? {
+        guard let project, let role, let reply = lastAssistantReply else { return nil }
+        return MessageCopy.plainText(from: ConversationExport.displayText(
+            for: reply, from: role, in: project))
     }
 
     /// 当前分支最后一条 AI 回复：复制、收藏、引用最后一条都

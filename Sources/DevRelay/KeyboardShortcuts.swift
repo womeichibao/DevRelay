@@ -22,6 +22,7 @@ enum KeyboardShortcuts {
         KeyboardShortcutItem(id: "prev-unread", keys: "⌘⌥⇧U", action: "跳到上一个有未读的分支"),
         KeyboardShortcutItem(id: "visit-back", keys: "⌘[", action: "后退到上一个看过的分支"),
         KeyboardShortcutItem(id: "visit-forward", keys: "⌘]", action: "前进到下一个看过的分支"),
+        KeyboardShortcutItem(id: "go-business", keys: "⌘⌥0", action: "回到主业务分支"),
         KeyboardShortcutItem(id: "confirm-card", keys: "⌘↩", action: "在卡片详情里确认发送"),
         KeyboardShortcutItem(id: "switcher", keys: "⌘K", action: "快速切换分支"),
         KeyboardShortcutItem(id: "project-prev", keys: "⌘⌥←", action: "上一个项目"),
@@ -36,6 +37,7 @@ enum KeyboardShortcuts {
         KeyboardShortcutItem(id: "newline", keys: "Ctrl+回车", action: "换行"),
         KeyboardShortcutItem(id: "newline-shift", keys: "Shift+回车", action: "换行"),
         KeyboardShortcutItem(id: "send-command", keys: "⌘+回车", action: "发送消息"),
+        KeyboardShortcutItem(id: "toggle-enter-sends", keys: "⌘⌥↩", action: "切换回车发送"),
         KeyboardShortcutItem(id: "cancel-turn", keys: "⌘.", action: "停止当前轮次"),
         KeyboardShortcutItem(id: "stop-all", keys: "⌘⌥.", action: "停止全部轮次"),
         KeyboardShortcutItem(id: "new-role", keys: "⌘N", action: "新建对话分支"),
@@ -55,6 +57,7 @@ enum KeyboardShortcuts {
         KeyboardShortcutItem(id: "prev-attachment", keys: "⌘⌥⇧E", action: "跳到上一条带附件的消息"),
         KeyboardShortcutItem(id: "regenerate", keys: "⌘⇧R", action: "重新生成最后一条回复"),
         KeyboardShortcutItem(id: "copy-last-reply", keys: "⌘⇧C", action: "复制最后一条 AI 回复"),
+        KeyboardShortcutItem(id: "copy-last-reply-plain", keys: "⌘⌥Y", action: "复制最后一条 AI 回复为纯文本"),
         KeyboardShortcutItem(id: "copy-last-prompt", keys: "⌘⌥⇧C", action: "复制最后一条自己发的口令"),
         KeyboardShortcutItem(id: "star-last-reply", keys: "⌘⌥⇧S", action: "收藏/取消收藏最后一条 AI 回复"),
         KeyboardShortcutItem(id: "star-last-prompt", keys: "⌘⌥F", action: "收藏/取消收藏最后一条自己发的口令"),
@@ -63,6 +66,7 @@ enum KeyboardShortcuts {
         KeyboardShortcutItem(id: "edit-last-prompt", keys: "⌘⌥L", action: "编辑最后一条自己发的口令"),
         KeyboardShortcutItem(id: "save-last-prompt-template", keys: "⌘⌥K", action: "把最后一条口令存为常用口令"),
         KeyboardShortcutItem(id: "export-conversation", keys: "⌘⇧X", action: "导出当前对话为 Markdown"),
+        KeyboardShortcutItem(id: "export-conversation-pdf", keys: "⌘⌥⇧Y", action: "导出当前对话为 PDF"),
         KeyboardShortcutItem(id: "save-last-reply", keys: "⌘⌥X", action: "保存最后一条 AI 回复为文件"),
         KeyboardShortcutItem(id: "starred-only", keys: "⌘⌥⇧F", action: "只看收藏的消息"),
         KeyboardShortcutItem(id: "speaker-filter", keys: "⌘⌥⇧V", action: "切换发言人筛选"),
@@ -107,6 +111,7 @@ enum KeyboardShortcuts {
         KeyboardShortcutItem(id: "copy", keys: "⌘C", action: "复制获得焦点的 AI 回复"),
         KeyboardShortcutItem(id: "escape", keys: "Esc", action: "关闭搜索或建议列表"),
         KeyboardShortcutItem(id: "next-model", keys: "⌘⌥M", action: "切换到下一个模型"),
+        KeyboardShortcutItem(id: "prev-model", keys: "⌘⌥-", action: "切换到上一个模型"),
     ]
 
     /// 按按键或动作筛（Raycast 命令面板的搜索思路）：快捷键攒到二十多条，
