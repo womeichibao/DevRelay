@@ -180,6 +180,17 @@ struct QuickSwitcherSheet: View {
                                 }
                                 .buttonStyle(.plain)
                                 .tag(item.id)
+                                // 右键复制分支名（Finder / VS Code 复制
+                                // 名称的思路，和侧边栏右键复制分支名同
+                                // 一条线）：在 ⌘K 里搜到分支、只想抄名字
+                                // 去写文档时，不用先跳过去再右键侧边栏；
+                                // 有备注时连备注也能一起抄。
+                                .contextMenu {
+                                    Button("复制分支名") { _ = copyMessageText(item.name) }
+                                    if !item.note.trimmed.isEmpty {
+                                        Button("复制分支备注") { _ = copyMessageText(item.note.trimmed) }
+                                    }
+                                }
                             }
                         }
                     }
