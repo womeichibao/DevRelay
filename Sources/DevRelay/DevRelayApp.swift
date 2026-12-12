@@ -275,6 +275,62 @@ struct DevRelayApp: App {
                        : "导出当前分支待确认清单为 Markdown 文件…") { exportCurrentRolePending() }
                 .keyboardShortcut("p", modifiers: [.command, .control, .shift])
                 .disabled(store.currentRolePendingMarkdown == nil)
+                // 复制全部超期待确认清单（Linear 逾期清单
+                // 贴汇报的键盘思路）：周报里写几张卡被漏
+                // 了超过一天时 ⌃⌘M 直接进剪贴板，不用先
+                // 开待处理总览只看超期再复制；菜单里写清
+                // 几张，没有超期卡时禁用。⌘⌥⇧' 是全部待
+                // 确认清单，这个键只抄超期的。
+                Button(store.overdueCardTotal > 0
+                       ? "复制全部超期待确认清单（\(store.overdueCardTotal) 张）"
+                       : "复制全部超期待确认清单") {
+                    if let text = store.allOverduePendingMarkdown {
+                        _ = copyMessageText(text)
+                    }
+                }
+                .keyboardShortcut("m", modifiers: [.command, .control])
+                .disabled(store.allOverduePendingMarkdown == nil)
+                // 导出全部超期待确认清单为 Markdown 文件
+                // （Linear 逾期清单导出归档的键盘思路）：
+                // 被漏的卡清单要存档或发给别人时 ⌃⌘⇧M
+                // 直接弹保存面板整份导走，不用先开待处
+                // 理总览只看超期再点导出；菜单里写清几
+                // 张，没有超期卡时禁用。⌃⌘M 是复制清
+                // 单，多按一个 ⇧ 是导出成文件。
+                Button(store.overdueCardTotal > 0
+                       ? "导出全部超期待确认清单为 Markdown 文件（\(store.overdueCardTotal) 张）…"
+                       : "导出全部超期待确认清单为 Markdown 文件…") { exportAllOverduePending() }
+                .keyboardShortcut("m", modifiers: [.command, .control, .shift])
+                .disabled(store.allOverduePendingMarkdown == nil)
+                // 复制当前项目超期待确认清单（Linear 逾期
+                // 清单按项目收窄的键盘思路）：只想把手头
+                // 项目被漏的卡贴进周报时 ⌃⌘N 直接进剪贴
+                // 板，不用先开待处理总览按项目筛完再只看
+                // 超期复制；菜单里写清几张，本项目没有超
+                // 期卡时禁用。⌃⌘M 是全部项目清单，这个
+                // 键是当前项目。
+                Button(store.currentProjectOverdueCount > 0
+                       ? "复制当前项目超期待确认清单（\(store.currentProjectOverdueCount) 张）"
+                       : "复制当前项目超期待确认清单") {
+                    if let text = store.currentProjectOverdueMarkdown {
+                        _ = copyMessageText(text)
+                    }
+                }
+                .keyboardShortcut("n", modifiers: [.command, .control])
+                .disabled(store.currentProjectOverdueMarkdown == nil)
+                // 导出当前项目超期待确认清单为 Markdown
+                // 文件（Linear 逾期清单按项目导出归档的
+                // 键盘思路）：手头项目被漏的卡清单要存档
+                // 或发给别人时 ⌃⌘⇧N 直接弹保存面板导
+                // 走，不用先开待处理总览按项目筛完再只看
+                // 超期导出；菜单里写清几张，本项目没有超
+                // 期卡时禁用。⌃⌘N 是复制清单，多按一个
+                // ⇧ 是导出成文件。
+                Button(store.currentProjectOverdueCount > 0
+                       ? "导出当前项目超期待确认清单为 Markdown 文件（\(store.currentProjectOverdueCount) 张）…"
+                       : "导出当前项目超期待确认清单为 Markdown 文件…") { exportCurrentProjectOverduePending() }
+                .keyboardShortcut("n", modifiers: [.command, .control, .shift])
+                .disabled(store.currentProjectOverdueMarkdown == nil)
                 // 复制全部收藏清单（Slack Saved Items 导出
                 // 的键盘思路）：星标攒的是要点，整份贴进复
                 // 盘时 ⌘⇧; 直接进剪贴板，不用先开收藏一览
@@ -410,6 +466,19 @@ struct DevRelayApp: App {
                 }
                     .keyboardShortcut("]", modifiers: [.command, .option, .shift])
                     .disabled(store.currentProjectNextPendingCardTarget == nil)
+                // 审下一张超期待确认卡（Linear / Todoist
+                // 逾期任务巡视的思路）：放超过一天的卡多
+                // 半是被漏了，⌃⌘I 直接打开全部项目里放
+                // 最久的一张审，审完再按一次接着审下一
+                // 张超期的，不用先开总览只看超期再点；
+                // 菜单里写清几张超期，没有时禁用。⌘⇧P
+                // 是全部待确认最老的一张，多按一个 ⌃
+                // 只审超期的。
+                Button(store.overdueCardTotal > 0
+                       ? "审下一张超期待确认卡（\(store.overdueCardTotal) 张）"
+                       : "审下一张超期待确认卡") { store.reviewNextOverdueCard() }
+                    .keyboardShortcut("i", modifiers: [.command, .control])
+                    .disabled(store.nextOverdueCardTarget == nil)
                 Button("收藏一览…") { store.showStarredOverview = true }
                     .keyboardShortcut("s", modifiers: [.command, .shift])
                 // 跳到下一个未读分支（Slack 跳到下一个未读频道的思路）：
@@ -1887,6 +1956,23 @@ struct DevRelayApp: App {
     private func exportCurrentRolePending() {
         guard let text = store.currentRolePendingMarkdown else { return }
         exportMarkdown(text, base: "待确认清单")
+    }
+
+    /// 导出全部超期待确认清单为 Markdown 文件：和待
+    /// 处理总览只看超期后导出同一份内容，全部项目
+    /// 的超期卡都写，不带总览里的其它筛选。
+    private func exportAllOverduePending() {
+        guard let text = store.allOverduePendingMarkdown else { return }
+        exportMarkdown(text, base: "超期待确认清单")
+    }
+
+    /// 导出当前项目超期待确认清单为 Markdown 文件：
+    /// 和待处理总览按项目筛后只看超期导出同一份内
+    /// 容，只含当前项目的一段，不带总览里的其它筛
+    /// 选。
+    private func exportCurrentProjectOverduePending() {
+        guard let text = store.currentProjectOverdueMarkdown else { return }
+        exportMarkdown(text, base: "超期待确认清单")
     }
 
     /// 导出全部口令模板清单为 Markdown 文件：和复制
