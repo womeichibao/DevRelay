@@ -1684,8 +1684,10 @@ struct WorkflowTests {
         // 敲标题里的词只留对得上的模板，内置指令照常按名字筛。
         let byTitle = SlashCommands.matching("发版", templates: templates)
         try check(byTitle.map(\.name) == ["/发版检查"])
+        // 敲“查”：内置的 /复查 名字里有，两个模板标题里也都有
+        // （查日志、发版检查），内置排前面、模板按原顺序跟在后面。
         let mixed = SlashCommands.matching("查", templates: templates)
-        try check(mixed.map(\.name) == ["/复查", "/查日志"])
+        try check(mixed.map(\.name) == ["/复查", "/查日志", "/发版检查"])
         try check(SlashCommands.matching("不存在的词", templates: templates).isEmpty)
         // 没传模板时和以前一样，只有内置指令。
         try check(SlashCommands.matching("").count == 5)
