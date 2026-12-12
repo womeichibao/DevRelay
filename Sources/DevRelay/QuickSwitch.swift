@@ -54,18 +54,23 @@ struct QuickSwitchItem: Identifiable, Sendable {
 
 enum QuickSwitch {
     /// 按名字、项目名、模型名、分支备注或项目备注过滤（忽略大小写）；
-    /// 空查询返回全部。
+    /// 空查询返回全部。只看未读开着时（Slack 未读汇总的思路）再
+    /// 筛掉没未读的分支：好几个分支都有新消息时，⌘K 里只列有
+    /// 未读的，一个一个清过去，不用在全部支里找角标；和查询
+    /// 叠加，关着时和以前一样。
     /// 顺序按项目分组：多个项目时先按项目排，段内未归档的在前、归档的
     /// 沉底，同组内按名字排；面板按这个顺序分段显示，键盘上下键走的
     /// 也是这个顺序，和屏幕上看到的一致。项目顺序取输入里第一次出现
     /// 的顺序，面板按 store.data.projects 的顺序拼，输入就是这个顺序。
-    static func filter(_ items: [QuickSwitchItem], query: String) -> [QuickSwitchItem] {
+    static func filter(_ items: [QuickSwitchItem], query: String,
+                       unreadOnly: Bool = false) -> [QuickSwitchItem] {
         let needle = query.trimmed.lowercased()
+        let scoped = unreadOnly ? items.filter { $0.unread > 0 } : items
         let filtered: [QuickSwitchItem]
         if needle.isEmpty {
-            filtered = items
+            filtered = scoped
         } else {
-            filtered = items.filter {
+            filtered = scoped.filter {
                 // 备注也参与匹配（和侧边栏分支搜索、全局搜索搜分支同一条
                 // 口径）：备注写着这个分支负责什么，只记得负责什么、忘了
                 // 分支叫什么时，敲备注里的词也能跳过去。项目备注同理：
