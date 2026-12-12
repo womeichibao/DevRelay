@@ -164,6 +164,14 @@ struct ProjectSettingsSheet: View {
                         Text(ProjectOverview.summary(for: project))
                             .font(.system(size: 12))
                             .foregroundStyle(RelayPalette.muted)
+                            // 右键复制概览（Linear / GitHub 统计行复制的
+                            // 思路）：汇报里写这个项目几个分支、多少卡
+                            // 等着审，右键直接抄不用逐项数。
+                            .contextMenu {
+                                Button("复制项目概览") {
+                                    _ = copyMessageText(ProjectOverview.summary(for: project))
+                                }
+                            }
                     }
                 }
                 if project != nil {
@@ -379,6 +387,14 @@ struct RoleSettingsSheet: View {
                         Text(RoleOverview.summary(for: role))
                             .font(.system(size: 12))
                             .foregroundStyle(RelayPalette.muted)
+                            // 右键复制概览（Linear / GitHub 统计行复制的
+                            // 思路，和项目概览同一条线）：汇报里写这一支
+                            // 攒了多少消息、附件和收藏，右键直接抄。
+                            .contextMenu {
+                                Button("复制对话概览") {
+                                    _ = copyMessageText(RoleOverview.summary(for: role))
+                                }
+                            }
                     }
 
                     // 轮次耗时统计（Linear / GitHub Actions 的运行耗时思路）：本分支
@@ -390,6 +406,15 @@ struct RoleSettingsSheet: View {
                             Text(summary)
                                 .font(.system(size: 12))
                                 .foregroundStyle(RelayPalette.muted)
+                                // 右键复制耗时统计（GitHub Actions 运行
+                                // 耗时复制的思路，和最近轮次复制全部同一
+                                // 条线）：汇报里写跑了几轮、平均多久，
+                                // 右键直接抄不用逐项敲。
+                                .contextMenu {
+                                    Button("复制轮次耗时") {
+                                        _ = copyMessageText(summary)
+                                    }
+                                }
                         }
                     }
 
@@ -420,6 +445,15 @@ struct RoleSettingsSheet: View {
                                 Text(summary)
                                     .font(.system(size: 12))
                                     .foregroundStyle(RelayPalette.muted)
+                                    // 右键复制结果汇总（GitHub Actions 运行
+                                    // 汇总复制的思路，和轮次耗时复制同一条
+                                    // 线）：成功、失败、已中止各几轮贴进
+                                    // 汇报不用逐行数。
+                                    .contextMenu {
+                                        Button("复制结果汇总") {
+                                            _ = copyMessageText(summary)
+                                        }
+                                    }
                             }
                             ForEach(Array(role.recentTurns.reversed().enumerated()), id: \.offset) { _, record in
                                 VStack(alignment: .leading, spacing: 2) {
@@ -1364,6 +1398,12 @@ struct CardReviewSheet: View {
                     .buttonStyle(.borderless)
                     .foregroundStyle(RelayPalette.accent)
                     .accessibilityLabel("查看原任务卡：\(original.title)，\(original.status.title)")
+                    // 右键复制标题（Linear 关联议题复制标题的思路，和
+                    // 卡片行右键复制标题同一条线）：汇报里列原任务卡
+                    // 不用跳过去再抄，标题截断也抄得到全文。
+                    .contextMenu {
+                        Button("复制标题") { _ = copyMessageText(original.title) }
+                    }
                 }
                 if let result = related.result {
                     Button { advance?(result.id) } label: {
@@ -1374,6 +1414,12 @@ struct CardReviewSheet: View {
                     .buttonStyle(.borderless)
                     .foregroundStyle(RelayPalette.accent)
                     .accessibilityLabel("查看回传卡：\(result.title)，\(result.status.title)")
+                    // 右键复制标题（Linear 关联议题复制标题的思路，和
+                    // 原任务卡行同一条线）：汇报里列回传卡不用跳过去
+                    // 再抄，标题截断也抄得到全文。
+                    .contextMenu {
+                        Button("复制标题") { _ = copyMessageText(result.title) }
+                    }
                 }
             }
         }
