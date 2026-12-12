@@ -18,6 +18,18 @@ enum AppearancePreference: String, CaseIterable, Identifiable {
         }
     }
 
+    /// 下一档外观（ChatGPT / Linear 外观循环切换的思路）：
+    /// 白天浅色、晚上深色来回切时 ⌘⌥D 一档一档往下走，
+    /// 不用开“显示”菜单在三档里点；顺序和菜单里三档
+    /// 一致，跟随系统 → 浅色 → 深色 → 回到跟随系统。
+    var next: AppearancePreference {
+        switch self {
+        case .system: .light
+        case .light: .dark
+        case .dark: .system
+        }
+    }
+
     /// SwiftUI 的 preferredColorScheme：跟随系统时传 nil，别传 .light/.dark。
     var colorScheme: ColorScheme? {
         switch self {

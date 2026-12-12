@@ -40,6 +40,22 @@ struct DevRelayApp: App {
                 }
                 .keyboardShortcut("o", modifiers: [.command, .option, .shift])
                 .disabled(store.currentProjectDirectoryURL == nil)
+                // 在终端中打开当前项目目录（VS Code 在终端中
+                // 打开的键盘思路）：项目目录是每天都要进去跑
+                // 命令的地方，⌘⌥T 直接在终端开一个窗口，
+                // 不用先开项目菜单再点；没选项目时禁用。
+                // ⌘⌥⇧O 是在 Finder 中打开，⌘⌥T 是终端。
+                Button("在终端中打开当前项目目录") {
+                    if let url = store.currentProjectDirectoryURL {
+                        _ = NSWorkspace.shared.open(
+                            [url],
+                            withAppBundleIdentifier: "com.apple.Terminal",
+                            options: [], additionalEventParamDescriptor: nil,
+                            launchIdentifiers: nil)
+                    }
+                }
+                .keyboardShortcut("t", modifiers: [.command, .option])
+                .disabled(!store.canOpenProjectInTerminal)
                 // 当前项目上移 / 下移（Linear / Slack 工作区排序
                 // 的键盘入口）：顺序决定菜单列法和 ⌘⌥←/→ 循环
                 // 走法，⌘⌥⇧↑ / ⌘⌥⇧↓ 直接挪当前项目，不用开
@@ -79,6 +95,42 @@ struct DevRelayApp: App {
                 }
                 .keyboardShortcut("p", modifiers: [.command, .option, .shift])
                 .disabled(store.currentProjectDirectoryPath == nil)
+                // 复制当前项目名（Finder / VS Code 复制名称的
+                // 键盘思路）：写周报、建同名目录时 ⌘⌥N 直接
+                // 进剪贴板，不用开项目菜单点；没选项目时
+                // 禁用。菜单点完即关、没有已复制反馈，和
+                // 复制工作目录路径同一口径。
+                Button("复制当前项目名") {
+                    if let name = store.currentProjectName {
+                        _ = copyMessageText(name)
+                    }
+                }
+                .keyboardShortcut("n", modifiers: [.command, .option])
+                .disabled(store.currentProjectName == nil)
+                // 复制当前项目 Git 分支名（VS Code 状态栏点
+                // 分支名的键盘思路）：写提交信息、提 PR 时
+                // ⌘⌥G 直接进剪贴板，不用开项目菜单点；
+                // 不是 Git 仓库时禁用。⌘G 是下一个匹配，
+                // 多按一个 ⌥ 是分支名。
+                Button("复制当前项目 Git 分支名") {
+                    if let branch = store.currentProjectGitBranch {
+                        _ = copyMessageText(branch)
+                    }
+                }
+                .keyboardShortcut("g", modifiers: [.command, .option])
+                .disabled(store.currentProjectGitBranch == nil)
+                // 复制整个项目为 Markdown（Notion 复制整个
+                // 工作区的键盘入口）：整份贴进周报或复盘
+                // 时 ⌘⌥W 直接进剪贴板，不用开项目菜单点；
+                // 没选项目时禁用。⌘⌥⇧W 是复制当前对话
+                // 全文，少按一个 ⇧ 是整个项目。
+                Button("复制整个项目为 Markdown") {
+                    if let text = store.currentProjectMarkdown() {
+                        _ = copyMessageText(text)
+                    }
+                }
+                .keyboardShortcut("w", modifiers: [.command, .option])
+                .disabled(store.project == nil)
                 Divider()
                 Button("导出数据备份…") { exportBackup() }
                 Button("从备份恢复…") { importBackup() }
@@ -168,6 +220,13 @@ struct DevRelayApp: App {
                     }
                 }
                 .onChange(of: appearance) { _, value in AppearancePreference.save(value) }
+                // 循环切换外观（ChatGPT / Linear 外观切换的键盘
+                // 入口）：白天浅色、晚上深色来回切时 ⌘⌥D 一档
+                // 一档往下走，不用开菜单在三档里点；菜单里写
+                // 当前是哪一档。⌘⇧D 是诊断日志，多按一个 ⌥
+                // 是外观。
+                Button("切换外观（当前：\(appearance.title)）") { appearance = appearance.next }
+                    .keyboardShortcut("d", modifiers: [.command, .option])
                 Divider()
                 // 隐藏/显示左侧边栏（VS Code / Slack 的侧边栏开关）：14 英寸屏幕上
                 // 对话区窄了就把侧边栏藏起来专心看对话，⌘K、⌘⌥←/→ 还能切项目；

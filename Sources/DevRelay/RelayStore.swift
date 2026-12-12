@@ -416,6 +416,14 @@ final class RelayStore {
         guard let directory = project?.directory.trimmed, !directory.isEmpty else { return nil }
         return URL(fileURLWithPath: directory)
     }
+    /// 当前项目能不能在终端中打开（VS Code 在终端中打开的
+    /// 键盘思路）：项目目录是每天都要进去跑命令的地方，
+    /// ⌘⌥T 直接在终端开一个窗口，不用先开项目菜单再点
+    /// “在终端中打开”、也不用先开终端再 cd；没选项目或
+    /// 目录为空时菜单项禁用，和 Finder 打开同一口径。
+    /// 真正打开由界面层调 NSWorkspace 指定终端，这里只
+    /// 判断能不能开，方便测试。
+    var canOpenProjectInTerminal: Bool { currentProjectDirectoryURL != nil }
     /// 打开当前项目设置的请求次数（只记内存）：由应用“文件”
     /// 菜单的 ⌘⌥⇧, 控制，工作台看到次数变了就弹当前项目的
     /// 设置表单，和项目菜单“项目设置…”同一张表单。
@@ -457,6 +465,33 @@ final class RelayStore {
     /// 下来的目录。
     var currentProjectDirectoryPath: String? {
         currentProjectDirectoryURL?.path
+    }
+    /// 当前项目的名字（Finder / VS Code 复制名称的键盘
+    /// 思路）：写周报、建同名目录、贴进任务卡时 ⌘⌥N
+    /// 直接进剪贴板，不用开项目菜单点“复制项目名”；
+    /// 没选项目时为 nil，菜单项跟着禁用。复制的就是
+    /// 存下来的名字，菜单点完即关、没有已复制反馈，
+    /// 和复制工作目录路径同一口径。
+    var currentProjectName: String? { project?.name }
+    /// 当前项目的 Git 分支名（VS Code 状态栏点分支名的
+    /// 键盘思路）：侧边栏已经显示当前分支，写提交信息、
+    /// 提 PR、贴进任务卡时 ⌘⌥G 直接进剪贴板，不用开
+    /// 项目菜单点“复制 Git 分支名”、也不用对着那行字
+    /// 敲；没选项目或不是 Git 仓库时为 nil，菜单项跟着
+    /// 禁用。现读 .git/HEAD，和侧边栏显示同一口径，
+    /// 外部终端切了分支复制的也是新分支。
+    var currentProjectGitBranch: String? {
+        project.flatMap { GitBranch.current(in: $0.directory) }
+    }
+    /// 整个项目写成 Markdown（Notion 复制整个工作区的
+    /// 键盘入口）：整份贴进周报或复盘时 ⌘⌥W 直接进
+    /// 剪贴板，不用开项目菜单点“复制整个项目为
+    /// Markdown”、也不用先走保存面板存文件再打开抄；
+    /// 复制的就是导出整个项目同一份内容。没选项目时
+    /// 为 nil，菜单项跟着禁用；正文只在点的时候算，
+    /// 菜单禁用判断不白算一整份。
+    func currentProjectMarkdown() -> String? {
+        project.map { ConversationExport.projectMarkdown(project: $0) }
     }
     /// 全局搜索跳过去的那条消息：ConversationView 看到它就滚到那条消息，
     /// 滚完自己清掉；分支切换时先选分支再设它，免得旧对话里找不到。
