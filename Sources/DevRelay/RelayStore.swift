@@ -945,6 +945,17 @@ final class RelayStore {
         queuedMessages[roleID] = queue.isEmpty ? nil : queue
     }
 
+    /// 把一条排队的纯文本消息取出来填回输入框改：取走后它不再排队，
+    /// 改完由用户重新发送；带附件、@ 交接目标或引用 id 的取不出来
+    /// （返回 nil 且不动队列），免得填回去把那些东西丢掉。
+    func takeQueuedMessageForEditing(at index: Int, for roleID: UUID) -> String? {
+        guard var queue = queuedMessages[roleID], queue.indices.contains(index),
+              let text = SendQueue.editableText(of: queue[index]) else { return nil }
+        queue.remove(at: index)
+        queuedMessages[roleID] = queue.isEmpty ? nil : queue
+        return text
+    }
+
     /// 清空一个分支排队的消息：本轮结束也不会再发。
     func clearQueue(for roleID: UUID) {
         queuedMessages[roleID] = nil

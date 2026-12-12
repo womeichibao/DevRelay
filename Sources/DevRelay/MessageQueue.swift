@@ -26,4 +26,15 @@ enum SendQueue {
         guard let first = queue.first else { return nil }
         return (first, Array(queue.dropFirst()))
     }
+
+    /// 能不能把排队的消息填回输入框改（Slack / Telegram 排队消息可编辑的
+    /// 思路）：排队时发现口令写错了，不用撤回再整条重敲，填回去改几个字
+    /// 再发。只有纯文本能填：带附件、带 @ 交接目标或带引用 id 的填回去
+    /// 会把那些东西丢掉，和“编辑后重新发送”只对纯文本开是同一条线，
+    /// 那些只给撤回。返回可填的文本，不能填返回 nil。
+    static func editableText(of message: QueuedMessage) -> String? {
+        guard message.files.isEmpty, message.handoffTargets.isEmpty,
+              message.quoteID == nil, !message.text.trimmed.isEmpty else { return nil }
+        return message.text
+    }
 }

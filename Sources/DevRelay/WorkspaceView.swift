@@ -39,6 +39,9 @@ struct WorkspaceView: View {
     @State private var copiedDirectory = false
     // 当前项目目录的 Git 分支：切项目或改目录时重新读 .git/HEAD，不是仓库就不显示。
     @State private var gitBranch: String?
+    // 当前项目的工作目录还在不在：和 Git 分支同一时机查，目录被移动或
+    // 删掉时侧边栏先警告，不用等发送轮次时才报错。
+    @State private var directoryMissing = false
     // 侧边栏拖拽排序（Slack / Linear 的拖拽）：拖着的分支半透明，
     // 拖到哪个分支上面时那行顶上画一条暖橙线，松手就排过去。
     @State private var draggingRoleID: UUID?
@@ -60,6 +63,7 @@ struct WorkspaceView: View {
                 sidebar.frame(width: displayedSidebarWidth)
                     .task(id: store.project?.directory) {
                         gitBranch = store.project.flatMap { GitBranch.current(in: $0.directory) }
+                        directoryMissing = store.project.map { !ProjectDirectory.exists($0.directory) } ?? false
                     }
                 sidebarResizeHandle
             }
@@ -354,6 +358,21 @@ struct WorkspaceView: View {
                         }
                         .padding(.horizontal, 11)
                         .accessibilityLabel("当前 Git 分支 \(branch)")
+                    }
+                    // 工作目录不存在（VS Code 工作区文件夹丢失的思路）：目录
+                    // 被移动或删掉时，发送轮次才报错太晚，侧边栏先写一句。
+                    if directoryMissing {
+                        HStack(spacing: 5) {
+                            Image(systemName: "exclamationmark.triangle")
+                                .font(.system(size: 10, weight: .semibold))
+                                .foregroundStyle(RelayPalette.warning)
+                                .accessibilityHidden(true)
+                            Text("工作目录不存在，发送前先在项目设置里改目录")
+                                .font(.system(size: 11))
+                                .foregroundStyle(RelayPalette.warning)
+                        }
+                        .padding(.horizontal, 11)
+                        .accessibilityLabel("工作目录不存在，发送前先在项目设置里改目录")
                     }
                 }
             }
@@ -1902,6 +1921,8 @@ private struct ConversationView: View {
 
     private func userMessage(_ message: RelayMessage) -> some View {
         let text = messageText(message)
+        // 存为常用口令时要存的正文：开头的引用块先剥掉，只剩引用块时为空。
+        let templateBody = PromptTemplates.bodyForSaving(from: text)
         return VStack(alignment: .leading, spacing: 7) {
             // 引用原文（Slack / ChatGPT 的引用回复思路）：这条消息是回哪句
             // 的，点一下跳回原文那条，三秒高亮标出来；原文被筛选藏起来或
@@ -1979,6 +2000,17 @@ private struct ConversationView: View {
                     prompt = text
                     cursor = NSRange(location: text.utf16.count, length: 0)
                     focusRequest += 1
+                }
+            }
+            // 存为常用口令（Raycast Snippets 的思路）：这句口令以后还要
+            // 反复发时，右键直接存成模板，标题先用正文首行，在模板管理
+            // 里还能改；已经存过的同一句不再给，免得攒出重复模板。
+            if !templateBody.isEmpty,
+               !PromptTemplates.alreadySaved(body: templateBody, in: store.data.promptTemplates) {
+                Button("存为常用口令") {
+                    store.saveTemplate(PromptTemplate(
+                        title: PromptTemplates.suggestedTitle(from: templateBody),
+                        body: templateBody))
                 }
             }
             Button(message.starred ? "取消收藏" : "收藏消息") {
@@ -2670,6 +2702,22 @@ private struct ConversationView: View {
                         .lineLimit(1)
                         .font(.system(size: 12))
                     Spacer()
+                    // 填回输入框改（Slack / Telegram 排队消息可编辑的思路）：
+                    // 排队时发现写错了，填回去改几个字再发，不用撤回重敲；
+                    // 带附件、@ 交接目标或引用的填回去会丢东西，只给撤回。
+                    if SendQueue.editableText(of: item) != nil {
+                        Button("编辑") {
+                            if let text = store.takeQueuedMessageForEditing(at: index, for: role.id) {
+                                prompt = text
+                                cursor = NSRange(location: text.utf16.count, length: 0)
+                                focusRequest += 1
+                            }
+                        }
+                        .buttonStyle(.plain)
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(RelayPalette.muted)
+                        .help("把这条排队的消息填回输入框改，改完重新发送")
+                    }
                     Button { store.removeQueuedMessage(at: index, for: role.id) } label: {
                         Label("撤回这条", systemImage: "xmark").labelStyle(.iconOnly)
                     }
@@ -3074,17 +3122,19 @@ private struct HandoffPane: View {
     let canCreate: Bool
     @State private var showingHistory = false
     // 待处理卡片的筛选（Linear 的 F 过滤）：状态药丸 + 接收分支 + 来源分支 + 关键字，
-    // 卡多的时候不用一眼一眼翻。
-    @State private var filterStatus: CardFilterStatus = .all
+    // 卡多的时候不用一眼一眼翻。状态、分组、排序记进 UserDefaults（Linear
+    // 视图状态的思路），重启后接着上次的口径；接收/来源是本项目的分支
+    // id、关键字是临时找卡用的，都不记。
+    @State private var filterStatus: CardFilterStatus = HandoffPanePreferences.load().status
     @State private var filterTarget: UUID?
     @State private var filterSource: UUID?
     @State private var filterQuery = ""
     // 交接卡分组（Linear 的分组视图）：待处理卡多时按接收分支或按状态分段列出，
     // 找某个分支或某类状态的卡不用在整列里扫；分组在筛选之后做，只分筛出来的卡。
-    @State private var grouping: CardGroupingMode = .none
+    @State private var grouping: CardGroupingMode = HandoffPanePreferences.load().grouping
     // 交接卡排序（Linear 的排序菜单）：待处理默认最老优先、先来先办；
     // 想先看最新来的卡时切到最新优先，排序在筛选之后做。
-    @State private var sortOrder: CardSortOrder = .oldestFirst
+    @State private var sortOrder: CardSortOrder = HandoffPanePreferences.load().sortOrder
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var awaiting: [RelayCard] {
@@ -3216,6 +3266,16 @@ private struct HandoffPane: View {
         }
         .frame(maxHeight: .infinity, alignment: .topLeading)
         .background(RelayPalette.paper)
+        // 状态、分组、排序一变就存盘（清除筛选把三项回默认时也一样存），
+        // 下次打开面板接着这个口径。
+        .onChange(of: filterStatus) { _, _ in savePreferences() }
+        .onChange(of: grouping) { _, _ in savePreferences() }
+        .onChange(of: sortOrder) { _, _ in savePreferences() }
+    }
+
+    private func savePreferences() {
+        HandoffPanePreferences(status: filterStatus, grouping: grouping,
+                               sortOrder: sortOrder).save()
     }
 
     /// 把一叠交接卡写成 Markdown 文件：状态、路由、口令、验收都在里面，

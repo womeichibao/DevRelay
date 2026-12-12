@@ -10,6 +10,7 @@ struct WorkflowTests {
         try await tests.sendsRequirementToBusinessAndArchivesIt()
         try tests.archiveRoleWorksForDeveloperAndBlocksBusiness()
         try tests.gitBranchReadsHeadAndWorktreePointer()
+        try tests.projectDirectoryExistsChecksFolder()
         try await tests.requiresExplicitReviewAfterAnUncertainSend()
         try await tests.recoversUnfinishedCardWithoutSendingAgain()
         try await tests.usesTheEnabledModelCatalog()
@@ -47,6 +48,7 @@ struct WorkflowTests {
         try tests.globalSearchOptionsMatchCaseAndWholeWord()
         try tests.globalSearchHighlightAndSnippetRespectOptions()
         try tests.globalSearchPreferencesRoundTripAndFallback()
+        try tests.handoffPanePreferencesRoundTripAndFallback()
         try tests.slashCommandsMatchAndExpand()
         try tests.cardFilterAppliesStatusTargetQuery()
         try tests.conversationExportMarkdown()
@@ -87,6 +89,7 @@ struct WorkflowTests {
         try tests.keyboardShortcutsList()
         try tests.keyboardShortcutsFilterMatchesKeysAndAction()
         try tests.promptTemplatesSaveDeleteAndInsert()
+        try tests.promptTemplateSavedFromSentMessage()
         try tests.acceptanceChecklistParsesAndToggles()
         try tests.acceptanceChecklistProgressIsRatio()
         try tests.acceptanceChecklistTogglePersists()
@@ -147,6 +150,7 @@ struct WorkflowTests {
         try await tests.queuedMessageSendsAfterCurrentTurnFinishes()
         try await tests.sentMessageKeepsQuoteID()
         try await tests.queuedMessageCanBeCancelledBeforeItSends()
+        try await tests.queuedMessageCanBeTakenBackForEditing()
         try tests.roleStatusShowsQueuedWhenNotRunning()
         try await tests.markAllReadClearsUnreadForEveryRole()
         try tests.cardFilterAppliesSource()
@@ -243,7 +247,7 @@ struct WorkflowTests {
         try tests.appearancePreferenceMapsAndPersists()
         try tests.sidebarWidthClampsAndPersists()
         try tests.claudeSessionsCarryLastActive()
-        print("工作流、模型、项目设置、附件与 Markdown 237 项检查通过。")
+        print("工作流、模型、项目设置、附件与 Markdown 241 项检查通过。")
     }
 
     func routesApprovedTaskAndResult() async throws {
@@ -342,6 +346,19 @@ struct WorkflowTests {
         try "ref: refs/heads/dev\n".write(to: gitDir.appending(path: "HEAD"), atomically: true, encoding: .utf8)
         try "gitdir: \(gitDir.path)\n".write(to: dotGit, atomically: true, encoding: .utf8)
         try check(GitBranch.current(in: directory.path) == "dev")
+    }
+
+    func projectDirectoryExistsChecksFolder() throws {
+        // 工作目录不存在警告：目录被移动或删掉、或者填的是个文件时，
+        // 侧边栏先写一句警告，不用等发送轮次时才报错。
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        try check(ProjectDirectory.exists(directory.path) == true)
+        try check(ProjectDirectory.exists(directory.appending(path: "不存在").path) == false)
+        let file = directory.appending(path: "文件.txt")
+        try "内容".write(to: file, atomically: true, encoding: .utf8)
+        try check(ProjectDirectory.exists(file.path) == false)
+        try check(ProjectDirectory.exists("") == false)
     }
 
     func archiveRoleWorksForDeveloperAndBlocksBusiness() throws {
@@ -2315,6 +2332,22 @@ struct WorkflowTests {
         try check(middle.text == "前面 请复查 后面")
     }
 
+    func promptTemplateSavedFromSentMessage() throws {
+        // 已发口令存为常用口令：开头的引用块剥掉再存，标题先用正文
+        // 首行（太长截断），同一句已经存过就不再给存，免得攒重复模板。
+        try check(PromptTemplates.bodyForSaving(from: "按验收条件复查") == "按验收条件复查")
+        try check(PromptTemplates.bodyForSaving(
+            from: "> 上一句回复\n> 第二行\n\n按验收条件复查") == "按验收条件复查")
+        try check(PromptTemplates.bodyForSaving(from: "> 只有引用块").isEmpty)
+        try check(PromptTemplates.suggestedTitle(from: "按验收条件复查\n第二行") == "按验收条件复查")
+        try check(PromptTemplates.suggestedTitle(
+            from: "把这一阶段的改动按验收条件逐项复查一遍再汇报") == "把这一阶段的改动按验收条件逐项复查一遍再…")
+        try check(PromptTemplates.suggestedTitle(from: "  ") == "常用口令")
+        let saved = [PromptTemplate(title: "复查", body: "按验收条件复查")]
+        try check(PromptTemplates.alreadySaved(body: " 按验收条件复查 ", in: saved) == true)
+        try check(PromptTemplates.alreadySaved(body: "另一句", in: saved) == false)
+    }
+
     func acceptanceChecklistParsesAndToggles() throws {
         // 验收清单：按行拆，"- "、"1. "、"• " 标记都去掉，空行跳过；勾选切换只改那一项。
         let items = AcceptanceChecklist.items(from: "- 支持键盘提交\n1. 回归通过\n• 报错有提示\n\n普通行", checked: [1])
@@ -3515,6 +3548,48 @@ struct WorkflowTests {
         try check(userMessages.map(\.text) == ["第一句"])
     }
 
+    func queuedMessageCanBeTakenBackForEditing() async throws {
+        // 排队的纯文本消息可以填回输入框改：取走后不再排队，本轮结束
+        // 也不会自动发；带附件、@ 交接目标或引用 id 的取不出来，
+        // 免得填回去把那些东西丢掉。
+        let plain = QueuedMessage(text: "改我", files: [], handoffTargets: [])
+        try check(SendQueue.editableText(of: plain) == "改我")
+        let withFile = QueuedMessage(
+            text: "带附件", files: [RelayInputFile(
+                attachment: RelayAttachment(name: "a.txt", isImage: false),
+                url: URL(fileURLWithPath: "/tmp/a.txt"))],
+            handoffTargets: [])
+        try check(SendQueue.editableText(of: withFile) == nil)
+        let withTarget = QueuedMessage(text: "@开发 看一下", files: [],
+                                       handoffTargets: [RelayRole(kind: .developer)])
+        try check(SendQueue.editableText(of: withTarget) == nil)
+        let withQuote = QueuedMessage(text: "回这句", files: [], handoffTargets: [],
+                                      quoteID: UUID())
+        try check(SendQueue.editableText(of: withQuote) == nil)
+        try check(SendQueue.editableText(of: QueuedMessage(
+            text: "  ", files: [], handoffTargets: [])) == nil)
+
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let storage = directory.appending(path: "local.json")
+        let attempts = Attempts()
+        let store = RelayStore(dataURL: storage) { _, _, _, _, _ in
+            if await attempts.next() == 1 { try await Task.sleep(for: .milliseconds(300)) }
+            return AgentReply(text: "已完成。")
+        }
+        store.addProject(name: "示例", directory: directory.path)
+        let roleID = try require(store.role?.id)
+        try check(store.send("第一句"))
+        try check(store.send("第二句写错了"))
+        try check(store.queuedCount(for: roleID) == 1)
+        try check(store.takeQueuedMessageForEditing(at: 0, for: roleID) == "第二句写错了")
+        try check(store.queuedCount(for: roleID) == 0)
+        try check(store.takeQueuedMessageForEditing(at: 0, for: roleID) == nil)
+        try await waitForTurns(store)
+        let userMessages = store.project?.role(roleID)?.messages.filter(\.isUser) ?? []
+        try check(userMessages.map(\.text) == ["第一句"])
+    }
+
     func roleStatusShowsQueuedWhenNotRunning() throws {
         // 分支状态排队：没在跑、排了消息时显示排队；正在执行优先于排队显示；
         // 没排队、没在跑、没等回传就是空闲。
@@ -3946,6 +4021,34 @@ struct WorkflowTests {
         try check(GlobalSearchPreferences.load() == custom)
         UserDefaults.standard.removeObject(forKey: GlobalSearchPreferences.defaultsKey)
         try check(GlobalSearchPreferences.load() == GlobalSearchPreferences())
+    }
+
+    func handoffPanePreferencesRoundTripAndFallback() throws {
+        // 交接面板筛选偏好：状态、分组、排序存进 UserDefaults，重启后
+        // 接着上次的口径；存的值读不懂时回退到默认，某一段坏了只
+        // 回退那一段，不把面板筛成一片空。
+        let custom = HandoffPanePreferences(status: .pending, grouping: .target,
+                                            sortOrder: .newestFirst)
+        try check(HandoffPanePreferences.decode(custom.encoded) == custom)
+        try check(HandoffPanePreferences.decode(nil) == HandoffPanePreferences())
+        try check(HandoffPanePreferences.decode("乱写的") == HandoffPanePreferences())
+        try check(HandoffPanePreferences.decode("pending|target") == HandoffPanePreferences())
+        let partial = HandoffPanePreferences.decode("pending|不认识|newestFirst")
+        try check(partial.status == .pending)
+        try check(partial.grouping == .none)
+        try check(partial.sortOrder == .newestFirst)
+        let previous = UserDefaults.standard.object(forKey: HandoffPanePreferences.defaultsKey)
+        defer {
+            if let previous {
+                UserDefaults.standard.set(previous, forKey: HandoffPanePreferences.defaultsKey)
+            } else {
+                UserDefaults.standard.removeObject(forKey: HandoffPanePreferences.defaultsKey)
+            }
+        }
+        custom.save()
+        try check(HandoffPanePreferences.load() == custom)
+        UserDefaults.standard.removeObject(forKey: HandoffPanePreferences.defaultsKey)
+        try check(HandoffPanePreferences.load() == HandoffPanePreferences())
     }
 
     func globalSearchNavigationFlattensSectionsInPanelOrder() throws {
