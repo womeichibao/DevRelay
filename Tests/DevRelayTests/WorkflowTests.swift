@@ -173,6 +173,11 @@ struct WorkflowTests {
         try tests.copyGitBranchShortcut()
         try await tests.copyProjectMarkdownShortcut()
         try tests.cycleAppearanceShortcut()
+        try tests.copyRoleNameShortcut()
+        try tests.copyRoleConfigShortcut()
+        try tests.copyRoleSessionShortcut()
+        try await tests.markCurrentUnreadShortcut()
+        try await tests.jumpFirstUnreadShortcut()
         try tests.messageDaysJumpTargetsListDays()
         try tests.dayCollapseTogglesExceptToday()
         try tests.dayCollapseCollapseAllExcludesToday()
@@ -408,7 +413,7 @@ struct WorkflowTests {
         try tests.sidebarWidthClampsAndPersists()
         try tests.handoffPaneWidthClampsAndPersists()
         try tests.claudeSessionsCarryLastActive()
-        print("工作流、模型、项目设置、附件与 Markdown 1057 项检查通过。")
+        print("工作流、模型、项目设置、附件与 Markdown 1106 项检查通过。")
     }
 
     func routesApprovedTaskAndResult() async throws {
@@ -4223,6 +4228,145 @@ struct WorkflowTests {
         try check(AppearancePreference.allCases.map(\.next.title) == ["浅色", "深色", "跟随系统"])
         try check(KeyboardShortcuts.all.contains { $0.id == "cycle-appearance" && $0.keys == "⌘⌥D" })
         try check(KeyboardShortcuts.filter(query: "外观").contains { $0.id == "cycle-appearance" })
+    }
+
+    func copyRoleNameShortcut() throws {
+        // ⌘⌥B 复制当前分支名：没建项目时没有可复制的、
+        // 菜单项禁用；建好后给出的就是当前分支名，切到
+        // 别的分支给出的跟着换。快捷键已登记，敲“分支名”
+        // 能查到。
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = RelayStore(dataURL: directory.appending(path: "local.json")) { _, _, _, _, _ in
+            AgentReply(text: "好的。")
+        }
+        try check(store.currentRoleName == nil)
+        store.addProject(name: "示例", directory: directory.path)
+        let business = try require(store.role)
+        try check(store.currentRoleName == business.name)
+        let developer = try require(store.project?.roles.first { $0.kind == .developer })
+        store.selectRole(developer.id)
+        try check(store.currentRoleName == developer.name)
+        try check(store.currentRoleName != business.name)
+        try check(KeyboardShortcuts.all.contains { $0.id == "copy-role-name" && $0.keys == "⌘⌥B" })
+        try check(KeyboardShortcuts.filter(query: "分支名").contains { $0.id == "copy-role-name" })
+    }
+
+    func copyRoleConfigShortcut() throws {
+        // ⌘⌥C 复制当前分支配置：没建项目时没有可复制的、
+        // 菜单项禁用；建好后给出的就是侧边栏右键复制配置
+        // 同一份文本，分支名、角色、提供方、模型都在里面，
+        // 切分支给出的跟着换。快捷键已登记，敲“配置”能
+        // 查到。
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = RelayStore(dataURL: directory.appending(path: "local.json")) { _, _, _, _, _ in
+            AgentReply(text: "好的。")
+        }
+        try check(store.currentRoleConfigText() == nil)
+        store.addProject(name: "示例", directory: directory.path)
+        let business = try require(store.role)
+        let text = try require(store.currentRoleConfigText())
+        try check(text == RoleConfigText.summary(for: business))
+        try check(text.contains("分支：\(business.name)"))
+        try check(text.contains("角色：\(business.kind.title)"))
+        try check(text.contains("提供方：\(business.provider.title)"))
+        let developer = try require(store.project?.roles.first { $0.kind == .developer })
+        store.selectRole(developer.id)
+        try check(store.currentRoleConfigText()?.contains("分支：\(developer.name)") == true)
+        try check(KeyboardShortcuts.all.contains { $0.id == "copy-role-config" && $0.keys == "⌘⌥C" })
+        try check(KeyboardShortcuts.filter(query: "配置").contains { $0.id == "copy-role-config" })
+    }
+
+    func copyRoleSessionShortcut() throws {
+        // ⌘⌥S 复制当前分支会话 ID：没建项目、或还没绑
+        // 原生会话时没有可复制的、菜单项禁用；绑上后给出
+        // 的就是去掉首尾空白的 ID，解除绑定后又没有可
+        // 复制的。快捷键已登记，敲“会话 ID”能查到。
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = RelayStore(dataURL: directory.appending(path: "local.json")) { _, _, _, _, _ in
+            AgentReply(text: "好的。")
+        }
+        try check(store.currentRoleSessionID == nil)
+        store.addProject(name: "示例", directory: directory.path)
+        try check(store.currentRoleSessionID == nil)
+        var role = try require(store.role)
+        let sessionID = UUID().uuidString
+        role.sessionID = " \(sessionID) "
+        try check(store.saveRole(role))
+        try check(store.currentRoleSessionID == sessionID.lowercased())
+        role = try require(store.role)
+        role.sessionID = nil
+        try check(store.saveRole(role))
+        try check(store.currentRoleSessionID == nil)
+        try check(KeyboardShortcuts.all.contains { $0.id == "copy-role-session" && $0.keys == "⌘⌥S" })
+        try check(KeyboardShortcuts.filter(query: "会话 ID").contains { $0.id == "copy-role-session" })
+    }
+
+    func markCurrentUnreadShortcut() async throws {
+        // ⌘⌥U 标当前分支未读：没建项目、或一条消息都
+        // 没有时不能标、菜单项禁用；发过一轮、未读为零
+        // 时能标，标完最后一条算未读，再标一次不越标
+        // 越多。快捷键已登记，敲“标为未读”能查到。
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = RelayStore(dataURL: directory.appending(path: "local.json")) { _, _, _, _, _ in
+            AgentReply(text: "方案已定。")
+        }
+        try check(!store.canMarkCurrentUnread)
+        try check(!store.markCurrentUnread())
+        store.addProject(name: "示例", directory: directory.path)
+        try check(!store.canMarkCurrentUnread)
+        try check(!store.markCurrentUnread())
+        try check(store.send("核对退款规则"))
+        try await waitForTurns(store)
+        try check(store.role?.unreadCount == 0)
+        try check(store.canMarkCurrentUnread)
+        try check(store.markCurrentUnread())
+        try check(store.role?.unreadCount == 1)
+        try check(!store.canMarkCurrentUnread)
+        try check(!store.markCurrentUnread())
+        try check(store.role?.unreadCount == 1)
+        try check(KeyboardShortcuts.all.contains { $0.id == "mark-current-unread" && $0.keys == "⌘⌥U" })
+        try check(KeyboardShortcuts.filter(query: "标为未读").contains { $0.id == "mark-current-unread" })
+    }
+
+    func jumpFirstUnreadShortcut() async throws {
+        // ⌘⌥J 跳到第一条未读：没建项目、或当前分支没有
+        // 未读分隔线时没有可跳的、菜单项禁用；点开有
+        // 未读的分支后分隔线记在第一条未读上，视图滚
+        // 完清掉跳转目标，再按一次还能跳回去，落点就是
+        // 分隔线那条。快捷键已登记，敲“第一条未读”能
+        // 查到。
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = RelayStore(dataURL: directory.appending(path: "local.json")) { _, _, _, _, _ in
+            AgentReply(text: "方案已定。")
+        }
+        try check(!store.canJumpToFirstUnread)
+        try check(!store.jumpToFirstUnread())
+        store.addProject(name: "示例", directory: directory.path)
+        try check(!store.canJumpToFirstUnread)
+        try check(store.send("核对退款规则"))
+        try await waitForTurns(store)
+        let business = try require(store.role)
+        let last = try require(business.messages.last)
+        let developer = try require(store.project?.roles.first { $0.kind == .developer })
+        store.selectRole(developer.id)
+        try check(!store.canJumpToFirstUnread)
+        store.markUnread(business.id)
+        store.selectRole(business.id)
+        try check(store.unreadDividerID == last.id)
+        try check(store.canJumpToFirstUnread)
+        store.jumpToMessageID = nil
+        try check(store.jumpToFirstUnread())
+        try check(store.jumpToMessageID == last.id)
+        store.selectRole(developer.id)
+        try check(!store.canJumpToFirstUnread)
+        try check(!store.jumpToFirstUnread())
+        try check(KeyboardShortcuts.all.contains { $0.id == "jump-first-unread" && $0.keys == "⌘⌥J" })
+        try check(KeyboardShortcuts.filter(query: "第一条未读").contains { $0.id == "jump-first-unread" })
     }
 
     func dayCollapseTogglesExceptToday() throws {

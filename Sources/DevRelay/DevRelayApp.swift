@@ -492,6 +492,55 @@ struct DevRelayApp: App {
                 Button("当前分支设置…") { store.requestRoleSettings() }
                     .keyboardShortcut(",", modifiers: [.command, .option])
                     .disabled(store.role == nil)
+                // 复制当前分支名（Finder / VS Code 复制名称的键盘
+                // 思路）：写文档、汇报里提这个分支时 ⌘⌥B 直接进
+                // 剪贴板，不用回侧边栏右键找；没选分支时禁用。
+                // ⌘B 是隐藏/显示侧边栏，多按一个 ⌥ 是分支名。
+                Button("复制当前分支名") {
+                    if let name = store.currentRoleName {
+                        _ = copyMessageText(name)
+                    }
+                }
+                .keyboardShortcut("b", modifiers: [.command, .option])
+                .disabled(store.currentRoleName == nil)
+                // 复制当前分支配置（VS Code 复制设置的键盘思路）：
+                // 同配置要在别的项目里再建一条时 ⌘⌥C 整段进
+                // 剪贴板，不用回侧边栏右键找；没选分支时禁用。
+                Button("复制当前分支配置") {
+                    if let text = store.currentRoleConfigText() {
+                        _ = copyMessageText(text)
+                    }
+                }
+                .keyboardShortcut("c", modifiers: [.command, .option])
+                .disabled(store.role == nil)
+                // 复制当前分支会话 ID（VS Code 复制会话标识的
+                // 键盘思路）：去终端里按 ID 恢复会话时 ⌘⌥S
+                // 直接进剪贴板，不用回侧边栏右键找；还没绑
+                // 会话时禁用。
+                Button("复制当前分支会话 ID") {
+                    if let sessionID = store.currentRoleSessionID {
+                        _ = copyMessageText(sessionID)
+                    }
+                }
+                .keyboardShortcut("s", modifiers: [.command, .option])
+                .disabled(store.currentRoleSessionID == nil)
+                // 标当前分支未读（Slack 标为未读的键盘入口）：
+                // 看完回复想留着提醒自己回头处理时 ⌘⌥U 把
+                // 最后一条重新标成未读，不用回侧边栏右键找；
+                // 一条消息都没有或本来就有未读时禁用。
+                Button("把当前分支标为未读") { store.markCurrentUnread() }
+                    .keyboardShortcut("u", modifiers: [.command, .option])
+                    .disabled(!store.canMarkCurrentUnread)
+                // 跳到第一条未读（Slack / Telegram 回到未读的
+                // 键盘入口）：往下看完或上翻看上下文之后想再
+                // 回到未读开头时 ⌘⌥J 直接滚回去，不用逐条
+                // 往回滚；菜单里写清几条未读，没有可跳的时
+                // 禁用。
+                Button(store.unreadDividerCount > 0
+                       ? "跳到第一条未读消息（\(store.unreadDividerCount) 条）"
+                       : "跳到第一条未读消息") { store.jumpToFirstUnread() }
+                    .keyboardShortcut("j", modifiers: [.command, .option])
+                    .disabled(!store.canJumpToFirstUnread)
                 Divider()
                 // 重新生成（ChatGPT 重新生成的键盘入口）：回复不满意
                 // 时 ⌘⇧R 直接再跑一次，不用摸鼠标找回复旁的小按钮；
