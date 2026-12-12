@@ -17,6 +17,18 @@ enum MessageSpeaker: String, CaseIterable, Sendable {
         case .handoff: "交接消息"
         }
     }
+
+    /// 键盘循环切换的下一档（Slack 筛选循环的思路）：全部 →
+    /// 我的 → AI 回复 → 交接 → 回到全部，和对话头菜单同一
+    /// 顺序；按过头了再按几下绕回来，不用开菜单点。
+    var next: MessageSpeaker {
+        switch self {
+        case .all: .user
+        case .user: .assistant
+        case .assistant: .handoff
+        case .handoff: .all
+        }
+    }
 }
 
 enum MessageSpeakerFilter {

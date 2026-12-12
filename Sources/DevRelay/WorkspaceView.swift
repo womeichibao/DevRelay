@@ -1617,13 +1617,7 @@ private struct ConversationView: View {
             // 一键折起全部旧日子：长对话跨了好几天时，逐条点日期分隔线太费事，
             // 这里一次把今天以外的天全折起来，只留日期和条数；已经全折起来
             // 时再点一下全展开。只留今天一天时不给入口，免得点了没反应。
-            Button {
-                if allOldDaysCollapsed {
-                    collapsedDays.subtract(oldDayDates)
-                } else {
-                    collapsedDays.formUnion(DayCollapse.collapseAll(oldDayDates))
-                }
-            } label: {
+            Button { toggleCollapseOldDays() } label: {
                 Label(allOldDaysCollapsed ? "展开全部天" : "折起全部旧日子",
                       systemImage: allOldDaysCollapsed ? "rectangle.expand.vertical" : "rectangle.compress.vertical")
                     .labelStyle(.iconOnly)
@@ -1895,6 +1889,12 @@ private struct ConversationView: View {
                             insertQuote(reply.text, messageID: reply.id)
                         }
                     }
+                    // 对话头操作快捷键（⌘⌥⇧F 只看收藏等）：菜单
+                    // 经 store 发请求，这里分发到对话头按钮同一套
+                    // 状态；五项共用一个 onChange，不拉长修饰链。
+                    .onChange(of: store.conversationHeaderRequest) { _, request in
+                        handleConversationHeaderAction(request.action)
+                    }
                     .onChange(of: outer.size.height) { _, height in viewportHeight = height }
                     .onPreferenceChange(ScrollEndKey.self) { maxY in
                         isNearBottom = ConversationScroll.isNearBottom(
@@ -1925,6 +1925,35 @@ private struct ConversationView: View {
                     if searching { searchBar(proxy: proxy) }
                 }
             }
+        }
+    }
+
+    /// 对话头操作快捷键的分发：和点对话头按钮同一套状态，
+    /// 只是入口换成菜单快捷键；action 为 nil 时什么都不做。
+    private func handleConversationHeaderAction(_ action: ConversationHeaderAction?) {
+        switch action {
+        case .starredOnly:
+            showingStarredOnly.toggle()
+        case .speakerFilter:
+            speakerFilter = speakerFilter.next
+        case .expandLongMessages:
+            expandAllLongMessages.toggle()
+        case .collapseOldDays:
+            toggleCollapseOldDays()
+        case .copyConversation:
+            copyConversation()
+        case nil:
+            break
+        }
+    }
+
+    /// 一键折起 / 展开全部旧日子：对话头按钮和 ⌘⌥⇧D 共用；
+    /// 已经全折起来时全展开，否则把今天以外的天全折起来。
+    private func toggleCollapseOldDays() {
+        if allOldDaysCollapsed {
+            collapsedDays.subtract(oldDayDates)
+        } else {
+            collapsedDays.formUnion(DayCollapse.collapseAll(oldDayDates))
         }
     }
 

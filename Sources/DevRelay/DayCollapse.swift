@@ -35,6 +35,12 @@ enum DayCollapse {
         Set(days.filter { !Calendar.current.isDate($0, inSameDayAs: now) })
     }
 
+    /// 这批消息里有没有今天以前的日子：没有时一键折起没有
+    /// 意义，菜单项跟着禁用，和对话头按钮同一口径。
+    static func hasOldDay(in messages: [RelayMessage], now: Date = Date()) -> Bool {
+        messages.contains { !Calendar.current.isDate($0.created, inSameDayAs: now) }
+    }
+
     /// 折叠状态重启后还在（Notion / GitHub 折叠分区重启后还折着的思路）：
     /// 长对话里折起来的旧日子，重启应用又全展开等于白折；按分支记进
     /// UserDefaults，key 里带分支 id，各分支互不干扰。存的是当天零点，
