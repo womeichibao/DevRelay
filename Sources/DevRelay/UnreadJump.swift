@@ -756,4 +756,114 @@ enum CancelledJump {
         }
         return nil
     }
+
+    static func previousCancelled(projects: [RelayProject],
+                                  currentProjectID: UUID?,
+                                  currentRoleID: UUID?) -> (projectID: UUID, roleID: UUID)? {
+        let ordered = UnreadJump.ordered(projects: projects)
+        guard !ordered.isEmpty else { return nil }
+        let start = ordered.firstIndex {
+            $0.projectID == currentProjectID && $0.role.id == currentRoleID
+        }.map { $0 - 1 } ?? ordered.count - 1
+        for offset in 0..<ordered.count {
+            let entry = ordered[((start - offset) % ordered.count + ordered.count) % ordered.count]
+            if entry.projectID == currentProjectID && entry.role.id == currentRoleID { continue }
+            if entry.role.messages.contains(where: \.cancelled) {
+                return (projectID: entry.projectID, roleID: entry.role.id)
+            }
+        }
+        return nil
+    }
+}
+
+/// 跳已绑会话的分支（Slack 已连外部频道的巡视思
+/// 路）：绑了 Codex / Claude 原生会话的分支散在
+/// 几个项目里时，之前只能挨个点开看分支设置里绑
+/// 没绑；现在挨个落到各项目已绑会话的分支上巡
+/// 视，确认绑的还是想要的那段对话。会话 ID 只有
+/// 空白不算绑上，已归档分支不参与摊平顺序，当前
+/// 分支不原地打转。纯函数，方便测试。
+enum BoundSessionJump {
+    static func nextBoundSession(projects: [RelayProject],
+                                 currentProjectID: UUID?,
+                                 currentRoleID: UUID?) -> (projectID: UUID, roleID: UUID)? {
+        let ordered = UnreadJump.ordered(projects: projects)
+        guard !ordered.isEmpty else { return nil }
+        let start = ordered.firstIndex {
+            $0.projectID == currentProjectID && $0.role.id == currentRoleID
+        }.map { $0 + 1 } ?? 0
+        for offset in 0..<ordered.count {
+            let entry = ordered[(start + offset) % ordered.count]
+            if entry.projectID == currentProjectID && entry.role.id == currentRoleID { continue }
+            if entry.role.sessionID?.trimmed.isEmpty == false {
+                return (projectID: entry.projectID, roleID: entry.role.id)
+            }
+        }
+        return nil
+    }
+
+    static func previousBoundSession(projects: [RelayProject],
+                                     currentProjectID: UUID?,
+                                     currentRoleID: UUID?) -> (projectID: UUID, roleID: UUID)? {
+        let ordered = UnreadJump.ordered(projects: projects)
+        guard !ordered.isEmpty else { return nil }
+        let start = ordered.firstIndex {
+            $0.projectID == currentProjectID && $0.role.id == currentRoleID
+        }.map { $0 - 1 } ?? ordered.count - 1
+        for offset in 0..<ordered.count {
+            let entry = ordered[((start - offset) % ordered.count + ordered.count) % ordered.count]
+            if entry.projectID == currentProjectID && entry.role.id == currentRoleID { continue }
+            if entry.role.sessionID?.trimmed.isEmpty == false {
+                return (projectID: entry.projectID, roleID: entry.role.id)
+            }
+        }
+        return nil
+    }
+}
+
+/// 跳有排队消息的分支（Slack 待发队列巡视的思
+/// 路）：几支分支都排了等着发的口令时，之前只能
+/// 挨个点开看输入框上方的排队条；现在挨个落到各
+/// 项目排了消息的分支上巡视，决定撤回还是调序。
+/// 排队只记内存、按分支 id 传进来，已归档分支不
+/// 参与摊平顺序，当前分支不原地打转。纯函数，
+/// 方便测试。
+enum QueuedJump {
+    static func nextQueued(projects: [RelayProject],
+                           queuedRoleIDs: Set<UUID>,
+                           currentProjectID: UUID?,
+                           currentRoleID: UUID?) -> (projectID: UUID, roleID: UUID)? {
+        let ordered = UnreadJump.ordered(projects: projects)
+        guard !ordered.isEmpty else { return nil }
+        let start = ordered.firstIndex {
+            $0.projectID == currentProjectID && $0.role.id == currentRoleID
+        }.map { $0 + 1 } ?? 0
+        for offset in 0..<ordered.count {
+            let entry = ordered[(start + offset) % ordered.count]
+            if entry.projectID == currentProjectID && entry.role.id == currentRoleID { continue }
+            if queuedRoleIDs.contains(entry.role.id) {
+                return (projectID: entry.projectID, roleID: entry.role.id)
+            }
+        }
+        return nil
+    }
+
+    static func previousQueued(projects: [RelayProject],
+                               queuedRoleIDs: Set<UUID>,
+                               currentProjectID: UUID?,
+                               currentRoleID: UUID?) -> (projectID: UUID, roleID: UUID)? {
+        let ordered = UnreadJump.ordered(projects: projects)
+        guard !ordered.isEmpty else { return nil }
+        let start = ordered.firstIndex {
+            $0.projectID == currentProjectID && $0.role.id == currentRoleID
+        }.map { $0 - 1 } ?? ordered.count - 1
+        for offset in 0..<ordered.count {
+            let entry = ordered[((start - offset) % ordered.count + ordered.count) % ordered.count]
+            if entry.projectID == currentProjectID && entry.role.id == currentRoleID { continue }
+            if queuedRoleIDs.contains(entry.role.id) {
+                return (projectID: entry.projectID, roleID: entry.role.id)
+            }
+        }
+        return nil
+    }
 }

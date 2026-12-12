@@ -307,6 +307,11 @@ struct WorkflowTests {
         try tests.jumpNextBranchNoteRoleShortcut()
         try tests.jumpPreviousBranchNoteRoleShortcut()
         try await tests.jumpNextCancelledRoleShortcut()
+        try await tests.jumpPreviousCancelledRoleShortcut()
+        try tests.jumpNextBoundSessionRoleShortcut()
+        try tests.jumpPreviousBoundSessionRoleShortcut()
+        try await tests.jumpNextQueuedRoleShortcut()
+        try await tests.jumpPreviousQueuedRoleShortcut()
         try tests.reviewProjectNextUncheckedAcceptanceCardShortcut()
         try tests.copyDiagnosticsShortcut()
         try tests.exportDiagnosticsShortcut()
@@ -553,7 +558,7 @@ struct WorkflowTests {
         try tests.sidebarWidthClampsAndPersists()
         try tests.handoffPaneWidthClampsAndPersists()
         try tests.claudeSessionsCarryLastActive()
-        print("工作流、模型、项目设置、附件与 Markdown 2564 项检查通过。")
+        print("工作流、模型、项目设置、附件与 Markdown 2641 项检查通过。")
     }
 
     func routesApprovedTaskAndResult() async throws {
@@ -8824,6 +8829,233 @@ struct WorkflowTests {
         try check(store.selectedRoleID == businessB.id)
         try check(KeyboardShortcuts.all.contains { $0.id == "next-cancelled-role" && $0.keys == "⌃⌥⌘S" })
         try check(KeyboardShortcuts.filter(query: "下一个有已中止").contains { $0.id == "next-cancelled-role" })
+    }
+
+    func jumpPreviousCancelledRoleShortcut() async throws {
+        // ⌃⌥⌘⇧S 跳上一个有已中止消息的分支：没有
+        // 中止过时没有落点、菜单项禁用；两个项目
+        // 的主业务各中止过一轮时，从乙的主业务上
+        // 一个退回甲的主业务，再上一个绕回乙的主
+        // 业务（当前这支有已中止也不原地打转）。快
+        // 捷键已登记，敲“上一个有已中止”能查到。
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let other = directory.appending(path: "other")
+        try FileManager.default.createDirectory(at: other, withIntermediateDirectories: true)
+        let store = RelayStore(dataURL: directory.appending(path: "local.json")) { _, _, _, _, context in
+            context.progress(AgentProgress(text: "写到一半", activity: []))
+            for _ in 0..<200 {
+                if context.cancellation.isCancelled { throw CancellationError() }
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            return AgentReply(text: "完整回复")
+        }
+        try check(store.previousCancelledRoleTarget == nil)
+        try check(!store.jumpToPreviousCancelledRole())
+        store.addProject(name: "甲", directory: directory.path)
+        let projectA = try require(store.project)
+        let businessA = try require(projectA.business)
+        try check(store.send("甲慢慢写"))
+        for _ in 0..<100 {
+            if store.streamingText[businessA.id] == "写到一半" { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        try check(store.streamingText[businessA.id] == "写到一半")
+        store.cancelTurn(for: businessA.id)
+        try await waitForTurns(store)
+        try check(store.role?.messages.last?.cancelled == true)
+        store.addProject(name: "乙", directory: other.path)
+        let projectB = try require(store.project)
+        let businessB = try require(projectB.business)
+        try check(store.send("乙慢慢写"))
+        for _ in 0..<100 {
+            if store.streamingText[businessB.id] == "写到一半" { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        try check(store.streamingText[businessB.id] == "写到一半")
+        store.cancelTurn(for: businessB.id)
+        try await waitForTurns(store)
+        try check(store.selectedRoleID == businessB.id)
+        try check(store.jumpToPreviousCancelledRole())
+        try check(store.selectedProjectID == projectA.id)
+        try check(store.selectedRoleID == businessA.id)
+        try check(store.jumpToPreviousCancelledRole())
+        try check(store.selectedProjectID == projectB.id)
+        try check(store.selectedRoleID == businessB.id)
+        try check(KeyboardShortcuts.all.contains { $0.id == "prev-cancelled-role" && $0.keys == "⌃⌥⌘⇧S" })
+        try check(KeyboardShortcuts.filter(query: "上一个有已中止").contains { $0.id == "prev-cancelled-role" })
+    }
+
+    func jumpNextBoundSessionRoleShortcut() throws {
+        // ⌃⌥⌘T 跳下一个已绑会话的分支：没绑会话、
+        // 或会话 ID 只有空白时没有落点、菜单项禁
+        // 用；两个项目各有一支开发绑了会话时，从
+        // 乙的主业务下一个先到乙的开发，再下一个
+        // 绕回甲的开发。快捷键已登记，敲“下一个已
+        // 绑会话”能查到。
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let other = directory.appending(path: "other")
+        try FileManager.default.createDirectory(at: other, withIntermediateDirectories: true)
+        let store = RelayStore(dataURL: directory.appending(path: "local.json")) { _, _, _, _, _ in
+            AgentReply(text: "好的。")
+        }
+        try check(store.nextBoundSessionRoleTarget == nil)
+        try check(!store.jumpToNextBoundSessionRole())
+        store.addProject(name: "甲", directory: directory.path)
+        let projectA = try require(store.project)
+        let developerA = try require(projectA.roles.first { $0.kind == .developer })
+        try check(!store.bindSession("   ", for: developerA.id))
+        try check(store.nextBoundSessionRoleTarget == nil)
+        try check(store.bindSession("session-a", for: developerA.id))
+        store.addProject(name: "乙", directory: other.path)
+        let projectB = try require(store.project)
+        let businessB = try require(projectB.business)
+        let developerB = try require(projectB.roles.first { $0.kind == .developer })
+        try check(store.bindSession("session-b", for: developerB.id))
+        try check(store.selectedRoleID == businessB.id)
+        try check(store.jumpToNextBoundSessionRole())
+        try check(store.selectedProjectID == projectB.id)
+        try check(store.selectedRoleID == developerB.id)
+        try check(store.jumpToNextBoundSessionRole())
+        try check(store.selectedProjectID == projectA.id)
+        try check(store.selectedRoleID == developerA.id)
+        try check(KeyboardShortcuts.all.contains { $0.id == "next-bound-session-role" && $0.keys == "⌃⌥⌘T" })
+        try check(KeyboardShortcuts.filter(query: "下一个已绑会话").contains { $0.id == "next-bound-session-role" })
+    }
+
+    func jumpPreviousBoundSessionRoleShortcut() throws {
+        // ⌃⌥⌘⇧T 跳上一个已绑会话的分支：没绑会话
+        // 时没有落点、菜单项禁用；两个项目各有一
+        // 支开发绑了会话时，从乙的开发上一个退回
+        // 甲的开发，再上一个绕回乙的开发。快捷键
+        // 已登记，敲“上一个已绑会话”能查到。
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let other = directory.appending(path: "other")
+        try FileManager.default.createDirectory(at: other, withIntermediateDirectories: true)
+        let store = RelayStore(dataURL: directory.appending(path: "local.json")) { _, _, _, _, _ in
+            AgentReply(text: "好的。")
+        }
+        try check(store.previousBoundSessionRoleTarget == nil)
+        try check(!store.jumpToPreviousBoundSessionRole())
+        store.addProject(name: "甲", directory: directory.path)
+        let projectA = try require(store.project)
+        let developerA = try require(projectA.roles.first { $0.kind == .developer })
+        try check(store.bindSession("session-a", for: developerA.id))
+        store.addProject(name: "乙", directory: other.path)
+        let projectB = try require(store.project)
+        let developerB = try require(projectB.roles.first { $0.kind == .developer })
+        try check(store.bindSession("session-b", for: developerB.id))
+        store.selectRole(developerB.id)
+        try check(store.jumpToPreviousBoundSessionRole())
+        try check(store.selectedProjectID == projectA.id)
+        try check(store.selectedRoleID == developerA.id)
+        try check(store.jumpToPreviousBoundSessionRole())
+        try check(store.selectedProjectID == projectB.id)
+        try check(store.selectedRoleID == developerB.id)
+        try check(KeyboardShortcuts.all.contains { $0.id == "prev-bound-session-role" && $0.keys == "⌃⌥⌘⇧T" })
+        try check(KeyboardShortcuts.filter(query: "上一个已绑会话").contains { $0.id == "prev-bound-session-role" })
+    }
+
+    func jumpNextQueuedRoleShortcut() async throws {
+        // ⌃⌥⌘U 跳下一个有排队消息的分支：一条都
+        // 没排时没有落点、菜单项禁用；两个项目的
+        // 主业务都排了一句时，从乙的主业务下一个
+        // 绕回甲的主业务，再下一个回到乙的主业务
+        // （当前这支排了也不原地打转）。快捷键已登
+        // 记，敲“下一个有排队”能查到。
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let other = directory.appending(path: "other")
+        try FileManager.default.createDirectory(at: other, withIntermediateDirectories: true)
+        let store = RelayStore(dataURL: directory.appending(path: "local.json")) { _, _, _, _, context in
+            for _ in 0..<300 {
+                if context.cancellation.isCancelled { throw CancellationError() }
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            return AgentReply(text: "完整回复")
+        }
+        try check(store.nextQueuedRoleTarget == nil)
+        try check(!store.jumpToNextQueuedRole())
+        store.addProject(name: "甲", directory: directory.path)
+        let projectA = try require(store.project)
+        let businessA = try require(projectA.business)
+        try check(store.send("甲第一句"))
+        try check(store.send("甲排队的一句"))
+        try check(store.queuedCount(for: businessA.id) == 1)
+        store.addProject(name: "乙", directory: other.path)
+        let projectB = try require(store.project)
+        let businessB = try require(projectB.business)
+        try check(store.send("乙第一句"))
+        try check(store.send("乙排队的一句"))
+        try check(store.queuedCount(for: businessB.id) == 1)
+        try check(store.selectedRoleID == businessB.id)
+        try check(store.jumpToNextQueuedRole())
+        try check(store.selectedProjectID == projectA.id)
+        try check(store.selectedRoleID == businessA.id)
+        try check(store.jumpToNextQueuedRole())
+        try check(store.selectedProjectID == projectB.id)
+        try check(store.selectedRoleID == businessB.id)
+        try check(KeyboardShortcuts.all.contains { $0.id == "next-queued-role" && $0.keys == "⌃⌥⌘U" })
+        try check(KeyboardShortcuts.filter(query: "下一个有排队").contains { $0.id == "next-queued-role" })
+        store.clearQueue(for: businessA.id)
+        store.clearQueue(for: businessB.id)
+        store.cancelTurn(for: businessA.id)
+        store.cancelTurn(for: businessB.id)
+        try await waitForTurns(store)
+        store.selectProject(projectA.id)
+        try await waitForTurns(store)
+    }
+
+    func jumpPreviousQueuedRoleShortcut() async throws {
+        // ⌃⌥⌘⇧U 跳上一个有排队消息的分支：一条都
+        // 没排时没有落点、菜单项禁用；两个项目的
+        // 主业务都排了一句时，从乙的主业务上一个
+        // 退回甲的主业务，再上一个绕回乙的主业务
+        // （当前这支排了也不原地打转）。快捷键已登
+        // 记，敲“上一个有排队”能查到。
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let other = directory.appending(path: "other")
+        try FileManager.default.createDirectory(at: other, withIntermediateDirectories: true)
+        let store = RelayStore(dataURL: directory.appending(path: "local.json")) { _, _, _, _, context in
+            for _ in 0..<300 {
+                if context.cancellation.isCancelled { throw CancellationError() }
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            return AgentReply(text: "完整回复")
+        }
+        try check(store.previousQueuedRoleTarget == nil)
+        try check(!store.jumpToPreviousQueuedRole())
+        store.addProject(name: "甲", directory: directory.path)
+        let projectA = try require(store.project)
+        let businessA = try require(projectA.business)
+        try check(store.send("甲第一句"))
+        try check(store.send("甲排队的一句"))
+        try check(store.queuedCount(for: businessA.id) == 1)
+        store.addProject(name: "乙", directory: other.path)
+        let projectB = try require(store.project)
+        let businessB = try require(projectB.business)
+        try check(store.send("乙第一句"))
+        try check(store.send("乙排队的一句"))
+        try check(store.queuedCount(for: businessB.id) == 1)
+        try check(store.selectedRoleID == businessB.id)
+        try check(store.jumpToPreviousQueuedRole())
+        try check(store.selectedProjectID == projectA.id)
+        try check(store.selectedRoleID == businessA.id)
+        try check(store.jumpToPreviousQueuedRole())
+        try check(store.selectedProjectID == projectB.id)
+        try check(store.selectedRoleID == businessB.id)
+        try check(KeyboardShortcuts.all.contains { $0.id == "prev-queued-role" && $0.keys == "⌃⌥⌘⇧U" })
+        try check(KeyboardShortcuts.filter(query: "上一个有排队").contains { $0.id == "prev-queued-role" })
+        store.clearQueue(for: businessA.id)
+        store.clearQueue(for: businessB.id)
+        store.cancelTurn(for: businessA.id)
+        store.cancelTurn(for: businessB.id)
+        try await waitForTurns(store)
+        store.selectProject(projectA.id)
+        try await waitForTurns(store)
     }
 
     func reviewProjectNextUncheckedAcceptanceCardShortcut() throws {

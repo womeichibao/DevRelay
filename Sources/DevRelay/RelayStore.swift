@@ -3324,6 +3324,109 @@ final class RelayStore {
         return true
     }
 
+    /// 上一个有已中止消息的分支：「前往」菜单的
+    /// 禁用状态也看它，没有别的分支有已中止消息
+    /// 时菜单项是灰的。
+    var previousCancelledRoleTarget: (projectID: UUID, roleID: UUID)? {
+        CancelledJump.previousCancelled(projects: data.projects,
+                                        currentProjectID: selectedProjectID,
+                                        currentRoleID: selectedRoleID)
+    }
+
+    /// 跳到上一个有已中止消息的分支（⌃⌥⌘⇧S）：
+    /// ⌃⌥⌘S 跳过头了直接退回去，不用绕一整圈；
+    /// 没有时什么都不做、返回 false。
+    @discardableResult
+    func jumpToPreviousCancelledRole() -> Bool {
+        guard let target = previousCancelledRoleTarget else { return false }
+        select(projectID: target.projectID, roleID: target.roleID)
+        return true
+    }
+
+    /// 下一个已绑会话的分支（Slack 已连外部频道
+    /// 的巡视思路）：「前往」菜单的禁用状态也看
+    /// 它，没有别的分支绑了原生会话时菜单项是灰
+    /// 的。
+    var nextBoundSessionRoleTarget: (projectID: UUID, roleID: UUID)? {
+        BoundSessionJump.nextBoundSession(projects: data.projects,
+                                          currentProjectID: selectedProjectID,
+                                          currentRoleID: selectedRoleID)
+    }
+
+    /// 跳到下一个已绑会话的分支（⌃⌥⌘T）：绑了
+    /// Codex / Claude 原生会话的分支散在几个项
+    /// 目里，挨个落过去巡视，确认绑的还是想要的
+    /// 那段对话，不用挨个点开看分支设置；跨项目
+    /// 先切项目、再切分支，和跳未读同一条路；没
+    /// 有时什么都不做、返回 false。
+    @discardableResult
+    func jumpToNextBoundSessionRole() -> Bool {
+        guard let target = nextBoundSessionRoleTarget else { return false }
+        select(projectID: target.projectID, roleID: target.roleID)
+        return true
+    }
+
+    /// 上一个已绑会话的分支：「前往」菜单的禁用
+    /// 状态也看它，没有别的分支绑了原生会话时菜
+    /// 单项是灰的。
+    var previousBoundSessionRoleTarget: (projectID: UUID, roleID: UUID)? {
+        BoundSessionJump.previousBoundSession(projects: data.projects,
+                                              currentProjectID: selectedProjectID,
+                                              currentRoleID: selectedRoleID)
+    }
+
+    /// 跳到上一个已绑会话的分支（⌃⌥⌘⇧T）：
+    /// ⌃⌥⌘T 跳过头了直接退回去，不用绕一整圈；
+    /// 没有时什么都不做、返回 false。
+    @discardableResult
+    func jumpToPreviousBoundSessionRole() -> Bool {
+        guard let target = previousBoundSessionRoleTarget else { return false }
+        select(projectID: target.projectID, roleID: target.roleID)
+        return true
+    }
+
+    /// 下一个有排队消息的分支（Slack 待发队列巡
+    /// 视的思路）：「前往」菜单的禁用状态也看
+    /// 它，没有别的分支排了消息时菜单项是灰的。
+    var nextQueuedRoleTarget: (projectID: UUID, roleID: UUID)? {
+        QueuedJump.nextQueued(projects: data.projects,
+                              queuedRoleIDs: Set(queuedMessages.filter { !$0.value.isEmpty }.keys),
+                              currentProjectID: selectedProjectID,
+                              currentRoleID: selectedRoleID)
+    }
+
+    /// 跳到下一个有排队消息的分支（⌃⌥⌘U）：几
+    /// 支分支都排了等着发的口令时，挨个落过去巡
+    /// 视，决定撤回还是调序，不用挨个点开看排队
+    /// 条；跨项目先切项目、再切分支，和跳未读同
+    /// 一条路；没有时什么都不做、返回 false。
+    @discardableResult
+    func jumpToNextQueuedRole() -> Bool {
+        guard let target = nextQueuedRoleTarget else { return false }
+        select(projectID: target.projectID, roleID: target.roleID)
+        return true
+    }
+
+    /// 上一个有排队消息的分支：「前往」菜单的禁
+    /// 用状态也看它，没有别的分支排了消息时菜单
+    /// 项是灰的。
+    var previousQueuedRoleTarget: (projectID: UUID, roleID: UUID)? {
+        QueuedJump.previousQueued(projects: data.projects,
+                                  queuedRoleIDs: Set(queuedMessages.filter { !$0.value.isEmpty }.keys),
+                                  currentProjectID: selectedProjectID,
+                                  currentRoleID: selectedRoleID)
+    }
+
+    /// 跳到上一个有排队消息的分支（⌃⌥⌘⇧U）：
+    /// ⌃⌥⌘U 跳过头了直接退回去，不用绕一整圈；
+    /// 没有时什么都不做、返回 false。
+    @discardableResult
+    func jumpToPreviousQueuedRole() -> Bool {
+        guard let target = previousQueuedRoleTarget else { return false }
+        select(projectID: target.projectID, roleID: target.roleID)
+        return true
+    }
+
     /// 正在看的分支新消息算已读：轮次里追加消息时，如果该分支正被看着，
     /// 已读数跟到当前消息数，免得切走再回来时把刚看过的消息算成未读。
     private func markReadIfSelected(_ roleID: UUID, in project: inout RelayProject) {

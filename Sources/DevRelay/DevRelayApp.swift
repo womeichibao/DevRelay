@@ -1120,6 +1120,44 @@ struct DevRelayApp: App {
                 Button("下一个有已中止消息的分支") { store.jumpToNextCancelledRole() }
                     .keyboardShortcut("s", modifiers: [.command, .control, .option])
                     .disabled(store.nextCancelledRoleTarget == nil)
+                // 上一个有已中止消息的分支：⌃⌥⌘S 跳
+                // 过头了 ⌃⌥⌘⇧S 直接退回去，不用绕
+                // 一整圈；没有别的分支有已中止消息时
+                // 同样禁用。
+                Button("上一个有已中止消息的分支") { store.jumpToPreviousCancelledRole() }
+                    .keyboardShortcut("s", modifiers: [.command, .control, .option, .shift])
+                    .disabled(store.previousCancelledRoleTarget == nil)
+                // 下一个已绑会话的分支（Slack 已连外
+                // 部频道的巡视思路）：绑了 Codex /
+                // Claude 原生会话的分支散在几个项目
+                // 里时，⌃⌥⌘T 挨个落过去巡视，确认
+                // 绑的还是想要的那段对话；没有别的
+                // 分支绑了会话时禁用。
+                Button("下一个已绑会话的分支") { store.jumpToNextBoundSessionRole() }
+                    .keyboardShortcut("t", modifiers: [.command, .control, .option])
+                    .disabled(store.nextBoundSessionRoleTarget == nil)
+                // 上一个已绑会话的分支：⌃⌥⌘T 跳过
+                // 头了 ⌃⌥⌘⇧T 直接退回去，不用绕一
+                // 整圈；没有别的分支绑了会话时同样
+                // 禁用。
+                Button("上一个已绑会话的分支") { store.jumpToPreviousBoundSessionRole() }
+                    .keyboardShortcut("t", modifiers: [.command, .control, .option, .shift])
+                    .disabled(store.previousBoundSessionRoleTarget == nil)
+                // 下一个有排队消息的分支（Slack 待发
+                // 队列巡视的思路）：几支分支都排了等
+                // 着发的口令时，⌃⌥⌘U 挨个落过去巡
+                // 视，决定撤回还是调序；没有别的分
+                // 支排了消息时禁用。
+                Button("下一个有排队消息的分支") { store.jumpToNextQueuedRole() }
+                    .keyboardShortcut("u", modifiers: [.command, .control, .option])
+                    .disabled(store.nextQueuedRoleTarget == nil)
+                // 上一个有排队消息的分支：⌃⌥⌘U 跳
+                // 过头了 ⌃⌥⌘⇧U 直接退回去，不用绕
+                // 一整圈；没有别的分支排了消息时同
+                // 样禁用。
+                Button("上一个有排队消息的分支") { store.jumpToPreviousQueuedRole() }
+                    .keyboardShortcut("u", modifiers: [.command, .control, .option, .shift])
+                    .disabled(store.previousQueuedRoleTarget == nil)
                 Divider()
                 // 后退 / 前进到看过的分支（浏览器 / VS Code 的思路）：
                 // 在几个项目、几个分支之间来回跳着看时 ⌘[ 直接退回
