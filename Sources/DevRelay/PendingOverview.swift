@@ -19,11 +19,15 @@ enum PendingOverview {
     /// 空关键字不过滤，和以前一样。类型（Linear 按议题类型过滤的
     /// 思路）和交接面板的类型菜单同一条线：总览里派单、回传、
     /// 子需求合并混在一起，只想先审回传时不用一张一张认；nil 不过滤。
+    /// 项目（Linear 收件箱按项目过滤的思路）：项目一多，总览里
+    /// 好几个项目的卡混在一起，只想先清一个项目的时按项目收窄；
+    /// nil 看全部项目，和以前一样。
     static func groups(projects: [RelayProject], overdueOnly: Bool = false,
                        query: String = "", kind: CardKind? = nil,
+                       projectID: UUID? = nil,
                        now: Date = Date()) -> [Group] {
         let query = query.trimmed
-        return projects.compactMap { project in
+        return projects.filter { projectID == nil || $0.id == projectID }.compactMap { project in
             let cards = project.cards.filter { $0.status == .pending }
                 .filter { !overdueOnly || CardOverdue.isOverdue($0, now: now) }
                 .filter { kind == nil || $0.kind == kind }
