@@ -88,12 +88,19 @@ enum AcceptanceChecklist {
             .joined(separator: "\n")
     }
 
+    /// 单条验收项的清单文本（GitHub 任务清单的思路）：只想把
+    /// 这一项贴回对话催改时，右键复制这一条，不用复制全部再删；
+    /// 和全部文本同一口径，勾没勾都带上。
+    static func line(item: AcceptanceChecklistItem) -> String {
+        "- [\(item.checked ? "x" : " ")] \(item.text)"
+    }
+
     /// 全部验收项的清单文本（GitHub 任务清单的思路）：审完想把整份
     /// 验收结果贴到汇报或文档里时，勾没勾都要带上，每行“- [x]”或
     /// “- [ ]”开头，贴到 Markdown 里就是一份现成的任务清单；
     /// 空清单时为空，界面上不给入口。
     static func allText(items: [AcceptanceChecklistItem]) -> String {
-        items.map { "- [\($0.checked ? "x" : " ")] \($0.text)" }
+        items.map { line(item: $0) }
             .joined(separator: "\n")
     }
 }
