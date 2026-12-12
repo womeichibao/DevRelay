@@ -277,6 +277,10 @@ struct WorkspaceView: View {
             get: { store.errorMessage != nil },
             set: { if !$0 { store.errorMessage = nil } }
         )) {
+            // 复制错误信息（VS Code 错误通知复制的思路）：导出失败、
+            // 连接失败这类原因要贴进 issue 或发给同事时，提示框里
+            // 直接复制，不用对着弹窗逐字敲；复制完提示框照常关掉。
+            Button("复制错误信息") { _ = copyMessageText(store.errorMessage ?? "") }
             Button("好", role: .cancel) { store.errorMessage = nil }
         } message: {
             Text(store.errorMessage ?? "")
@@ -1748,6 +1752,15 @@ private struct ConversationView: View {
                                             .lineLimit(3)
                                     }
                                     Spacer(minLength: 8)
+                                    // 复制失败原因（VS Code 错误通知复制的思路，
+                                    // 和错误提示框复制错误信息同一条线）：横幅
+                                    // 里原因只露三行，整段贴进 issue 或对话里
+                                    // 问别的分支不用逐字敲。
+                                    Button("复制原因") { _ = copyMessageText(failure) }
+                                        .buttonStyle(.bordered)
+                                        .controlSize(.small)
+                                        .help("复制整段失败原因")
+                                        .accessibilityLabel("复制失败原因")
                                     if store.canRetry(for: role.id) {
                                         Button("重新生成") { store.retryLastTurn(for: role.id) }
                                             .buttonStyle(.bordered)
