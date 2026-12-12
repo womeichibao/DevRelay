@@ -129,8 +129,13 @@ struct WorkflowTests {
         try tests.messageDaysGroupsByDayAndLabels()
         try tests.messageDaysFullLabelAlwaysWritesYear()
         try tests.messageJumpNextStarredCycles()
+        try tests.messageJumpPreviousStarredCycles()
         try tests.messageJumpNextOwnSkipsHandoff()
+        try tests.messageJumpPreviousOwnSkipsHandoff()
         try tests.messageJumpNextHandoffOnlyCards()
+        try tests.messageJumpPreviousHandoffOnlyCards()
+        try tests.messageJumpNextAttachmentSkipsEmpty()
+        try await tests.regenerateCurrentTurnShortcut()
         try tests.templatesShortcutRegistered()
         try tests.panelShortcutsRegistered()
         try tests.messageDaysJumpTargetsListDays()
@@ -367,7 +372,7 @@ struct WorkflowTests {
         try tests.sidebarWidthClampsAndPersists()
         try tests.handoffPaneWidthClampsAndPersists()
         try tests.claudeSessionsCarryLastActive()
-        print("工作流、模型、项目设置、附件与 Markdown 724 项检查通过。")
+        print("工作流、模型、项目设置、附件与 Markdown 750 项检查通过。")
     }
 
     func routesApprovedTaskAndResult() async throws {
@@ -3210,6 +3215,24 @@ struct WorkflowTests {
         try check(KeyboardShortcuts.all.contains { $0.id == "next-starred" && $0.keys == "⌘⇧J" })
     }
 
+    func messageJumpPreviousStarredCycles() throws {
+        // 上一条收藏：还没跳过从最后一条算起，之后一条一条往前，
+        // 第一条之前绕回最后一条；上次那条不在这个对话里也从
+        // 最后一条算起；一条收藏都没有时没有落点。快捷键已登记。
+        let messages = [
+            RelayMessage(isUser: true, text: "口令一"),
+            RelayMessage(isUser: false, text: "好回复一", starred: true),
+            RelayMessage(isUser: true, text: "口令二"),
+            RelayMessage(isUser: false, text: "好回复二", starred: true),
+        ]
+        try check(MessageJump.previous(in: messages, before: nil, where: \.starred) == messages[3].id)
+        try check(MessageJump.previous(in: messages, before: messages[3].id, where: \.starred) == messages[1].id)
+        try check(MessageJump.previous(in: messages, before: messages[1].id, where: \.starred) == messages[3].id)
+        try check(MessageJump.previous(in: messages, before: UUID(), where: \.starred) == messages[3].id)
+        try check(MessageJump.previous(in: [messages[0]], before: nil, where: \.starred) == nil)
+        try check(KeyboardShortcuts.all.contains { $0.id == "prev-starred" && $0.keys == "⌘⌥⇧J" })
+    }
+
     func messageJumpNextOwnSkipsHandoff() throws {
         // 下一条自己发的口令：只认自己发的普通消息，交接消息和
         // AI 回复都跳过；最后一条之后绕回第一条。快捷键已登记。
@@ -3226,6 +3249,23 @@ struct WorkflowTests {
         try check(KeyboardShortcuts.all.contains { $0.id == "next-own" && $0.keys == "⌘⇧M" })
     }
 
+    func messageJumpPreviousOwnSkipsHandoff() throws {
+        // 上一条自己发的口令：还没跳过从最后一条口令算起，只认
+        // 自己发的普通消息，交接消息和 AI 回复都跳过；第一条
+        // 之前绕回最后一条。快捷键已登记。
+        let messages = [
+            RelayMessage(isUser: true, text: "口令一"),
+            RelayMessage(isUser: false, text: "回复一"),
+            RelayMessage(isUser: true, text: "交接", handoffCardIDs: [UUID()]),
+            RelayMessage(isUser: true, text: "口令二"),
+        ]
+        let own: (RelayMessage) -> Bool = { $0.isUser && $0.handoffCardIDs == nil }
+        try check(MessageJump.previous(in: messages, before: nil, where: own) == messages[3].id)
+        try check(MessageJump.previous(in: messages, before: messages[3].id, where: own) == messages[0].id)
+        try check(MessageJump.previous(in: messages, before: messages[0].id, where: own) == messages[3].id)
+        try check(KeyboardShortcuts.all.contains { $0.id == "prev-own" && $0.keys == "⌘⌥⇧M" })
+    }
+
     func messageJumpNextHandoffOnlyCards() throws {
         // 下一条交接消息：只认带交接卡的消息，普通口令和 AI 回复
         // 都跳过；最后一条之后绕回第一条。快捷键已登记。
@@ -3240,6 +3280,65 @@ struct WorkflowTests {
         try check(MessageJump.next(in: messages, after: messages[1].id, where: handoff) == messages[3].id)
         try check(MessageJump.next(in: messages, after: messages[3].id, where: handoff) == messages[1].id)
         try check(KeyboardShortcuts.all.contains { $0.id == "next-handoff" && $0.keys == "⌘⇧H" })
+    }
+
+    func messageJumpPreviousHandoffOnlyCards() throws {
+        // 上一条交接消息：还没跳过从最后一条交接算起，只认带
+        // 交接卡的消息，普通口令和 AI 回复都跳过；第一条之前
+        // 绕回最后一条。快捷键已登记。
+        let messages = [
+            RelayMessage(isUser: true, text: "口令一"),
+            RelayMessage(isUser: false, text: "交接一", handoffCardIDs: [UUID()]),
+            RelayMessage(isUser: false, text: "回复一"),
+            RelayMessage(isUser: true, text: "交接二", handoffCardIDs: [UUID(), UUID()]),
+        ]
+        let handoff: (RelayMessage) -> Bool = { $0.handoffCardIDs != nil }
+        try check(MessageJump.previous(in: messages, before: nil, where: handoff) == messages[3].id)
+        try check(MessageJump.previous(in: messages, before: messages[3].id, where: handoff) == messages[1].id)
+        try check(MessageJump.previous(in: messages, before: messages[1].id, where: handoff) == messages[3].id)
+        try check(KeyboardShortcuts.all.contains { $0.id == "prev-handoff" && $0.keys == "⌘⌥⇧H" })
+    }
+
+    func messageJumpNextAttachmentSkipsEmpty() throws {
+        // 下一条带附件的消息：只认真的带了附件的，空附件数组和
+        // 没附件的都跳过；最后一条之后绕回第一条。快捷键已登记。
+        let messages = [
+            RelayMessage(isUser: true, text: "看截图",
+                         attachments: [RelayAttachment(name: "登录页.png", isImage: true)]),
+            RelayMessage(isUser: false, text: "回复一"),
+            RelayMessage(isUser: true, text: "空附件", attachments: []),
+            RelayMessage(isUser: false, text: "日志在这",
+                         attachments: [RelayAttachment(name: "日志.txt", isImage: false)]),
+        ]
+        let attached: (RelayMessage) -> Bool = { !($0.attachments ?? []).isEmpty }
+        try check(MessageJump.next(in: messages, after: nil, where: attached) == messages[0].id)
+        try check(MessageJump.next(in: messages, after: messages[0].id, where: attached) == messages[3].id)
+        try check(MessageJump.next(in: messages, after: messages[3].id, where: attached) == messages[0].id)
+        try check(KeyboardShortcuts.all.contains { $0.id == "next-attachment" && $0.keys == "⌘⇧E" })
+    }
+
+    func regenerateCurrentTurnShortcut() async throws {
+        // ⌘⇧R 重新生成当前分支：没发过口令时不能重新生成、菜单
+        // 项禁用；发过一轮后能重新生成，用户消息不重复写。
+        // 快捷键已登记，敲“重新生成”能查到。
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let attempts = Attempts()
+        let store = RelayStore(dataURL: directory.appending(path: "local.json")) { _, _, _, _, _ in
+            let attempt = await attempts.next()
+            return AgentReply(text: attempt == 1 ? "第一次。" : "第二次。")
+        }
+        store.addProject(name: "示例", directory: directory.path)
+        try check(!store.canRetryCurrentTurn)
+        try check(!store.retryCurrentTurn())
+        try check(store.send("核对退款规则"))
+        try await waitForTurns(store)
+        try check(store.canRetryCurrentTurn)
+        try check(store.retryCurrentTurn())
+        try await waitForTurns(store)
+        try check(store.role?.messages.map(\.text) == ["核对退款规则", "第一次。", "第二次。"])
+        try check(KeyboardShortcuts.all.contains { $0.id == "regenerate" && $0.keys == "⌘⇧R" })
+        try check(KeyboardShortcuts.filter(query: "重新生成").contains { $0.id == "regenerate" })
     }
 
     func templatesShortcutRegistered() throws {
