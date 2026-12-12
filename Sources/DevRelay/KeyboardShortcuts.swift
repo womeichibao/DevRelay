@@ -252,6 +252,11 @@ enum KeyboardShortcuts {
         KeyboardShortcutItem(id: "prev-bound-session-role", keys: "⌃⌥⌘⇧T", action: "上一个已绑会话的分支"),
         KeyboardShortcutItem(id: "next-queued-role", keys: "⌃⌥⌘U", action: "下一个有排队消息的分支"),
         KeyboardShortcutItem(id: "prev-queued-role", keys: "⌃⌥⌘⇧U", action: "上一个有排队消息的分支"),
+        KeyboardShortcutItem(id: "next-failed-turn-role", keys: "⌃⌥⌘V", action: "下一个最近一轮失败的分支"),
+        KeyboardShortcutItem(id: "prev-failed-turn-role", keys: "⌃⌥⌘⇧V", action: "上一个最近一轮失败的分支"),
+        KeyboardShortcutItem(id: "next-requirement-role", keys: "⌃⌥⌘W", action: "下一个子需求分支"),
+        KeyboardShortcutItem(id: "prev-requirement-role", keys: "⌃⌥⌘⇧W", action: "上一个子需求分支"),
+        KeyboardShortcutItem(id: "next-empty-conversation-role", keys: "⌃⌥⌘X", action: "下一个空对话分支"),
     ]
 
     /// 按按键或动作筛（Raycast 命令面板的搜索思路）：快捷键攒到二十多条，

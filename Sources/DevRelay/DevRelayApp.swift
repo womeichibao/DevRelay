@@ -1158,6 +1158,44 @@ struct DevRelayApp: App {
                 Button("上一个有排队消息的分支") { store.jumpToPreviousQueuedRole() }
                     .keyboardShortcut("u", modifiers: [.command, .control, .option, .shift])
                     .disabled(store.previousQueuedRoleTarget == nil)
+                // 下一个最近一轮失败的分支（GitHub
+                // Actions 失败运行巡视的思路）：几支
+                // 分支最近一轮跑挂了时，⌃⌥⌘V 挨个
+                // 落过去巡视，决定重新生成还是改口
+                // 令；没有别的分支最近一轮失败时禁
+                // 用。失败后又跑成功的不算。
+                Button("下一个最近一轮失败的分支") { store.jumpToNextFailedTurnRole() }
+                    .keyboardShortcut("v", modifiers: [.command, .control, .option])
+                    .disabled(store.nextFailedTurnRoleTarget == nil)
+                // 上一个最近一轮失败的分支：⌃⌥⌘V 跳
+                // 过头了 ⌃⌥⌘⇧V 直接退回去，不用绕
+                // 一整圈；没有别的分支最近一轮失败时
+                // 同样禁用。
+                Button("上一个最近一轮失败的分支") { store.jumpToPreviousFailedTurnRole() }
+                    .keyboardShortcut("v", modifiers: [.command, .control, .option, .shift])
+                    .disabled(store.previousFailedTurnRoleTarget == nil)
+                // 下一个子需求分支（Linear 子任务巡视
+                // 的思路）：子需求分支散在几个项目里
+                // 时，⌃⌥⌘W 挨个落过去巡视，看子
+                // PRD 讨论到哪了；没有别的子需求分
+                // 支时禁用。
+                Button("下一个子需求分支") { store.jumpToNextRequirementRole() }
+                    .keyboardShortcut("w", modifiers: [.command, .control, .option])
+                    .disabled(store.nextRequirementRoleTarget == nil)
+                // 上一个子需求分支：⌃⌥⌘W 跳过头了
+                // ⌃⌥⌘⇧W 直接退回去，不用绕一整圈；
+                // 没有别的子需求分支时同样禁用。
+                Button("上一个子需求分支") { store.jumpToPreviousRequirementRole() }
+                    .keyboardShortcut("w", modifiers: [.command, .control, .option, .shift])
+                    .disabled(store.previousRequirementRoleTarget == nil)
+                // 下一个空对话分支（Slack 空频道清理
+                // 巡视的思路）：新建了没开聊、或清过
+                // 对话的分支散在几个项目里时，⌃⌥⌘X
+                // 挨个落过去巡视，决定开场还是归档
+                // 删掉；没有别的空对话分支时禁用。
+                Button("下一个空对话分支") { store.jumpToNextEmptyConversationRole() }
+                    .keyboardShortcut("x", modifiers: [.command, .control, .option])
+                    .disabled(store.nextEmptyConversationRoleTarget == nil)
                 Divider()
                 // 后退 / 前进到看过的分支（浏览器 / VS Code 的思路）：
                 // 在几个项目、几个分支之间来回跳着看时 ⌘[ 直接退回
