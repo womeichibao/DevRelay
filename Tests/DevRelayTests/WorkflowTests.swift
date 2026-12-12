@@ -323,6 +323,7 @@ struct WorkflowTests {
         try tests.turnLogKeepsOnlyRecentTen()
         try tests.turnLogSummaryCountsOutcomes()
         try tests.turnLogLineCopiesOneRecord()
+        try tests.turnLogTextCopiesAllRecords()
         try tests.turnAttentionNudgesOnlyOnNewCompletion()
         try tests.turnNotificationFindsFinishedRoles()
         try tests.turnNotificationTargetRoundTripsThroughPendingTarget()
@@ -357,7 +358,7 @@ struct WorkflowTests {
         try tests.sidebarWidthClampsAndPersists()
         try tests.handoffPaneWidthClampsAndPersists()
         try tests.claudeSessionsCarryLastActive()
-        print("工作流、模型、项目设置、附件与 Markdown 690 项检查通过。")
+        print("工作流、模型、项目设置、附件与 Markdown 693 项检查通过。")
     }
 
     func routesApprovedTaskAndResult() async throws {
@@ -8696,6 +8697,20 @@ struct WorkflowTests {
         let blank = TurnRecord(started: started, duration: 3, outcome: .cancelled,
                                error: "  ", model: " ")
         try check(TurnLog.line(blank) == "\(stamp) · 用时 3 秒 · 已中止")
+    }
+
+    func turnLogTextCopiesAllRecords() throws {
+        // 最近轮次整份文案：一行一条、最新在上，和分支设置里列的
+        // 顺序一样；没有记录时为空串。
+        let started = Date(timeIntervalSince1970: 0)
+        let older = TurnRecord(started: started, duration: 3, outcome: .success)
+        let newer = TurnRecord(started: started.addingTimeInterval(3600),
+                               duration: 65, outcome: .failed,
+                               error: "模拟失败。", model: "gpt-5")
+        try check(TurnLog.text([older, newer])
+            == TurnLog.line(newer) + "\n" + TurnLog.line(older))
+        try check(TurnLog.text([older]) == TurnLog.line(older))
+        try check(TurnLog.text([]).isEmpty)
     }
 
     func recentTurnsRecordSuccessAndFailure() async throws {
