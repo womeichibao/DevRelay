@@ -26,6 +26,10 @@ struct QuickSwitcherSheet: View {
     // 只列置顶的；临时口径，关掉面板再打开回到全部，和只看
     // 未读同一条线。
     @State private var pinnedOnly = false
+    // 只看已归档：归档的分支平时沉底，想找回旧需求那支翻
+    // 记录时只列已归档的；临时口径，关掉面板再打开回到
+    // 全部，和只看未读同一条线。
+    @State private var archivedOnly = false
     // 各分支没发出去的草稿：行里标出来，跳过去之前就知道哪句还留着
     // 半截，和侧边栏分支行的草稿标记同一条线。打开面板时读一次。
     @State private var drafts: [UUID: String] = ComposerDrafts.load()
@@ -52,12 +56,13 @@ struct QuickSwitcherSheet: View {
     private var filtered: [QuickSwitchItem] {
         QuickSwitch.filter(items, query: query, unreadOnly: unreadOnly,
                            pendingOnly: pendingOnly, runningOnly: runningOnly,
-                           draftOnly: draftOnly, pinnedOnly: pinnedOnly)
+                           draftOnly: draftOnly, pinnedOnly: pinnedOnly,
+                           archivedOnly: archivedOnly)
     }
 
     /// 最近用过的分支（Raycast / Linear 的最近使用思路）：没敲字时放面板顶部，
     /// 刚点过的直接点一下就跳过去，不用再敲字找。只看未读、只看
-    /// 待确认、只看执行中、只看草稿或只看置顶开着时最近里也按同一口径筛，和下面的
+    /// 待确认、只看执行中、只看草稿、只看置顶或只看已归档开着时最近里也按同一口径筛，和下面的
     /// 列表一致。
     private var recent: [QuickSwitchItem] {
         guard query.trimmed.isEmpty else { return [] }
@@ -67,6 +72,7 @@ struct QuickSwitcherSheet: View {
         if runningOnly { recents = recents.filter { $0.running } }
         if draftOnly { recents = recents.filter { $0.draft } }
         if pinnedOnly { recents = recents.filter { $0.pinned } }
+        if archivedOnly { recents = recents.filter { $0.archived } }
         return recents
     }
 
@@ -119,7 +125,7 @@ struct QuickSwitcherSheet: View {
                 Divider()
             }
             if filtered.isEmpty {
-                Text(query.trimmed.isEmpty && pinnedOnly ? "没有置顶的分支" : query.trimmed.isEmpty && draftOnly ? "没有留着草稿的分支" : query.trimmed.isEmpty && runningOnly ? "没有正在执行的分支" : query.trimmed.isEmpty && pendingOnly ? "没有待确认的分支" : unreadOnly && query.trimmed.isEmpty ? "没有未读的分支" : "没有匹配的分支")
+                Text(query.trimmed.isEmpty && archivedOnly ? "没有已归档的分支" : query.trimmed.isEmpty && pinnedOnly ? "没有置顶的分支" : query.trimmed.isEmpty && draftOnly ? "没有留着草稿的分支" : query.trimmed.isEmpty && runningOnly ? "没有正在执行的分支" : query.trimmed.isEmpty && pendingOnly ? "没有待确认的分支" : unreadOnly && query.trimmed.isEmpty ? "没有未读的分支" : "没有匹配的分支")
                     .font(.system(size: 13))
                     .foregroundStyle(RelayPalette.muted)
                     .frame(maxWidth: .infinity, alignment: .center)
@@ -151,6 +157,23 @@ struct QuickSwitcherSheet: View {
                     .font(.system(size: 11))
                     .foregroundStyle(RelayPalette.muted)
                 Spacer()
+                // 只看已归档（Slack 已归档频道 / Linear 已归档
+                // 议题的思路）：归档的分支平时沉底，想找回旧
+                // 需求那支翻记录时只列已归档的；开关状态写在
+                // 药丸上，和只看置顶、只看草稿、只看执行中、
+                // 只看待确认、只看未读可以叠加。
+                Button { archivedOnly.toggle() } label: {
+                    Text("只看已归档")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(archivedOnly ? RelayPalette.paper : RelayPalette.muted)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 3)
+                        .background(archivedOnly ? RelayPalette.ink : Color.clear, in: Capsule())
+                        .overlay { Capsule().strokeBorder(RelayPalette.line).allowsHitTesting(false) }
+                }
+                .buttonStyle(.plain)
+                .help("只列已归档的分支")
+                .accessibilityLabel("只看已归档的分支")
                 // 只看置顶（Slack 星标频道 / Linear 收藏的思路）：
                 // 项目和分支攒多了，只想在天天用的几支之间跳时只
                 // 列置顶的；开关状态写在药丸上，和只看草稿、只看
@@ -240,6 +263,7 @@ struct QuickSwitcherSheet: View {
         .onChange(of: runningOnly) { _, _ in selection = filtered.first?.id }
         .onChange(of: draftOnly) { _, _ in selection = filtered.first?.id }
         .onChange(of: pinnedOnly) { _, _ in selection = filtered.first?.id }
+        .onChange(of: archivedOnly) { _, _ in selection = filtered.first?.id }
         .onChange(of: query) { _, _ in selection = filtered.first?.id }
         .onKeyPress(phases: .down) { press in
             guard !filtered.isEmpty else { return .ignored }

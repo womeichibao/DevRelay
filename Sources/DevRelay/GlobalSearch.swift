@@ -475,6 +475,16 @@ enum GlobalSearch {
         attachmentsOnly ? hits.filter { !($0.message.attachments?.isEmpty ?? true) } : hits
     }
 
+    /// 只看已中止的消息命中（ChatGPT / Linear 按状态回看的
+    /// 思路，和对话内搜索只看已中止同一条线）：一轮跑到一半
+    /// 被停掉、回复只流出一半，搜词时同句话在跑完的回复里
+    /// 也出现过，只想看当时中止的那几条接着问；关着时原样
+    /// 返回。只筛消息区，分支、卡片、附件结果不受影响，和
+    /// 只看有附件同一口径。纯函数，方便测试。
+    static func filtered(_ hits: [Hit], cancelledOnly: Bool) -> [Hit] {
+        cancelledOnly ? hits.filter { $0.message.cancelled } : hits
+    }
+
     /// 按回答模型筛消息命中（ChatGPT / Claude 按模型回看的思路，
     /// 和收藏一览按模型筛同一条线）：分支中途换过模型，同句话
     /// 好几个模型都答过时，只想看某个模型给的方案；用户消息和
@@ -505,6 +515,24 @@ enum GlobalSearch {
     /// 纯函数，方便测试。
     static func filtered(_ hits: [CardHit], attachmentsOnly: Bool) -> [CardHit] {
         attachmentsOnly ? hits.filter { !($0.card.attachments?.isEmpty ?? true) } : hits
+    }
+
+    /// 只看验收未完成的卡片命中（Linear / GitHub 任务清单只看
+    /// 未完成项的思路，和交接面板、待处理总览只看验收未完成
+    /// 同一条线）：搜一个词时同句话在验收全勾完的卡上也出现
+    /// 过，只想看验收还没勾完的那几张对着验收审；没写验收的
+    /// 不算、全勾完的不算，关着时原样返回。只筛卡片区，分支、
+    /// 消息、附件结果不受影响，和只看有备注同一口径。纯函数，
+    /// 方便测试。
+    static func filtered(_ hits: [CardHit],
+                         uncheckedAcceptanceOnly: Bool) -> [CardHit] {
+        uncheckedAcceptanceOnly
+            ? hits.filter {
+                AcceptanceChecklist.hasUnchecked(
+                    acceptance: $0.card.acceptance,
+                    checked: Set($0.card.checkedAcceptance))
+            }
+            : hits
     }
 
     /// 命中词分段（GitHub / Linear 的搜索结果思路）：摘要里光写命中处前后

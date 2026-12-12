@@ -235,6 +235,7 @@ struct WorkflowTests {
         try tests.pendingOverviewGroupsFilterByTimeRange()
         try tests.pendingOverviewGroupsFilterNotedOnly()
         try tests.pendingOverviewGroupsFilterUncheckedAcceptanceOnly()
+        try tests.pendingOverviewGroupsFilterAttachmentsOnly()
         try tests.pendingOverviewFlattenedFollowsScreenOrder()
         try tests.pendingOverviewMarkdownExportsShownCards()
         try tests.pendingOverviewOverduePreferencePersists()
@@ -251,6 +252,7 @@ struct WorkflowTests {
         try tests.starredOverviewGroupsFilterByTimeRange()
         try tests.starredOverviewGroupsFilterAttachmentsOnly()
         try tests.starredOverviewGroupsFilterByModel()
+        try tests.starredOverviewGroupsFilterCancelledOnly()
         try tests.starredOverviewFlattenedFollowsScreenOrder()
         try tests.starredOverviewMarkdownExportsShownEntries()
         try tests.starredOverviewSortOldestFirstReversesEntries()
@@ -263,6 +265,7 @@ struct WorkflowTests {
         try tests.quickSwitchFiltersRunningOnly()
         try tests.quickSwitchFiltersDraftOnly()
         try tests.quickSwitchFiltersPinnedOnly()
+        try tests.quickSwitchFiltersArchivedOnly()
         try await tests.duplicateCardCopiesTaskAsPending()
         try tests.sendKeyPreferencePersists()
         try tests.cardGroupingSortsOldestAndNewestFirst()
@@ -332,16 +335,18 @@ struct WorkflowTests {
         try tests.globalSearchFiltersMessagesBySender()
         try tests.globalSearchFiltersStarredOnly()
         try tests.globalSearchFiltersAttachmentsOnly()
+        try tests.globalSearchFiltersCancelledOnly()
         try tests.globalSearchFiltersAttachmentsByKind()
         try tests.globalSearchFiltersMessagesByModel()
         try tests.globalSearchFiltersCardsNotedOnly()
         try tests.globalSearchFiltersCardsAttachmentsOnly()
+        try tests.globalSearchFiltersCardsUncheckedAcceptanceOnly()
         try tests.globalSearchMarkdownExportsShownResults()
         try tests.appearancePreferenceMapsAndPersists()
         try tests.sidebarWidthClampsAndPersists()
         try tests.handoffPaneWidthClampsAndPersists()
         try tests.claudeSessionsCarryLastActive()
-        print("工作流、模型、项目设置、附件与 Markdown 592 项检查通过。")
+        print("工作流、模型、项目设置、附件与 Markdown 617 项检查通过。")
     }
 
     func routesApprovedTaskAndResult() async throws {
@@ -5778,6 +5783,55 @@ struct WorkflowTests {
         try check(queried.first?.cards.map(\.title) == ["没勾卡"])
     }
 
+    func pendingOverviewGroupsFilterAttachmentsOnly() throws {
+        // 待处理总览只看有附件：卡跟着截图或文件一起派的时
+        // 跨项目先挑带了附件的对着原图审，附件为空数组的不
+        // 算、没带附件的项目不成组；和只看有备注、关键字叠
+        // 加，关着时和以前一样。
+        let now = Date(timeIntervalSince1970: 1_700_000_000)
+        var projectA = RelayProject(name: "甲项目", directory: "/tmp/a")
+        let businessA = try require(projectA.business)
+        let developerA = try require(projectA.roles.first { $0.kind == .developer })
+        projectA.cards = [
+            RelayCard(source: businessA.id, target: developerA.id, title: "带截图卡",
+                      brief: "登录", created: now.addingTimeInterval(-2 * 86400),
+                      attachments: [RelayAttachment(name: "登录页.png", isImage: true)],
+                      note: "对着截图改"),
+            RelayCard(source: businessA.id, target: developerA.id, title: "没附件卡",
+                      brief: "登录", created: now.addingTimeInterval(-3600)),
+            RelayCard(source: businessA.id, target: developerA.id, title: "空附件卡",
+                      brief: "支付", created: now.addingTimeInterval(-1800),
+                      attachments: []),
+            RelayCard(source: businessA.id, target: developerA.id, title: "带日志卡",
+                      brief: "支付", created: now.addingTimeInterval(-900),
+                      attachments: [RelayAttachment(name: "日志.txt", isImage: false)]),
+        ]
+        var projectB = RelayProject(name: "乙项目", directory: "/tmp/b")
+        let businessB = try require(projectB.business)
+        let developerB = try require(projectB.roles.first { $0.kind == .developer })
+        projectB.cards = [
+            RelayCard(source: businessB.id, target: developerB.id, title: "乙没附件卡",
+                      brief: "做事", created: now.addingTimeInterval(-3600)),
+        ]
+        let projects = [projectA, projectB]
+        try check(PendingOverview.groups(projects: projects, now: now)
+            .map(\.cards.count) == [4, 1])
+        let attached = PendingOverview.groups(
+            projects: projects, attachmentsOnly: true, now: now)
+        try check(attached.count == 1)
+        try check(attached.first?.cards.map(\.title) == ["带截图卡", "带日志卡"])
+        // 和只看有备注叠加：带附件又留过话的只剩带截图那张。
+        let notedAttached = PendingOverview.groups(
+            projects: projects, notedOnly: true,
+            attachmentsOnly: true, now: now)
+        try check(notedAttached.first?.cards.map(\.title) == ["带截图卡"])
+        // 和关键字叠加：搜“支付”只剩带日志的那张，空附件不算。
+        let queried = PendingOverview.groups(
+            projects: projects, query: "支付",
+            attachmentsOnly: true, now: now)
+        try check(queried.first?.cards.map(\.title) == ["带日志卡"])
+    }
+
     func pendingOverviewFlattenedFollowsScreenOrder() throws {
         // 待处理总览键盘导航：扁平列按屏幕上的顺序排——项目、接收分支
         // 段（按分支顺序，不是卡的创建时间交错）、段内最老优先；每行
@@ -6340,6 +6394,49 @@ struct WorkflowTests {
                                          now: now).isEmpty)
     }
 
+    func starredOverviewGroupsFilterCancelledOnly() throws {
+        // 收藏一览只看已中止：只留中止后留下的半截回复收藏，
+        // 答完的和没收藏的不混进来，没已中止收藏的项目不成
+        // 组；和发送者、关键字叠加，关着时和以前一样全部都列。
+        let now = Date(timeIntervalSince1970: 1_700_000_000)
+        var projectA = RelayProject(name: "甲项目", directory: "/tmp/a")
+        var developerA = try require(projectA.roles.first { $0.kind == .developer })
+        developerA.messages = [
+            RelayMessage(isUser: false, text: "答到一半要点", starred: true,
+                         created: now, cancelled: true),
+            RelayMessage(isUser: false, text: "答完了要点", starred: true,
+                         created: now.addingTimeInterval(-3600)),
+            RelayMessage(isUser: true, text: "我的口径要点", starred: true,
+                         created: now.addingTimeInterval(-7200)),
+            RelayMessage(isUser: false, text: "没收藏别混进来",
+                         created: now, cancelled: true),
+        ]
+        projectA.roles.replaceByID(developerA)
+        var projectB = RelayProject(name: "乙项目", directory: "/tmp/b")
+        var businessB = try require(projectB.business)
+        businessB.messages = [
+            RelayMessage(isUser: false, text: "乙答完了要点", starred: true,
+                         created: now),
+        ]
+        projectB.roles.replaceByID(businessB)
+        let projects = [projectA, projectB]
+        func texts(_ groups: [StarredOverview.Group]) -> [String] {
+            groups.first?.sections.first?.entries.map(\.message.text) ?? []
+        }
+        try check(texts(StarredOverview.groups(projects: projects, now: now))
+                  == ["答到一半要点", "答完了要点", "我的口径要点"])
+        let cancelled = StarredOverview.groups(projects: projects,
+                                               cancelledOnly: true, now: now)
+        try check(texts(cancelled) == ["答到一半要点"])
+        try check(cancelled.count == 1)
+        // 和发送者叠加：只看我的消息又只看已中止，交集为空。
+        try check(StarredOverview.groups(projects: projects, sender: .mine,
+                                         cancelledOnly: true, now: now).isEmpty)
+        // 和关键字叠加：搜答完了再只看已中止，交集为空。
+        try check(StarredOverview.groups(projects: projects, query: "答完了",
+                                         cancelledOnly: true, now: now).isEmpty)
+    }
+
     func starredOverviewFlattenedFollowsScreenOrder() throws {
         // 收藏一览键盘导航：扁平列按屏幕上的顺序排——项目、分支段
         // （按分支顺序，不是收藏时间交错）、段内最新在上；每行带
@@ -6722,6 +6819,37 @@ struct WorkflowTests {
         // 和只看草稿叠加：置顶又留着草稿的还是甲项目开发。
         try check(QuickSwitch.filter(items, query: "", draftOnly: true,
                                      pinnedOnly: true).map(\.project) == ["甲项目"])
+    }
+
+    func quickSwitchFiltersArchivedOnly() throws {
+        // ⌘K 只看已归档：只留已归档的分支，项目分组顺序不变；
+        // 和查询、只看置顶、只看未读叠加时都算数，关着时和
+        // 以前一样全列。
+        let projectA = UUID()
+        let projectB = UUID()
+        let items = [
+            QuickSwitchItem(id: UUID(), name: "开发", project: "甲项目", projectID: projectA,
+                            model: "gpt-5", pending: 0, archived: false, unread: 2,
+                            pinned: true),
+            QuickSwitchItem(id: UUID(), name: "旧需求", project: "甲项目", projectID: projectA,
+                            model: "claude", pending: 0, archived: true, unread: 1),
+            QuickSwitchItem(id: UUID(), name: "开发", project: "乙项目", projectID: projectB,
+                            model: "gpt-5", pending: 0, archived: false),
+            QuickSwitchItem(id: UUID(), name: "主业务", project: "乙项目", projectID: projectB,
+                            model: "gpt-5", pending: 0, archived: true, pinned: true),
+        ]
+        try check(QuickSwitch.filter(items, query: "").count == 4)
+        let archived = QuickSwitch.filter(items, query: "", archivedOnly: true)
+        try check(archived.map(\.project) == ["甲项目", "乙项目"])
+        try check(archived.map(\.name) == ["旧需求", "主业务"])
+        try check(archived.allSatisfy { $0.archived })
+        try check(QuickSwitch.filter(items, query: "开发", archivedOnly: true).isEmpty)
+        // 和只看置顶叠加：已归档又置顶的只剩乙项目主业务。
+        try check(QuickSwitch.filter(items, query: "", pinnedOnly: true,
+                                     archivedOnly: true).map(\.project) == ["乙项目"])
+        // 和只看未读叠加：已归档又有未读的只剩甲项目旧需求。
+        try check(QuickSwitch.filter(items, query: "", unreadOnly: true,
+                                     archivedOnly: true).map(\.name) == ["旧需求"])
     }
 
     func duplicateCardCopiesTaskAsPending() async throws {
@@ -7632,6 +7760,35 @@ struct WorkflowTests {
         try check(partial.attachmentsOnly == false)
     }
 
+    func globalSearchFiltersCancelledOnly() throws {
+        // 全局搜索只看已中止：一轮跑到一半被停掉、回复只流
+        // 出一半，搜词时只留当时中止的那几条，顺序不变；关
+        // 着时原样返回，和只看有附件、只看收藏叠加时都算数。
+        let roleID = UUID()
+        let projectID = UUID()
+        func hit(_ message: RelayMessage) -> GlobalSearch.Hit {
+            GlobalSearch.Hit(roleID: roleID, roleName: "开发",
+                             projectID: projectID, projectName: "示例", message: message)
+        }
+        let hits = [
+            hit(RelayMessage(isUser: true, text: "登录问题在这")),
+            hit(RelayMessage(isUser: false, text: "登录答到一半",
+                             attachments: [RelayAttachment(name: "登录.png", isImage: true)],
+                             starred: true, cancelled: true)),
+            hit(RelayMessage(isUser: false, text: "登录答完了")),
+            hit(RelayMessage(isUser: false, text: "登录又停了", cancelled: true)),
+        ]
+        try check(GlobalSearch.filtered(hits, cancelledOnly: false).count == 4)
+        try check(GlobalSearch.filtered(hits, cancelledOnly: true).map(\.message.text)
+                  == ["登录答到一半", "登录又停了"])
+        try check(GlobalSearch.filtered(
+            GlobalSearch.filtered(hits, attachmentsOnly: true), cancelledOnly: true)
+            .map(\.message.text) == ["登录答到一半"])
+        try check(GlobalSearch.filtered(
+            GlobalSearch.filtered(hits, starredOnly: true), cancelledOnly: true)
+            .map(\.message.text) == ["登录答到一半"])
+    }
+
     func globalSearchFiltersAttachmentsByKind() throws {
         // 全局搜索附件按类型筛：同名附件里截图和日志文件混在
         // 一起时只看图片或只看文件，顺序不变；全部附件时原样
@@ -7754,6 +7911,39 @@ struct WorkflowTests {
         let both = GlobalSearch.filtered(
             GlobalSearch.filtered(hits, notedOnly: true), attachmentsOnly: true)
         try check(both.map(\.card.title) == ["登录带截图"])
+    }
+
+    func globalSearchFiltersCardsUncheckedAcceptanceOnly() throws {
+        // 全局搜索卡片只看验收未完成：同句话在验收全勾完的
+        // 卡上也出现过时，只留验收还没勾完的那几张，没写
+        // 验收的不算；关着时原样全留，和只看有附件叠加。
+        var project = RelayProject(name: "示例", directory: "/tmp")
+        let business = try require(project.business)
+        let developer = try require(project.roles.first { $0.kind == .developer })
+        project.cards = [
+            RelayCard(source: business.id, target: developer.id, title: "登录勾一半",
+                      brief: "登录", acceptance: "- 能登录\n- 能退出",
+                      attachments: [RelayAttachment(name: "登录页.png", isImage: true)],
+                      checkedAcceptance: [0]),
+            RelayCard(source: business.id, target: developer.id, title: "登录全勾完",
+                      brief: "登录", acceptance: "- 能登录",
+                      checkedAcceptance: [0]),
+            RelayCard(source: business.id, target: developer.id, title: "登录没验收",
+                      brief: "登录"),
+            RelayCard(source: developer.id, target: business.id, title: "登录没勾",
+                      brief: "登录", acceptance: "- 能登录", status: .sent),
+        ]
+        let hits = GlobalSearch.searchCards(in: project, query: "登录")
+        try check(hits.map(\.card.title)
+                  == ["登录勾一半", "登录全勾完", "登录没验收", "登录没勾"])
+        try check(GlobalSearch.filtered(hits, uncheckedAcceptanceOnly: false).count == 4)
+        try check(GlobalSearch.filtered(hits, uncheckedAcceptanceOnly: true)
+            .map(\.card.title) == ["登录勾一半", "登录没勾"])
+        // 和只看有附件叠加：验收未完又带附件的只剩勾一半那张。
+        let both = GlobalSearch.filtered(
+            GlobalSearch.filtered(hits, attachmentsOnly: true),
+            uncheckedAcceptanceOnly: true)
+        try check(both.map(\.card.title) == ["登录勾一半"])
     }
 
     func globalSearchMarkdownExportsShownResults() throws {

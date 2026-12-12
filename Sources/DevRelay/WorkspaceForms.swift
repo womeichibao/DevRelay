@@ -2478,6 +2478,14 @@ struct GlobalSearchSheet: View {
     // 附件的那几张；只筛卡片区，临时口径不持久化，和卡片
     // 只看有备注同一条线。
     @State private var cardAttachmentsOnly = false
+    // 卡片只看验收未完成：验收还没勾完的卡搜词时先挑出来对着
+    // 验收审；只筛卡片区，临时口径不持久化，和卡片只看有
+    // 附件同一条线。
+    @State private var cardUncheckedAcceptanceOnly = false
+    // 消息只看已中止：一轮跑到一半被停掉、回复只流出一半，
+    // 搜词时只看当时中止的那几条接着问；只筛消息区，临时
+    // 口径不持久化，和卡片只看验收未完成同一条线。
+    @State private var cancelledOnly = false
     // 附件按类型筛：同名附件里截图和日志文件混在一起时只看
     // 图片或只看文件；只筛附件区，临时口径不持久化，和按
     // 模型筛、卡片只看有备注同一条线。
@@ -2558,22 +2566,26 @@ struct GlobalSearchSheet: View {
                 GlobalSearch.filtered(
                     GlobalSearch.filtered(
                         GlobalSearch.filtered(
-                            GlobalSearch.sorted(GlobalSearch.search(in: scopedProjects, query: query, options: options), by: sort),
-                            range: timeRange),
-                        speaker: speaker),
-                    starredOnly: starredOnly),
-                attachmentsOnly: attachmentsOnly),
-            model: filterModel)
+                            GlobalSearch.filtered(
+                                GlobalSearch.sorted(GlobalSearch.search(in: scopedProjects, query: query, options: options), by: sort),
+                                range: timeRange),
+                            speaker: speaker),
+                        starredOnly: starredOnly),
+                    attachmentsOnly: attachmentsOnly),
+                model: filterModel),
+            cancelledOnly: cancelledOnly)
     }
 
     private var allCardHits: [GlobalSearch.CardHit] {
         GlobalSearch.filtered(
             GlobalSearch.filtered(
                 GlobalSearch.filtered(
-                    GlobalSearch.sorted(GlobalSearch.searchCards(in: scopedProjects, query: query, options: options), by: sort),
-                    range: timeRange),
-                notedOnly: cardNotedOnly),
-            attachmentsOnly: cardAttachmentsOnly)
+                    GlobalSearch.filtered(
+                        GlobalSearch.sorted(GlobalSearch.searchCards(in: scopedProjects, query: query, options: options), by: sort),
+                        range: timeRange),
+                    notedOnly: cardNotedOnly),
+                attachmentsOnly: cardAttachmentsOnly),
+            uncheckedAcceptanceOnly: cardUncheckedAcceptanceOnly)
     }
 
     private var allAttachmentHits: [GlobalSearch.AttachmentHit] {
@@ -2673,6 +2685,8 @@ struct GlobalSearchSheet: View {
             .onChange(of: filterModel) { _, _ in selectedIndex = 0 }
             .onChange(of: cardNotedOnly) { _, _ in selectedIndex = 0 }
             .onChange(of: cardAttachmentsOnly) { _, _ in selectedIndex = 0 }
+            .onChange(of: cardUncheckedAcceptanceOnly) { _, _ in selectedIndex = 0 }
+            .onChange(of: cancelledOnly) { _, _ in selectedIndex = 0 }
             .onChange(of: attachmentKind) { _, _ in selectedIndex = 0 }
             .onKeyPress(phases: .down) { press in handleSearchKeyPress(press) }
         } actions: {
@@ -2882,6 +2896,25 @@ struct GlobalSearchSheet: View {
                         .buttonStyle(.plain)
                         .help("消息结果只看收藏过的")
                         .accessibilityLabel("只看收藏的消息")
+                        // 只看已中止：一轮跑到一半被停掉、回复只流
+                        // 出一半，搜词时只看当时中止的那几条接着
+                        // 问；只筛消息区，开关状态写在药丸上。
+                        Button { cancelledOnly.toggle() } label: {
+                            HStack(spacing: 3) {
+                                Image(systemName: "stop.circle")
+                                    .font(.system(size: 9, weight: .semibold))
+                                Text("只看已中止")
+                            }
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(cancelledOnly ? RelayPalette.paper : RelayPalette.muted)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3)
+                            .background(cancelledOnly ? RelayPalette.ink : Color.clear, in: Capsule())
+                            .overlay { Capsule().strokeBorder(RelayPalette.line).allowsHitTesting(false) }
+                        }
+                        .buttonStyle(.plain)
+                        .help("消息结果只看已中止的回复")
+                        .accessibilityLabel("只看已中止的消息")
                         // 卡片只看有备注：备注里写着为什么先不确认、
                         // 要等谁，搜词时只看当时留过话的那几张；
                         // 只筛卡片区，开关状态写在药丸上。
@@ -2916,6 +2949,21 @@ struct GlobalSearchSheet: View {
                         .buttonStyle(.plain)
                         .help("卡片结果只看带了附件的")
                         .accessibilityLabel("只看有附件的卡片")
+                        // 卡片只看验收未完成：验收还没勾完的卡搜词
+                        // 时先挑出来对着验收审；只筛卡片区，开关
+                        // 状态写在药丸上。
+                        Button { cardUncheckedAcceptanceOnly.toggle() } label: {
+                            Text("卡片验收未完")
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(cardUncheckedAcceptanceOnly ? RelayPalette.paper : RelayPalette.muted)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 3)
+                                .background(cardUncheckedAcceptanceOnly ? RelayPalette.ink : Color.clear, in: Capsule())
+                                .overlay { Capsule().strokeBorder(RelayPalette.line).allowsHitTesting(false) }
+                        }
+                        .buttonStyle(.plain)
+                        .help("卡片结果只看验收还没勾完的")
+                        .accessibilityLabel("只看验收未完成的卡片")
                     }
                 }
                 if query.trimmed.isEmpty {
@@ -3543,6 +3591,11 @@ struct PendingOverviewSheet: View {
     // 完的卡跨项目先挑出来对着验收审；临时口径，不持久化，
     // 和只看有备注同一条线。
     @State private var filterUncheckedAcceptanceOnly = false
+    // 只看有附件（Slack 搜索按内容类型筛的思路，和交接面板、
+    // 全局搜索卡片只看有附件同一条线）：卡跟着截图或文件一起
+    // 派的时跨项目先挑带了附件的对着原图审；临时口径，不
+    // 持久化，和只看验收未完成同一条线。
+    @State private var filterAttachmentsOnly = false
     // 排序（Linear 收件箱排序的思路）：默认最老优先先审等最久的，
     // 刚派完一轮想先看新回传时切最新优先；和只看超期一起记下来，
     // 下次打开接着上次的口径。
@@ -3558,7 +3611,8 @@ struct PendingOverviewSheet: View {
                                query: query, kind: filterKind, projectID: filterProjectID,
                                sort: sort, targetID: filterTargetID, sourceID: filterSourceID,
                                range: filterRange, notedOnly: filterNotedOnly,
-                               uncheckedAcceptanceOnly: filterUncheckedAcceptanceOnly)
+                               uncheckedAcceptanceOnly: filterUncheckedAcceptanceOnly,
+                               attachmentsOnly: filterAttachmentsOnly)
     }
 
     /// 有待确认卡的项目：项目菜单只列这些，选了没卡的项目只会
@@ -3650,7 +3704,7 @@ struct PendingOverviewSheet: View {
         DialogFrame(title: "待处理总览", symbol: "tray.full", width: 560) {
             VStack(alignment: .leading, spacing: 12) {
                 HStack(spacing: 8) {
-                    Text(!query.trimmed.isEmpty || filterKind != nil || filterProjectID != nil || filterTargetID != nil || filterSourceID != nil || filterRange != .all || filterNotedOnly || filterUncheckedAcceptanceOnly
+                    Text(!query.trimmed.isEmpty || filterKind != nil || filterProjectID != nil || filterTargetID != nil || filterSourceID != nil || filterRange != .all || filterNotedOnly || filterUncheckedAcceptanceOnly || filterAttachmentsOnly
                          ? "筛出 \(shownCount) 张待确认交接，按\(sort.title)排。"
                          : overdueOnly
                          ? "全部项目共 \(shownCount) 张超期待确认交接，按\(sort.title)排。"
@@ -3933,6 +3987,28 @@ struct PendingOverviewSheet: View {
                     .fixedSize()
                     .help("只看验收还没勾完的待确认交接")
                     .accessibilityLabel("只看验收未完成的待确认交接")
+                    // 只看有附件药丸：卡跟着截图或文件一起派的时
+                    // 跨项目先挑带了附件的对着原图审，和项目、类
+                    // 型、接收/来源、时间、只看超期、只看有备注、
+                    // 验收未完、关键字叠加筛，导出跟着走；开关
+                    // 状态写在药丸上。
+                    Button { filterAttachmentsOnly.toggle() } label: {
+                        HStack(spacing: 3) {
+                            Image(systemName: "paperclip")
+                                .font(.system(size: 9, weight: .semibold))
+                            Text("有附件")
+                        }
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(filterAttachmentsOnly ? RelayPalette.paper : RelayPalette.muted)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(filterAttachmentsOnly ? RelayPalette.ink : Color.clear, in: Capsule())
+                        .overlay { Capsule().strokeBorder(RelayPalette.line).allowsHitTesting(false) }
+                    }
+                    .buttonStyle(.plain)
+                    .fixedSize()
+                    .help("只看带了附件的待确认交接")
+                    .accessibilityLabel("只看有附件的待确认交接")
                 }
                 if groups.isEmpty {
                     VStack(spacing: 7) {
@@ -3953,6 +4029,8 @@ struct PendingOverviewSheet: View {
                              ? "暂无写了备注的待确认交接"
                              : filterUncheckedAcceptanceOnly
                              ? "暂无验收未完成的待确认交接"
+                             : filterAttachmentsOnly
+                             ? "暂无带附件的待确认交接"
                              : filterRange != .all
                              ? "这个时间范围内暂无符合筛选的待确认交接"
                              : overdueOnly ? "暂无超期待确认交接" : "暂无待确认交接")
@@ -4086,6 +4164,7 @@ struct PendingOverviewSheet: View {
             .onChange(of: filterRange) { _, _ in selectedIndex = 0 }
             .onChange(of: filterNotedOnly) { _, _ in selectedIndex = 0 }
             .onChange(of: filterUncheckedAcceptanceOnly) { _, _ in selectedIndex = 0 }
+            .onChange(of: filterAttachmentsOnly) { _, _ in selectedIndex = 0 }
             .onChange(of: overdueOnly) { _, _ in selectedIndex = 0 }
             .onChange(of: sort) { _, value in
                 selectedIndex = 0
@@ -4198,6 +4277,11 @@ struct StarredOverviewSheet: View {
     // 模型给的方案时收窄到它；临时口径，不持久化，和只看有
     // 附件同一条线。菜单只列收藏里出现过的模型。
     @State private var filterModel: String?
+    // 只看已中止（ChatGPT / Linear 按状态回看的思路，和对话内
+    // 搜索、全局搜索只看已中止同一条线）：当时标了星想回头
+    // 接着问的半截结论只看这几条；临时口径，不持久化，和按
+    // 模型筛同一条线。
+    @State private var cancelledOnly = false
     // 键盘导航选中的行（Slack Saved Items / Raycast 列表键盘流的思
     // 路）：收藏攒多了上下键移动、回车跳到那条消息，不用鼠标一条
     // 一条点；和待处理总览、全局搜索同一条线。
@@ -4210,7 +4294,7 @@ struct StarredOverviewSheet: View {
         StarredOverview.groups(projects: store.data.projects, query: query, sender: sender,
                                projectID: filterProjectID, sort: sort, roleID: filterRoleID,
                                range: timeRange, attachmentsOnly: attachmentsOnly,
-                               model: filterModel)
+                               model: filterModel, cancelledOnly: cancelledOnly)
     }
 
     /// 有收藏的项目：项目菜单只列这些，选了没收藏的项目只会看到
@@ -4290,7 +4374,7 @@ struct StarredOverviewSheet: View {
         DialogFrame(title: "收藏一览", symbol: "star", width: 560) {
             VStack(alignment: .leading, spacing: 12) {
                 HStack(spacing: 8) {
-                    Text(query.trimmed.isEmpty && sender == .all && filterProjectID == nil && filterRoleID == nil && timeRange == .all && !attachmentsOnly && filterModel == nil
+                    Text(query.trimmed.isEmpty && sender == .all && filterProjectID == nil && filterRoleID == nil && timeRange == .all && !attachmentsOnly && filterModel == nil && !cancelledOnly
                          ? "全部项目共 \(total) 条收藏，点一下跳到那条消息。"
                          : "筛出 \(shown) 条收藏，点一下跳到那条消息。")
                         .font(.system(size: 12))
@@ -4493,6 +4577,27 @@ struct StarredOverviewSheet: View {
                     .fixedSize()
                     .help("只看带了附件的收藏")
                     .accessibilityLabel("只看有附件的收藏")
+                    // 只看已中止药丸：当时标了星想回头接着问的
+                    // 半截结论只看这几条，和项目、分支、时间、
+                    // 关键字、发送者、只看有附件、模型叠加筛，
+                    // 导出跟着走；开关状态写在药丸上。
+                    Button { cancelledOnly.toggle() } label: {
+                        HStack(spacing: 3) {
+                            Image(systemName: "stop.circle")
+                                .font(.system(size: 9, weight: .semibold))
+                            Text("只看已中止")
+                        }
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(cancelledOnly ? RelayPalette.paper : RelayPalette.muted)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(cancelledOnly ? RelayPalette.ink : Color.clear, in: Capsule())
+                        .overlay { Capsule().strokeBorder(RelayPalette.line).allowsHitTesting(false) }
+                    }
+                    .buttonStyle(.plain)
+                    .fixedSize()
+                    .help("只看已中止的收藏")
+                    .accessibilityLabel("只看已中止的收藏")
                     // 模型菜单：只看某个模型答的收藏，和项目、分支、
                     // 时间、关键字、发送者叠加筛，导出导的也是筛
                     // 出来的这几条；菜单里只列收藏里出现过的模型，
@@ -4546,6 +4651,7 @@ struct StarredOverviewSheet: View {
                              : sender != .all ? "没有\(sender.title)的收藏"
                              : filterModel != nil ? "没有\(filterModel ?? "")答的收藏"
                              : attachmentsOnly ? "没有带附件的收藏"
+                             : cancelledOnly ? "没有已中止的收藏"
                              : timeRange != .all ? "这个时间范围内暂无符合筛选的收藏"
                              : filterRoleID != nil ? "这个分支暂无符合筛选的收藏"
                              : "这个项目暂无符合筛选的收藏")
@@ -4677,6 +4783,7 @@ struct StarredOverviewSheet: View {
             .onChange(of: timeRange) { _, _ in selectedIndex = 0 }
             .onChange(of: attachmentsOnly) { _, _ in selectedIndex = 0 }
             .onChange(of: filterModel) { _, _ in selectedIndex = 0 }
+            .onChange(of: cancelledOnly) { _, _ in selectedIndex = 0 }
             // 键盘导航（待处理总览同款）：搜索框获焦时上下键在收藏之间
             // 移动，回车跳到当前行；没收藏时不拦截，免得挡住别的按键。
             .onKeyPress(phases: .down) { press in

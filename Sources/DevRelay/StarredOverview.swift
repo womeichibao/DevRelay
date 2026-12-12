@@ -90,12 +90,17 @@ enum StarredOverview {
     /// 混在一起，只想回看某个模型给的方案时收窄到它；nil 看
     /// 全部模型，和项目、分支、时间、关键字、发送者叠加。用户
     /// 消息和没记模型的老回复不算任何模型，筛了模型就不出现。
+    /// 只看已中止时只留中止后留下的半截回复（ChatGPT / Linear
+    /// 按状态回看的思路，和对话内搜索、全局搜索只看已中止同
+    /// 一条线）：当时标了星想回头接着问的半截结论，只看这几
+    /// 条不用翻过一堆答完的收藏；默认关着，和以前一样。
     static func groups(projects: [RelayProject], query: String = "",
                        sender: Sender = .all, projectID: UUID? = nil,
                        sort: Sort = .newestFirst, roleID: UUID? = nil,
                        range: GlobalSearch.TimeRange = .all,
                        attachmentsOnly: Bool = false,
                        model: String? = nil,
+                       cancelledOnly: Bool = false,
                        now: Date = Date()) -> [Group] {
         let query = query.trimmed
         return projects.filter { projectID == nil || $0.id == projectID }.compactMap { project in
@@ -105,6 +110,7 @@ enum StarredOverview {
                     guard message.starred else { return false }
                     guard range.contains(message.created, now: now) else { return false }
                     if attachmentsOnly, message.attachments?.isEmpty ?? true { return false }
+                    if cancelledOnly, !message.cancelled { return false }
                     if let model, message.model?.trimmed != model { return false }
                     if sender == .mine, !message.isUser { return false }
                     if sender == .ai, message.isUser { return false }
