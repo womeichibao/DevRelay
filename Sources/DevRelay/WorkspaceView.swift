@@ -3401,6 +3401,10 @@ private struct HandoffPane: View {
     // 卡，只想看这周的交接时收窄到最近；和状态、分组、排序
     // 一起记进偏好，下次打开接着上次的口径。
     @State private var filterRange: GlobalSearch.TimeRange = HandoffPanePreferences.load().range
+    // 只看有备注（Linear 只看带评论议题的思路）：备注里写着为
+    // 什么先不确认、要等谁，审卡前先把留过话的几张挑出来看；
+    // 和接收/来源一样是本项目的临时口径，不记进偏好。
+    @State private var filterNotedOnly = false
     @State private var filterQuery = ""
     // 交接卡分组（Linear 的分组视图）：待处理卡多时按接收分支或按状态分段列出，
     // 找某个分支或某类状态的卡不用在整列里扫；分组在筛选之后做，只分筛出来的卡。
@@ -3426,7 +3430,8 @@ private struct HandoffPane: View {
 
     private var filtering: Bool {
         filterStatus != .all || filterTarget != nil || filterSource != nil
-            || filterKind != nil || filterRange != .all || !filterQuery.trimmed.isEmpty
+            || filterKind != nil || filterRange != .all || filterNotedOnly
+            || !filterQuery.trimmed.isEmpty
     }
 
     /// 面板现在列出来的卡：筛选和排序都算完的那一份，列表和导出
@@ -3435,7 +3440,8 @@ private struct HandoffPane: View {
         CardFilter.visible(cards: showingHistory ? history : awaiting,
                            status: filterStatus, target: filterTarget,
                            source: filterSource, kind: filterKind,
-                           query: filterQuery, range: filterRange, sortOrder: sortOrder,
+                           query: filterQuery, range: filterRange,
+                           notedOnly: filterNotedOnly, sortOrder: sortOrder,
                            roleName: { project.role($0)?.name })
     }
 
@@ -3776,6 +3782,7 @@ private struct HandoffPane: View {
                         filterSource = nil
                         filterKind = nil
                         filterRange = .all
+                        filterNotedOnly = false
                         filterQuery = ""
                         grouping = .none
                         sortOrder = .oldestFirst
@@ -3871,6 +3878,23 @@ private struct HandoffPane: View {
                 .fixedSize()
                 .help("只看某个时间范围内建的交接卡")
                 .accessibilityLabel("交接卡时间范围，当前\(filterRange.title)")
+                // 只看有备注药丸：备注里写着为什么先不确认、要等
+                // 谁，审卡前先把留过话的几张挑出来看，和状态、
+                // 类型、时间、关键字叠加筛，导出跟着走；开关状态
+                // 写在药丸上，忘了开过也看得出来。
+                Button { filterNotedOnly.toggle() } label: {
+                    Text("只看有备注")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(filterNotedOnly ? RelayPalette.paper : RelayPalette.muted)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(filterNotedOnly ? RelayPalette.ink : Color.clear, in: Capsule())
+                        .overlay { Capsule().strokeBorder(RelayPalette.line).allowsHitTesting(false) }
+                }
+                .buttonStyle(.plain)
+                .fixedSize()
+                .help("只看写了备注的交接卡")
+                .accessibilityLabel("只看有备注的交接卡")
             }
         }
     }

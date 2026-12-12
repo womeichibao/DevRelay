@@ -57,6 +57,7 @@ struct WorkflowTests {
         try tests.cardFilterAppliesStatusTargetQuery()
         try tests.cardFilterKeywordMatchesAcceptanceAndNote()
         try tests.cardFilterAppliesTimeRange()
+        try tests.cardFilterAppliesNotedOnly()
         try tests.cardFilterAppliesKind()
         try tests.cardFilterVisibleComposesFilterAndSort()
         try tests.conversationExportMarkdown()
@@ -212,6 +213,7 @@ struct WorkflowTests {
         try tests.sessionChoiceFilterMatchesTitleDirectoryAndID()
         try tests.sessionChoiceSortedByRecency()
         try tests.sessionChoiceBoundFirstPinsCurrentBinding()
+        try tests.sessionChoiceFilterByTimeRange()
         try tests.composerDraftMarksUnsentText()
         try tests.recentSearchesKeepMostRecentFive()
         try tests.recentSearchesRemoveSingleTerm()
@@ -225,6 +227,7 @@ struct WorkflowTests {
         try tests.pendingOverviewGroupsFilterByKind()
         try tests.pendingOverviewGroupsFilterByProject()
         try tests.pendingOverviewGroupsFilterByTarget()
+        try tests.pendingOverviewGroupsFilterBySource()
         try tests.pendingOverviewFlattenedFollowsScreenOrder()
         try tests.pendingOverviewMarkdownExportsShownCards()
         try tests.pendingOverviewOverduePreferencePersists()
@@ -252,6 +255,7 @@ struct WorkflowTests {
         try tests.quickSwitchFiltersPendingOnly()
         try tests.quickSwitchFiltersRunningOnly()
         try tests.quickSwitchFiltersDraftOnly()
+        try tests.quickSwitchFiltersPinnedOnly()
         try await tests.duplicateCardCopiesTaskAsPending()
         try tests.sendKeyPreferencePersists()
         try tests.cardGroupingSortsOldestAndNewestFirst()
@@ -321,12 +325,13 @@ struct WorkflowTests {
         try tests.globalSearchFiltersMessagesBySender()
         try tests.globalSearchFiltersStarredOnly()
         try tests.globalSearchFiltersAttachmentsOnly()
+        try tests.globalSearchFiltersMessagesByModel()
         try tests.globalSearchMarkdownExportsShownResults()
         try tests.appearancePreferenceMapsAndPersists()
         try tests.sidebarWidthClampsAndPersists()
         try tests.handoffPaneWidthClampsAndPersists()
         try tests.claudeSessionsCarryLastActive()
-        print("工作流、模型、项目设置、附件与 Markdown 512 项检查通过。")
+        print("工作流、模型、项目设置、附件与 Markdown 543 项检查通过。")
     }
 
     func routesApprovedTaskAndResult() async throws {
@@ -1859,6 +1864,43 @@ struct WorkflowTests {
                                          query: "", range: .last7Days,
                                          sortOrder: .newestFirst, roleName: name, now: now)
         try check(visible.map(\.title) == ["今天的卡", "三天前的卡"])
+    }
+
+    func cardFilterAppliesNotedOnly() throws {
+        // 交接面板只看有备注：备注里写着为什么先不确认、要等谁，
+        // 只留留过话的卡，备注只有空白的不算；关着时原样全留，
+        // 和状态、关键字叠加，visible 导出同一份也跟着筛。
+        var project = RelayProject(name: "示例", directory: "/tmp")
+        let business = try require(project.business)
+        let developer = try require(project.roles.first { $0.kind == .developer })
+        project.cards = [
+            RelayCard(source: business.id, target: developer.id, title: "等回传的卡",
+                      brief: "登录", note: "等开发回传再确认"),
+            RelayCard(source: business.id, target: developer.id, title: "没备注的卡",
+                      brief: "登录"),
+            RelayCard(source: business.id, target: developer.id, title: "空白备注的卡",
+                      brief: "支付", note: "   "),
+            RelayCard(source: developer.id, target: business.id, title: "已送达带备注",
+                      brief: "登录", status: .sent, note: "已催过一次"),
+        ]
+        let name = { (id: UUID) in project.role(id)?.name }
+        func titles(notedOnly: Bool, status: CardFilterStatus = .all,
+                    query: String = "") -> [String] {
+            CardFilter.apply(cards: project.cards, status: status, target: nil,
+                             query: query, notedOnly: notedOnly, roleName: name)
+                .map(\.title)
+        }
+        try check(titles(notedOnly: false).count == 4)
+        try check(titles(notedOnly: true) == ["等回传的卡", "已送达带备注"])
+        // 和状态叠加：只看有备注又只看待确认，剩等回传那张。
+        try check(titles(notedOnly: true, status: .pending) == ["等回传的卡"])
+        // 和关键字叠加：搜“支付”又只看有备注，空白备注那张不算。
+        try check(titles(notedOnly: true, query: "支付").isEmpty)
+        // visible 同一份：筛掉的不进导出。
+        let visible = CardFilter.visible(cards: project.cards, status: .all, target: nil,
+                                         query: "", notedOnly: true,
+                                         sortOrder: .oldestFirst, roleName: name)
+        try check(visible.map(\.title) == ["等回传的卡", "已送达带备注"])
     }
 
     func cardFilterAppliesKind() throws {
@@ -5089,6 +5131,36 @@ struct WorkflowTests {
                   == ["new", "bound", "old"])
     }
 
+    func sessionChoiceFilterByTimeRange() throws {
+        // 会话选择器按时间范围筛：今天 / 最近 7 天 / 最近 30 天
+        // 只留范围内动过的，口径和全局搜索一致；拿不到时间的
+        // 会话限了范围就筛掉，全部时间原样全留；和搜索叠加。
+        let now = Date(timeIntervalSince1970: 1_700_000_000)
+        let day: TimeInterval = 24 * 3600
+        let sessions = [
+            SessionChoice(id: "today", title: "登录今天的", directory: "/tmp/a",
+                          lastActive: now),
+            SessionChoice(id: "three-days", title: "登录三天前的", directory: "/tmp/b",
+                          lastActive: now.addingTimeInterval(-3 * day)),
+            SessionChoice(id: "ten-days", title: "支付十天前的", directory: "/tmp/c",
+                          lastActive: now.addingTimeInterval(-10 * day)),
+            SessionChoice(id: "forty-days", title: "登录四十天前的", directory: "/tmp/d",
+                          lastActive: now.addingTimeInterval(-40 * day)),
+            SessionChoice(id: "no-time", title: "登录没时间的", directory: "/tmp/e"),
+        ]
+        func ids(range: GlobalSearch.TimeRange) -> [String] {
+            SessionChoiceFilter.filter(sessions, range: range, now: now).map(\.id)
+        }
+        try check(ids(range: .all) == ["today", "three-days", "ten-days", "forty-days", "no-time"])
+        try check(ids(range: .today) == ["today"])
+        try check(ids(range: .last7Days) == ["today", "three-days"])
+        try check(ids(range: .last30Days) == ["today", "three-days", "ten-days"])
+        // 和搜索叠加：搜“登录”再限最近 30 天，只剩今天和三天前。
+        try check(SessionChoiceFilter.filter(
+            SessionChoiceFilter.filter(sessions, query: "登录"),
+            range: .last30Days, now: now).map(\.id) == ["today", "three-days"])
+    }
+
     func composerDraftMarksUnsentText() throws {
         // 侧边栏草稿标记：没发出去的才算草稿，只有空白不算，没有也不算。
         let roleID = UUID()
@@ -5359,6 +5431,59 @@ struct WorkflowTests {
         try check(PendingOverview.groups(projects: projects, projectID: projectB.id,
                                          targetID: developerA.id, now: now).isEmpty)
         try check(PendingOverview.groups(projects: projects, targetID: UUID(),
+                                         now: now).isEmpty)
+    }
+
+    func pendingOverviewGroupsFilterBySource() throws {
+        // 待处理总览按来源分支筛：只看某一支发回来的卡，别的
+        // 分支、别的项目的同名分支不混进来；和接收分支、类型、
+        // 只看超期叠加；不传来源分支时和以前一样，选了没有
+        // 待确认的分支或不存在的分支结果为空不报错。
+        let now = Date(timeIntervalSince1970: 1_700_000_000)
+        let old = now.addingTimeInterval(-2 * 24 * 60 * 60)
+        var projectA = RelayProject(name: "甲项目", directory: "/tmp/a")
+        let businessA = try require(projectA.business)
+        let developerA = try require(projectA.roles.first { $0.kind == .developer })
+        let testerA = try require(projectA.roles.first { $0.kind == .tester })
+        projectA.cards = [
+            RelayCard(source: developerA.id, target: businessA.id, title: "开发回传旧",
+                      brief: "登录", kind: .result, created: old),
+            RelayCard(source: testerA.id, target: businessA.id, title: "测试回传",
+                      brief: "回归", kind: .result, created: old),
+            RelayCard(source: developerA.id, target: testerA.id, title: "开发派给测试",
+                      brief: "复查", created: now),
+        ]
+        var projectB = RelayProject(name: "乙项目", directory: "/tmp/b")
+        let businessB = try require(projectB.business)
+        let developerB = try require(projectB.roles.first { $0.kind == .developer })
+        projectB.cards = [
+            RelayCard(source: developerB.id, target: businessB.id, title: "乙开发回传",
+                      brief: "做事", kind: .result, created: old),
+        ]
+        let projects = [projectA, projectB]
+        try check(PendingOverview.groups(projects: projects, now: now).map(\.cards.count)
+                  == [3, 1])
+        let onlyDeveloperA = PendingOverview.groups(projects: projects,
+                                                    sourceID: developerA.id, now: now)
+        try check(onlyDeveloperA.count == 1)
+        try check(onlyDeveloperA.first?.cards.map(\.title) == ["开发回传旧", "开发派给测试"])
+        // 和接收分支叠加：开发发给测试的只剩一张。
+        let developerToTester = PendingOverview.groups(projects: projects,
+                                                       targetID: testerA.id,
+                                                       sourceID: developerA.id, now: now)
+        try check(developerToTester.first?.cards.map(\.title) == ["开发派给测试"])
+        // 和类型叠加：开发发出的里只看回传，剩一张。
+        let resultsFromDeveloper = PendingOverview.groups(projects: projects, kind: .result,
+                                                          sourceID: developerA.id, now: now)
+        try check(resultsFromDeveloper.first?.cards.map(\.title) == ["开发回传旧"])
+        // 和只看超期叠加：开发发出的超期卡只剩旧的那张。
+        let overdueFromDeveloper = PendingOverview.groups(projects: projects, overdueOnly: true,
+                                                          sourceID: developerA.id, now: now)
+        try check(overdueFromDeveloper.first?.cards.map(\.title) == ["开发回传旧"])
+        // 项目指别处时交集为空，选不存在的分支也为空。
+        try check(PendingOverview.groups(projects: projects, projectID: projectB.id,
+                                         sourceID: developerA.id, now: now).isEmpty)
+        try check(PendingOverview.groups(projects: projects, sourceID: UUID(),
                                          now: now).isEmpty)
     }
 
@@ -6277,6 +6402,37 @@ struct WorkflowTests {
         try check(draftRunning.map(\.project) == ["乙项目"] && draftRunning.map(\.name) == ["开发"])
     }
 
+    func quickSwitchFiltersPinnedOnly() throws {
+        // ⌘K 只看置顶：只留置顶的分支，项目分组顺序不变、归档
+        // 的沉底；和查询、只看未读、只看草稿叠加时都算数，
+        // 关着时和以前一样全列。
+        let projectA = UUID()
+        let projectB = UUID()
+        let items = [
+            QuickSwitchItem(id: UUID(), name: "开发", project: "甲项目", projectID: projectA,
+                            model: "gpt-5", pending: 0, archived: false, unread: 2,
+                            draft: true, pinned: true),
+            QuickSwitchItem(id: UUID(), name: "测试", project: "甲项目", projectID: projectA,
+                            model: "claude", pending: 0, archived: false, unread: 3),
+            QuickSwitchItem(id: UUID(), name: "开发", project: "乙项目", projectID: projectB,
+                            model: "gpt-5", pending: 0, archived: false, pinned: true),
+            QuickSwitchItem(id: UUID(), name: "主业务", project: "乙项目", projectID: projectB,
+                            model: "gpt-5", pending: 0, archived: true, pinned: true),
+        ]
+        try check(QuickSwitch.filter(items, query: "").count == 4)
+        let pinned = QuickSwitch.filter(items, query: "", pinnedOnly: true)
+        try check(pinned.map(\.project) == ["甲项目", "乙项目", "乙项目"])
+        try check(pinned.map(\.name) == ["开发", "开发", "主业务"])
+        try check(pinned.allSatisfy { $0.pinned })
+        try check(QuickSwitch.filter(items, query: "测试", pinnedOnly: true).isEmpty)
+        // 和只看未读叠加：置顶又有未读的只剩甲项目开发。
+        try check(QuickSwitch.filter(items, query: "", unreadOnly: true,
+                                     pinnedOnly: true).map(\.project) == ["甲项目"])
+        // 和只看草稿叠加：置顶又留着草稿的还是甲项目开发。
+        try check(QuickSwitch.filter(items, query: "", draftOnly: true,
+                                     pinnedOnly: true).map(\.project) == ["甲项目"])
+    }
+
     func duplicateCardCopiesTaskAsPending() async throws {
         // 复制一张任务卡：副本是新的待确认卡，口令、验收、备注照搬，
         // 验收勾选清零，原卡不动；回传卡不复制，绑着原任务关联会串账。
@@ -7183,6 +7339,37 @@ struct WorkflowTests {
         let partial = GlobalSearchPreferences.decode("newestFirst|cards|last7Days|1|1|1|assistant|1|乱写")
         try check(partial.starredOnly == true)
         try check(partial.attachmentsOnly == false)
+    }
+
+    func globalSearchFiltersMessagesByModel() throws {
+        // 全局搜索按模型筛：只留那个模型答的消息，用户消息和
+        // 没记模型的老回复不算任何模型、筛了模型就不出现；
+        // 不传模型时原样全留，和发送者、只看收藏叠加时都
+        // 算数，选了没有消息的模型结果为空不报错。
+        let roleID = UUID()
+        let projectID = UUID()
+        func hit(_ message: RelayMessage) -> GlobalSearch.Hit {
+            GlobalSearch.Hit(roleID: roleID, roleName: "开发",
+                             projectID: projectID, projectName: "示例", message: message)
+        }
+        let hits = [
+            hit(RelayMessage(isUser: false, text: "登录甲模型方案", starred: true,
+                             model: "model-a")),
+            hit(RelayMessage(isUser: false, text: "登录乙模型方案", model: "model-b")),
+            hit(RelayMessage(isUser: false, text: "登录没记模型的老回复")),
+            hit(RelayMessage(isUser: true, text: "登录我定的口径")),
+        ]
+        try check(GlobalSearch.filtered(hits, model: nil).count == 4)
+        try check(GlobalSearch.filtered(hits, model: "model-a").map(\.message.text)
+                  == ["登录甲模型方案"])
+        try check(GlobalSearch.filtered(hits, model: "model-b").map(\.message.text)
+                  == ["登录乙模型方案"])
+        try check(GlobalSearch.filtered(
+            GlobalSearch.filtered(hits, speaker: .user), model: "model-a").isEmpty)
+        try check(GlobalSearch.filtered(
+            GlobalSearch.filtered(hits, starredOnly: true), model: "model-a")
+            .map(\.message.text) == ["登录甲模型方案"])
+        try check(GlobalSearch.filtered(hits, model: "不存在的模型").isEmpty)
     }
 
     func globalSearchMarkdownExportsShownResults() throws {

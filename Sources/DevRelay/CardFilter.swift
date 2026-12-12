@@ -42,9 +42,13 @@ enum CardFilter {
     /// 收藏一览、附件一览同一条线）：记录页攒了几个月的卡，只想
     /// 看这周的交接时按今天 / 最近 7 天 / 最近 30 天收窄，按卡片
     /// 创建时间算，口径和全局搜索一致；默认全部时间，和以前一样。
+    /// 只看有备注（Linear 只看带评论议题的思路）：备注里写着
+    /// 为什么先不确认、要等谁，审卡前想先把留过话的几张挑出来
+    /// 看时开着；备注只有空白的不算留过话，默认关着，和以前一样。
     static func apply(cards: [RelayCard], status: CardFilterStatus, target: UUID?,
                       source: UUID? = nil, kind: CardKind? = nil, query: String,
                       range: GlobalSearch.TimeRange = .all,
+                      notedOnly: Bool = false,
                       roleName: (UUID) -> String?,
                       now: Date = Date()) -> [RelayCard] {
         let needle = query.trimmed.lowercased()
@@ -55,6 +59,7 @@ enum CardFilter {
             if let source, card.source != source { return false }
             if let kind, card.kind != kind { return false }
             if !range.contains(card.created, now: now) { return false }
+            if notedOnly, card.note.trimmed.isEmpty { return false }
             guard !needle.isEmpty else { return true }
             let haystack = [
                 card.title, card.brief, card.acceptance, card.note,
@@ -70,12 +75,13 @@ enum CardFilter {
     static func visible(cards: [RelayCard], status: CardFilterStatus, target: UUID?,
                         source: UUID? = nil, kind: CardKind? = nil, query: String,
                         range: GlobalSearch.TimeRange = .all,
+                        notedOnly: Bool = false,
                         sortOrder: CardSortOrder,
                         roleName: (UUID) -> String?,
                         now: Date = Date()) -> [RelayCard] {
         CardGrouping.sorted(
             cards: apply(cards: cards, status: status, target: target, source: source,
-                         kind: kind, query: query, range: range,
+                         kind: kind, query: query, range: range, notedOnly: notedOnly,
                          roleName: roleName, now: now),
             order: sortOrder)
     }

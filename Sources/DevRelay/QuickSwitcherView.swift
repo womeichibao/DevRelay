@@ -22,6 +22,10 @@ struct QuickSwitcherSheet: View {
     // 逐支回去写完发掉；临时口径，关掉面板再打开回到全部，
     // 和只看未读同一条线。
     @State private var draftOnly = false
+    // 只看置顶：项目和分支攒多了，只想在天天用的几支之间跳时
+    // 只列置顶的；临时口径，关掉面板再打开回到全部，和只看
+    // 未读同一条线。
+    @State private var pinnedOnly = false
     // 各分支没发出去的草稿：行里标出来，跳过去之前就知道哪句还留着
     // 半截，和侧边栏分支行的草稿标记同一条线。打开面板时读一次。
     @State private var drafts: [UUID: String] = ComposerDrafts.load()
@@ -39,7 +43,7 @@ struct QuickSwitcherSheet: View {
                     running: store.isRunning(role.id), note: role.note,
                     projectNote: project.note, unread: role.unreadCount,
                     draft: ComposerDrafts.hasDraft(for: role.id, in: drafts),
-                    lastMessageAt: role.messages.last?.created
+                    lastMessageAt: role.messages.last?.created, pinned: role.pinned
                 )
             }
         }
@@ -48,12 +52,12 @@ struct QuickSwitcherSheet: View {
     private var filtered: [QuickSwitchItem] {
         QuickSwitch.filter(items, query: query, unreadOnly: unreadOnly,
                            pendingOnly: pendingOnly, runningOnly: runningOnly,
-                           draftOnly: draftOnly)
+                           draftOnly: draftOnly, pinnedOnly: pinnedOnly)
     }
 
     /// 最近用过的分支（Raycast / Linear 的最近使用思路）：没敲字时放面板顶部，
     /// 刚点过的直接点一下就跳过去，不用再敲字找。只看未读、只看
-    /// 待确认、只看执行中或只看草稿开着时最近里也按同一口径筛，和下面的
+    /// 待确认、只看执行中、只看草稿或只看置顶开着时最近里也按同一口径筛，和下面的
     /// 列表一致。
     private var recent: [QuickSwitchItem] {
         guard query.trimmed.isEmpty else { return [] }
@@ -62,6 +66,7 @@ struct QuickSwitcherSheet: View {
         if pendingOnly { recents = recents.filter { $0.pending > 0 } }
         if runningOnly { recents = recents.filter { $0.running } }
         if draftOnly { recents = recents.filter { $0.draft } }
+        if pinnedOnly { recents = recents.filter { $0.pinned } }
         return recents
     }
 
@@ -114,7 +119,7 @@ struct QuickSwitcherSheet: View {
                 Divider()
             }
             if filtered.isEmpty {
-                Text(query.trimmed.isEmpty && draftOnly ? "没有留着草稿的分支" : query.trimmed.isEmpty && runningOnly ? "没有正在执行的分支" : query.trimmed.isEmpty && pendingOnly ? "没有待确认的分支" : unreadOnly && query.trimmed.isEmpty ? "没有未读的分支" : "没有匹配的分支")
+                Text(query.trimmed.isEmpty && pinnedOnly ? "没有置顶的分支" : query.trimmed.isEmpty && draftOnly ? "没有留着草稿的分支" : query.trimmed.isEmpty && runningOnly ? "没有正在执行的分支" : query.trimmed.isEmpty && pendingOnly ? "没有待确认的分支" : unreadOnly && query.trimmed.isEmpty ? "没有未读的分支" : "没有匹配的分支")
                     .font(.system(size: 13))
                     .foregroundStyle(RelayPalette.muted)
                     .frame(maxWidth: .infinity, alignment: .center)
@@ -141,11 +146,27 @@ struct QuickSwitcherSheet: View {
                 .frame(height: 320)
             }
             Divider()
-            HStack(spacing: 8) {
+            HStack(spacing: 6) {
                 Text("↑↓ 移动 · 回车 跳转 · Esc 关闭")
                     .font(.system(size: 11))
                     .foregroundStyle(RelayPalette.muted)
                 Spacer()
+                // 只看置顶（Slack 星标频道 / Linear 收藏的思路）：
+                // 项目和分支攒多了，只想在天天用的几支之间跳时只
+                // 列置顶的；开关状态写在药丸上，和只看草稿、只看
+                // 执行中、只看待确认、只看未读可以叠加。
+                Button { pinnedOnly.toggle() } label: {
+                    Text("只看置顶")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(pinnedOnly ? RelayPalette.paper : RelayPalette.muted)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 3)
+                        .background(pinnedOnly ? RelayPalette.ink : Color.clear, in: Capsule())
+                        .overlay { Capsule().strokeBorder(RelayPalette.line).allowsHitTesting(false) }
+                }
+                .buttonStyle(.plain)
+                .help("只列置顶的分支")
+                .accessibilityLabel("只看置顶的分支")
                 // 只看草稿（Slack 草稿汇总的思路）：好几个分支都留着
                 // 没发完的半句话时只列有草稿的，逐支回去写完发掉；
                 // 开关状态写在药丸上，和只看执行中、只看待确认、
@@ -218,6 +239,7 @@ struct QuickSwitcherSheet: View {
         .onChange(of: pendingOnly) { _, _ in selection = filtered.first?.id }
         .onChange(of: runningOnly) { _, _ in selection = filtered.first?.id }
         .onChange(of: draftOnly) { _, _ in selection = filtered.first?.id }
+        .onChange(of: pinnedOnly) { _, _ in selection = filtered.first?.id }
         .onChange(of: query) { _, _ in selection = filtered.first?.id }
         .onKeyPress(phases: .down) { press in
             guard !filtered.isEmpty else { return .ignored }

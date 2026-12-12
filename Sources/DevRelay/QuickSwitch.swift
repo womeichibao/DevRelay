@@ -27,6 +27,9 @@ struct QuickSwitchItem: Identifiable, Sendable {
     /// 哪个是活的，和侧边栏分支行空闲时显示的最后消息时间同一条线；
     /// 没消息的分支为 nil，不显示，不编造。
     let lastMessageAt: Date?
+    /// 置顶的分支：侧边栏里排在前面带小图钉，天天用的几支；
+    /// 只看置顶时靠它筛，行里不另外标，侧边栏已经标过了。
+    let pinned: Bool
 
     /// 显式写出 memberwise 初始化：只加 `running: Bool = false` 一个带
     /// 默认值的字段，CI 上合成的 memberwise 初始化却不认 `running:` 这个
@@ -35,7 +38,8 @@ struct QuickSwitchItem: Identifiable, Sendable {
     init(id: UUID, name: String, project: String, projectID: UUID, model: String,
          pending: Int, archived: Bool, running: Bool = false, note: String = "",
          projectNote: String = "",
-         unread: Int = 0, draft: Bool = false, lastMessageAt: Date? = nil) {
+         unread: Int = 0, draft: Bool = false, lastMessageAt: Date? = nil,
+         pinned: Bool = false) {
         self.id = id
         self.name = name
         self.project = project
@@ -49,6 +53,7 @@ struct QuickSwitchItem: Identifiable, Sendable {
         self.unread = unread
         self.draft = draft
         self.lastMessageAt = lastMessageAt
+        self.pinned = pinned
     }
 }
 
@@ -66,7 +71,10 @@ enum QuickSwitch {
     /// 开关可以叠加，都关着时和以前一样。只看草稿同理（Slack 草稿
     /// 汇总的思路）：好几个分支都留着没发完的半句话时只列有草稿
     /// 的，逐支回去写完发掉，不用在全部支里找“草稿”标记；四个
-    /// 开关可以叠加，都关着时和以前一样。
+    /// 开关可以叠加，都关着时和以前一样。只看置顶同理（Slack
+    /// 星标频道 / Linear 收藏的思路）：项目和分支攒多了，只想在
+    /// 天天用的几支之间跳时只列置顶的，不用敲字也不用在全部
+    /// 支里翻；五个开关可以叠加，都关着时和以前一样。
     /// 顺序按项目分组：多个项目时先按项目排，段内未归档的在前、归档的
     /// 沉底，同组内按名字排；面板按这个顺序分段显示，键盘上下键走的
     /// 也是这个顺序，和屏幕上看到的一致。项目顺序取输入里第一次出现
@@ -75,12 +83,14 @@ enum QuickSwitch {
                        unreadOnly: Bool = false,
                        pendingOnly: Bool = false,
                        runningOnly: Bool = false,
-                       draftOnly: Bool = false) -> [QuickSwitchItem] {
+                       draftOnly: Bool = false,
+                       pinnedOnly: Bool = false) -> [QuickSwitchItem] {
         let needle = query.trimmed.lowercased()
         var scoped = unreadOnly ? items.filter { $0.unread > 0 } : items
         if pendingOnly { scoped = scoped.filter { $0.pending > 0 } }
         if runningOnly { scoped = scoped.filter { $0.running } }
         if draftOnly { scoped = scoped.filter { $0.draft } }
+        if pinnedOnly { scoped = scoped.filter { $0.pinned } }
         let filtered: [QuickSwitchItem]
         if needle.isEmpty {
             filtered = scoped
