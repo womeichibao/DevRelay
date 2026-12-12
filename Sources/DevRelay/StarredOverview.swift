@@ -45,9 +45,23 @@ enum StarredOverview {
         }
     }
 
+    /// 一览排序（Slack Saved Items / Notion 列表排序的思路）：默认
+    /// 最新在上，最近留的先看到；按时间顺序回看一串要点时切最旧
+    /// 在上，从头顺着读。段内顺序跟着走，键盘导航和导出同一口径。
+    enum Sort: String, CaseIterable, Sendable {
+        case newestFirst, oldestFirst
+
+        var title: String {
+            switch self {
+            case .newestFirst: "最新在上"
+            case .oldestFirst: "最旧在上"
+            }
+        }
+    }
+
     /// 各项目的收藏消息：项目按列表顺序，段按项目里分支的顺序，段内
-    /// 最新的在上面（收藏是回头看的，最近留的先看到）；没有收藏的分支
-    /// 不成段，没有收藏的项目不成组。已归档分支的收藏也列——星标是
+    /// 默认最新的在上面（收藏是回头看的，最近留的先看到）；没有收藏
+    /// 的分支不成段，没有收藏的项目不成组。已归档分支的收藏也列——星标是
     /// 用户亲手留的，归档分支不等于不要了，段名会注明已归档。
     /// 带关键字时只留正文、分支名或项目名对得上的（Slack Saved Items
     /// 的搜索思路）：收藏攒多了，只记得大概说了什么时敲词找，不用
@@ -56,8 +70,11 @@ enum StarredOverview {
     /// 按项目筛时只留那个项目的收藏（Linear 收件箱按项目过滤的
     /// 思路，和待处理总览同一条线）：收藏攒在好几个项目里，只想
     /// 回看一个项目的要点时收窄到那个项目；nil 看全部项目。
+    /// 排序默认最新在上，切最旧在上时段内倒过来，项目和分支段
+    /// 的顺序不变。
     static func groups(projects: [RelayProject], query: String = "",
-                       sender: Sender = .all, projectID: UUID? = nil) -> [Group] {
+                       sender: Sender = .all, projectID: UUID? = nil,
+                       sort: Sort = .newestFirst) -> [Group] {
         let query = query.trimmed
         return projects.filter { projectID == nil || $0.id == projectID }.compactMap { project in
             let sections = project.roles.compactMap { role -> Section? in
@@ -71,7 +88,8 @@ enum StarredOverview {
                         || role.name.localizedCaseInsensitiveContains(query)
                         || project.name.localizedCaseInsensitiveContains(query)
                 }
-                    .sorted { $0.created > $1.created }
+                    .sorted { sort == .newestFirst ? $0.created > $1.created
+                                                   : $0.created < $1.created }
                     .map { Entry(message: $0, roleID: role.id, roleName: role.name,
                                  archived: role.archived,
                                  projectID: project.id, projectName: project.name) }
@@ -91,7 +109,7 @@ enum StarredOverview {
     }
 
     /// 键盘导航用的扁平收藏列（Slack Saved Items / Raycast 列表键盘
-    /// 流的思路）：按屏幕上的顺序排——项目、分支段、段内最新在上，
+    /// 流的思路）：按屏幕上的顺序排——项目、分支段、段内按一览排序，
     /// 上下键走的顺序就是眼睛看到的顺序。
     static func flattened(groups: [Group]) -> [Entry] {
         groups.flatMap { $0.sections.flatMap(\.entries) }
