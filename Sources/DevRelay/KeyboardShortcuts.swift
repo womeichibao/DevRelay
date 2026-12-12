@@ -232,6 +232,11 @@ enum KeyboardShortcuts {
         KeyboardShortcutItem(id: "export-project-attachment-pending", keys: "⌃⌥⌘⇧C", action: "导出当前项目有附件待确认清单为 Markdown 文件"),
         KeyboardShortcutItem(id: "copy-role-attachment-pending", keys: "⌃⌥⌘D", action: "复制当前分支有附件待确认清单"),
         KeyboardShortcutItem(id: "export-role-attachment-pending", keys: "⌃⌥⌘⇧D", action: "导出当前分支有附件待确认清单为 Markdown 文件"),
+        KeyboardShortcutItem(id: "review-next-attachment-card", keys: "⌃⌥⌘E", action: "审下一张有附件待确认卡"),
+        KeyboardShortcutItem(id: "review-project-next-attachment-card", keys: "⌃⌥⌘⇧E", action: "审本项目下一张有附件待确认卡"),
+        KeyboardShortcutItem(id: "next-noted-role", keys: "⌃⌥⌘J", action: "下一个有备注待确认卡的分支"),
+        KeyboardShortcutItem(id: "prev-noted-role", keys: "⌃⌥⌘⇧J", action: "上一个有备注待确认卡的分支"),
+        KeyboardShortcutItem(id: "next-unchecked-role", keys: "⌃⌥⌘K", action: "下一个验收未完成卡的分支"),
     ]
 
     /// 按按键或动作筛（Raycast 命令面板的搜索思路）：快捷键攒到二十多条，
