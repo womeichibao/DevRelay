@@ -1794,6 +1794,8 @@ struct AttachmentsSheet: View {
     // 键盘导航选中的行（Slack 文件浏览键盘流的思路）：附件多了上下键
     // 移动、回车打开，不用鼠标一行一行点；和待处理总览同一条线。
     @State private var selectedIndex = 0
+    // 复制清单后的“已复制”提示：和收藏一览复制同一口径。
+    @State private var copiedList = false
 
     private var entries: [BranchAttachmentEntry] { BranchAttachments.collect(from: messages) }
     private var filtered: [BranchAttachmentEntry] {
@@ -1905,6 +1907,18 @@ struct AttachmentsSheet: View {
                 .padding(24)
             }
         } actions: {
+            // 复制清单（Slack 文件浏览复制清单的思路）：汇报里列这支
+            // 发过哪些文件只要剪贴板，不用导出原文件再抄名字；复制
+            // 的就是现在筛出来的这几条，没有附件时不给入口。
+            Button(copiedList ? "已复制" : "复制清单") {
+                NSPasteboard.general.clearContents()
+                copiedList = NSPasteboard.general.setString(
+                    BranchAttachments.markdown(entries: filtered, roleName: role.name),
+                    forType: .string)
+            }
+            .relayAction()
+            .disabled(filtered.isEmpty)
+            .help("把现在列出来的附件复制成 Markdown 清单")
             // 导出附件（Finder 的批量导出思路）：附件在磁盘上是原文件，拷到
             // 一个文件夹里就能直接发给别人或归档；筛着的时候只导筛出来的，
             // 想全导不用先把筛选清掉，菜单里另有一项“导出全部”；找不到文件
@@ -2375,6 +2389,8 @@ struct GlobalSearchSheet: View {
     @State private var selectedIndex = 0
     // 最近搜过的词：同一句话隔几天又要搜时，点一下填进搜索框。
     @State private var recents: [String] = RecentSearches.load()
+    // 复制结果后的“已复制”提示：和待处理总览复制同一口径。
+    @State private var copiedResults = false
 
     // 筛选偏好（VS Code 搜索开关的思路）：排序、类型、时间范围和两个
     // 开关记进 UserDefaults，下次打开接着上次的口径，不用每回重新点。
@@ -3168,6 +3184,19 @@ struct GlobalSearchSheet: View {
                 }
             }
         } actions: {
+            // 复制结果（和导出同一份 Markdown）：搜到的相关消息、
+            // 卡片整份贴进复盘只要剪贴板，不用先存文件再打开抄；
+            // 复制的就是现在列出来的这几条，筛选都算数。
+            Button(copiedResults ? "已复制" : "复制结果为 Markdown") {
+                NSPasteboard.general.clearContents()
+                copiedResults = NSPasteboard.general.setString(
+                    GlobalSearch.markdown(query: query, roles: roleHits, cards: cardHits,
+                                          messages: hits, attachments: attachmentHits),
+                    forType: .string)
+            }
+            .relayAction()
+            .disabled(navigationItems.isEmpty)
+            .help("把现在列出来的搜索结果复制成 Markdown")
             // 导出结果（和待处理总览、收藏一览导出同一条线）：搜到一堆
             // 相关消息、卡片，整份贴进复盘时不用一条一条点开抄；导的
             // 就是现在列出来的这几条，筛选都算数；没结果时不给入口。
@@ -3226,6 +3255,8 @@ struct PendingOverviewSheet: View {
     // 键盘导航选中的行（Linear 收件箱键盘流的思路）：总览里几十张卡
     // 时上下键移动、回车打开，不用鼠标一张一张点；和全局搜索同一条线。
     @State private var selectedIndex = 0
+    // 复制当前筛选后的“已复制”提示：和收藏一览复制同一口径。
+    @State private var copiedOverview = false
 
     private var groups: [PendingOverview.Group] {
         PendingOverview.groups(projects: store.data.projects, overdueOnly: overdueOnly,
@@ -3576,6 +3607,18 @@ struct PendingOverviewSheet: View {
                 }
             }
         } actions: {
+            // 复制总览（和导出同一份 Markdown）：审卡清单贴进周报
+            // 只要剪贴板，不用先走保存面板存成文件再打开抄；复制的
+            // 就是现在筛出来的这几张，没有卡时不给入口。
+            Button(copiedOverview ? "已复制" : "复制为 Markdown") {
+                NSPasteboard.general.clearContents()
+                copiedOverview = NSPasteboard.general.setString(
+                    PendingOverview.markdown(groups: groups, sort: sort),
+                    forType: .string)
+            }
+            .relayAction()
+            .disabled(groups.isEmpty)
+            .help("把现在列出来的待确认交接复制成 Markdown")
             // 导出总览（Linear 收件箱导出 / GitHub 清单贴汇报的思路）：
             // 审卡前把全部待确认清单发给别人或贴进周报，导的就是现在
             // 筛出来的这几张，和屏幕上看到的一致；没有卡时不给入口。
@@ -3605,6 +3648,14 @@ struct PendingOverviewSheet: View {
     }
 }
 
+/// 收藏一览分支菜单的一行：分支 id、所在项目和菜单文案。
+private struct StarredRoleOption: Identifiable {
+    let id: UUID
+    let projectID: UUID
+    let label: String
+    let roleName: String
+}
+
 /// 收藏一览（Slack Saved Items 的思路）：星标的消息散在各个项目各个
 /// 分支里，以前只能进每个分支开“只看收藏”一条条翻；一览按项目、分支
 /// 分段列出全部收藏，点一下切到那个项目、跳到那条消息。
@@ -3621,6 +3672,11 @@ struct StarredOverviewSheet: View {
     // 线）：收藏攒在好几个项目里，只想回看一个项目的要点时收窄到
     // 那个项目；临时口径，不持久化。
     @State private var filterProjectID: UUID?
+    // 按分支筛（Slack Saved Items 按来源筛的思路）：一个项目里
+    // 好几支都留了要点，只想回看其中一支的结论时收窄到那一支；
+    // 临时口径，不持久化，和项目筛选同一条线。选分支时项目筛选
+    // 跟着切到那一支所在的项目，免得两个筛选互相打架看空态。
+    @State private var filterRoleID: UUID?
     // 排序（Slack Saved Items / Notion 列表排序的思路）：默认最新
     // 在上，按时间顺序回看一串要点时切最旧在上；临时口径，
     // 不持久化，和发送者、项目筛选同一条线。
@@ -3635,7 +3691,7 @@ struct StarredOverviewSheet: View {
 
     private var groups: [StarredOverview.Group] {
         StarredOverview.groups(projects: store.data.projects, query: query, sender: sender,
-                               projectID: filterProjectID, sort: sort)
+                               projectID: filterProjectID, sort: sort, roleID: filterRoleID)
     }
 
     /// 有收藏的项目：项目菜单只列这些，选了没收藏的项目只会看到
@@ -3650,6 +3706,28 @@ struct StarredOverviewSheet: View {
               let project = store.data.projects.first(where: { $0.id == filterProjectID })
         else { return "全部项目" }
         return project.name
+    }
+
+    /// 有收藏的分支：分支菜单只列这些，每行写清项目、分支和几条，
+    /// 同名分支靠项目名分清；已归档分支的收藏也列，和一览同一口径。
+    private var starredRoles: [StarredRoleOption] {
+        store.data.projects.flatMap { project in
+            project.roles.compactMap { role -> StarredRoleOption? in
+                let count = role.messages.count(where: \.starred)
+                guard count > 0 else { return nil }
+                return StarredRoleOption(id: role.id, projectID: project.id,
+                                         label: "\(project.name) · \(role.name) · \(count) 条",
+                                         roleName: role.name)
+            }
+        }
+    }
+
+    /// 分支菜单当前选的分支名：没选时写“全部分支”。
+    private var filterRoleName: String {
+        guard let filterRoleID,
+              let option = starredRoles.first(where: { $0.id == filterRoleID })
+        else { return "全部分支" }
+        return option.roleName
     }
 
     /// 键盘导航用的扁平收藏列：按屏幕上的顺序排，上下键走的顺序和
@@ -3676,7 +3754,7 @@ struct StarredOverviewSheet: View {
         DialogFrame(title: "收藏一览", symbol: "star", width: 560) {
             VStack(alignment: .leading, spacing: 12) {
                 HStack(spacing: 8) {
-                    Text(query.trimmed.isEmpty && sender == .all && filterProjectID == nil
+                    Text(query.trimmed.isEmpty && sender == .all && filterProjectID == nil && filterRoleID == nil
                          ? "全部项目共 \(total) 条收藏，点一下跳到那条消息。"
                          : "筛出 \(shown) 条收藏，点一下跳到那条消息。")
                         .font(.system(size: 12))
@@ -3796,6 +3874,44 @@ struct StarredOverviewSheet: View {
                     .padding(.vertical, 5)
                     .background(RelayPalette.pane, in: Capsule())
                     .overlay { Capsule().strokeBorder(RelayPalette.line).allowsHitTesting(false) }
+                    // 分支菜单：只看一支的收藏，和项目、关键字、发送者
+                    // 叠加筛，导出导的也是筛出来的这几条；菜单里只列
+                    // 有收藏的分支。选分支时项目筛选跟着切过去。
+                    Menu {
+                        Button {
+                            filterRoleID = nil
+                        } label: {
+                            if filterRoleID == nil {
+                                Label("全部分支", systemImage: "checkmark")
+                            } else {
+                                Text("全部分支")
+                            }
+                        }
+                        ForEach(starredRoles) { option in
+                            Button {
+                                filterRoleID = option.id
+                                filterProjectID = option.projectID
+                            } label: {
+                                if filterRoleID == option.id {
+                                    Label(option.label, systemImage: "checkmark")
+                                } else {
+                                    Text(option.label)
+                                }
+                            }
+                        }
+                    } label: {
+                        HStack(spacing: 3) {
+                            Text(filterRoleName)
+                            Image(systemName: "chevron.up.chevron.down")
+                                .font(.system(size: 9, weight: .medium))
+                        }
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(filterRoleID == nil ? RelayPalette.muted : RelayPalette.accent)
+                    }
+                    .menuStyle(.borderlessButton)
+                    .fixedSize()
+                    .help("只看一个分支的收藏")
+                    .accessibilityLabel("收藏分支，当前\(filterRoleName)")
                 }
                 if groups.isEmpty {
                     VStack(spacing: 7) {
@@ -3805,6 +3921,7 @@ struct StarredOverviewSheet: View {
                         Text(total == 0 ? "暂无收藏消息"
                              : !query.trimmed.isEmpty ? "没有匹配「\(query.trimmed)」的收藏"
                              : sender != .all ? "没有\(sender.title)的收藏"
+                             : filterRoleID != nil ? "这个分支暂无符合筛选的收藏"
                              : "这个项目暂无符合筛选的收藏")
                             .font(.system(size: 12, weight: .medium))
                         Text(total == 0
@@ -3929,6 +4046,7 @@ struct StarredOverviewSheet: View {
             .onChange(of: query) { _, _ in selectedIndex = 0 }
             .onChange(of: sender) { _, _ in selectedIndex = 0 }
             .onChange(of: filterProjectID) { _, _ in selectedIndex = 0 }
+            .onChange(of: filterRoleID) { _, _ in selectedIndex = 0 }
             .onChange(of: sort) { _, _ in selectedIndex = 0 }
             // 键盘导航（待处理总览同款）：搜索框获焦时上下键在收藏之间
             // 移动，回车跳到当前行；没收藏时不拦截，免得挡住别的按键。

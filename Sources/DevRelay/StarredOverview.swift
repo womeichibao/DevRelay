@@ -72,12 +72,17 @@ enum StarredOverview {
     /// 回看一个项目的要点时收窄到那个项目；nil 看全部项目。
     /// 排序默认最新在上，切最旧在上时段内倒过来，项目和分支段
     /// 的顺序不变。
+    /// 按分支筛时只留那一支的收藏（Slack Saved Items 按来源筛的
+    /// 思路）：一个项目里好几支都留了要点，只想回看开发那支的
+    /// 结论时收窄到那一支；nil 看全部分支，和项目、发送者、
+    /// 关键字叠加。
     static func groups(projects: [RelayProject], query: String = "",
                        sender: Sender = .all, projectID: UUID? = nil,
-                       sort: Sort = .newestFirst) -> [Group] {
+                       sort: Sort = .newestFirst, roleID: UUID? = nil) -> [Group] {
         let query = query.trimmed
         return projects.filter { projectID == nil || $0.id == projectID }.compactMap { project in
-            let sections = project.roles.compactMap { role -> Section? in
+            let sections = project.roles.filter { roleID == nil || $0.id == roleID }
+                .compactMap { role -> Section? in
                 let entries = role.messages.filter { message in
                     guard message.starred else { return false }
                     if sender == .mine, !message.isUser { return false }
