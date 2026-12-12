@@ -35,6 +35,9 @@ struct WorkspaceView: View {
     @State private var composerDrafts: [UUID: String] = [:]
     // 删除分支前的二次确认（侧边栏右键或 ⌘⇧⌫）：删了就没了，先弹确认框。
     @State private var confirmDeleteRole: UUID?
+    // 删除项目前的二次确认（⌘⌥⌫）：和删分支共用一张确认框，
+    // 标题、按钮和文案按删的是哪个走。
+    @State private var confirmDeleteProject: UUID?
     // 复制工作目录路径后的“已复制”提示：两秒后恢复，避免一直停在已复制上。
     @State private var copiedDirectory = false
     // 当前项目目录的 Git 分支：切项目或改目录时重新读 .git/HEAD，不是仓库就不显示。
@@ -138,25 +141,51 @@ struct WorkspaceView: View {
                                 finishedIDs: TurnNotification.finishedIDs(old: old, new: new),
                                 outcome: .failed, errors: new)
         }
-        // ⌘⇧⌫ 删除当前分支：菜单经 store 发请求，这里把
-        // 当前分支记下来弹确认框，和侧边栏右键“删除
-        // 分支…”同一张确认框；确认框挂在工作台层，侧边栏
-        // 藏着时也能弹。确认后才删，不直接删。
-        .onChange(of: store.deleteCurrentRoleRequest) { _, _ in
-            if let role = store.role { confirmDeleteRole = role.id }
-        }
-        .confirmationDialog("删除这个对话分支？", isPresented: Binding(
-            get: { confirmDeleteRole != nil },
-            set: { if !$0 { confirmDeleteRole = nil } }
-        )) {
-            Button("删除分支", role: .destructive) {
-                if let id = confirmDeleteRole { _ = store.deleteRole(id) }
-                confirmDeleteRole = nil
+        // ⌘⇧⌫ 删除当前分支 / ⌘⌥⌫ 删除当前项目：菜单经
+        // store 发请求，这里把当前分支或项目记下来弹确认
+        // 框，和侧边栏右键、项目设置里同一张确认框文案；
+        // 确认框挂在工作台层，侧边栏藏着时也能弹。两项
+        // 共用一个 onChange 和一张确认框，不拉长修饰链。
+        // 确认后才删，不直接删。
+        .onChange(of: [store.deleteCurrentRoleRequest,
+                       store.deleteCurrentProjectRequest]) { old, new in
+            if new[0] != old[0] {
+                if let role = store.role { confirmDeleteRole = role.id }
+            } else if new[1] != old[1] {
+                confirmDeleteProject = store.project?.id
             }
-            Button("取消", role: .cancel) { confirmDeleteRole = nil }
+        }
+        .confirmationDialog(
+            confirmDeleteProject != nil
+                ? LocalizedStringKey("删除这个项目？")
+                : LocalizedStringKey("删除这个对话分支？"),
+            isPresented: Binding(
+                get: { confirmDeleteRole != nil || confirmDeleteProject != nil },
+                set: { if !$0 { confirmDeleteRole = nil; confirmDeleteProject = nil } }
+            )) {
+            if confirmDeleteProject != nil {
+                Button("删除项目", role: .destructive) {
+                    if let id = confirmDeleteProject { _ = store.deleteProject(id) }
+                    confirmDeleteProject = nil
+                }
+            } else {
+                Button("删除分支", role: .destructive) {
+                    if let id = confirmDeleteRole { _ = store.deleteRole(id) }
+                    confirmDeleteRole = nil
+                }
+            }
+            Button("取消", role: .cancel) {
+                confirmDeleteRole = nil
+                confirmDeleteProject = nil
+            }
         } message: {
-            if let id = confirmDeleteRole, let role = store.project?.role(id) {
+            if let id = confirmDeleteProject,
+               let project = store.data.projects.first(where: { $0.id == id }) {
+                Text(ProjectDelete.message(for: project))
+            } else if let id = confirmDeleteRole, let role = store.project?.role(id) {
                 Text("会删除「\(role.name)」的全部消息（共 \(role.messages.count) 条），并撤销它名下未完成的交接。已送达/已回传的记录会保留。")
+            } else if confirmDeleteProject != nil {
+                Text("会删除这个项目的全部分支、对话和交接记录。")
             } else {
                 Text("会删除这个分支的全部消息，并撤销它名下未完成的交接。")
             }
@@ -1907,13 +1936,15 @@ private struct ConversationView: View {
                         proxy.scrollTo("end-of-conversation", anchor: .bottom)
                     }
                     // 导出当前对话快捷键（⌘⇧X Markdown、⌘⌥⇧Y PDF、
-                    // ⌘⇧W HTML、⌘⇧V 纯文本）：走现成的导出保存面板，
-                    // 和对话头导出菜单同一份内容；四档共用一个
-                    // onChange，不拉长修饰链（链太长类型检查超时）。
+                    // ⌘⇧W HTML、⌘⇧V 纯文本、⌘⇧K JSON）：走现成的
+                    // 导出保存面板，和对话头导出菜单同一份内容；
+                    // 五档共用一个 onChange，不拉长修饰链（链太长
+                    // 类型检查超时）。
                     .onChange(of: [store.exportConversationRequest,
                                    store.exportConversationPDFRequest,
                                    store.exportConversationHTMLRequest,
-                                   store.exportConversationPlainTextRequest]) { old, new in
+                                   store.exportConversationPlainTextRequest,
+                                   store.exportConversationJSONRequest]) { old, new in
                         if new[0] != old[0] {
                             exportConversation(format: .markdown)
                         } else if new[1] != old[1] {
@@ -1922,6 +1953,8 @@ private struct ConversationView: View {
                             exportConversation(format: .html)
                         } else if new[3] != old[3] {
                             exportConversation(format: .plainText)
+                        } else if new[4] != old[4] {
+                            exportConversation(format: .json)
                         }
                     }
                     // ⌘⇧O 导出全部交接记录：走现成的交接
