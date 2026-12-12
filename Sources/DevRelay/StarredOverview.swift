@@ -87,6 +87,13 @@ enum StarredOverview {
         }
     }
 
+    /// 键盘导航用的扁平收藏列（Slack Saved Items / Raycast 列表键盘
+    /// 流的思路）：按屏幕上的顺序排——项目、分支段、段内最新在上，
+    /// 上下键走的顺序就是眼睛看到的顺序。
+    static func flattened(groups: [Group]) -> [Entry] {
+        groups.flatMap { $0.sections.flatMap(\.entries) }
+    }
+
     /// 把一览现在列出来的收藏导出成 Markdown（Slack Saved Items 导出 /
     /// Notion 把要点带走的思路）：星标攒的是要点，想整份贴进复盘或
     /// 文档时以前只能一条一条跳过去抄。按一览的分组写：项目一段、

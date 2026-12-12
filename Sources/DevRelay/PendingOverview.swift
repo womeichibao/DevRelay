@@ -75,6 +75,26 @@ enum PendingOverview {
         }
     }
 
+    /// 键盘导航用的一行：卡本身加上它所在的项目，上下键移动、回车
+    /// 打开时不用再回头找这张卡属于哪个项目。
+    struct NavigationItem: Identifiable {
+        let projectID: UUID
+        let card: RelayCard
+        var id: UUID { card.id }
+    }
+
+    /// 键盘导航用的扁平卡列（Linear 收件箱键盘流的思路）：按屏幕上
+    /// 的顺序排——项目、接收分支段、段内最老优先，和总览列出来的一
+    /// 致，上下键走的顺序就是眼睛看到的顺序；段的顺序按分支排，
+    /// 不是卡的创建时间交错排。
+    static func flattened(groups: [Group]) -> [NavigationItem] {
+        groups.flatMap { group in
+            sections(for: group).flatMap { section in
+                section.cards.map { NavigationItem(projectID: group.project.id, card: $0) }
+            }
+        }
+    }
+
     /// 把总览现在列出来的待确认卡导出成 Markdown（Linear 收件箱导出 /
     /// GitHub 清单贴汇报的思路）：审卡前想把全部待确认的清单发给别人
     /// 或贴进周报，以前只能一张一张点开抄。按总览的分组写：项目一段、

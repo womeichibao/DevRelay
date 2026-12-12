@@ -75,17 +75,23 @@ enum TurnNotification {
 
     /// 通知标题和正文：成功只写分支和“已完成一轮”，失败写分支和原因首行；
     /// 原因太长截到 80 字，不把整段报错贴进横幅；没原因时写一句兜底。
-    static func content(roleName: String, outcome: TurnRecord.Outcome, error: String? = nil)
+    /// 标题带上项目名（Slack 通知带频道上下文的思路）：每个项目都有
+    /// “开发”“测试”分支，只写分支名分不清是哪个项目跑完了；项目名
+    /// 为空时退回只写分支名，不编造。
+    static func content(roleName: String, projectName: String = "",
+                        outcome: TurnRecord.Outcome, error: String? = nil)
         -> (title: String, body: String) {
+        let subject = projectName.trimmed.isEmpty
+            ? roleName : "\(projectName.trimmed) · \(roleName)"
         switch outcome {
         case .success:
-            return ("\(roleName) 已完成一轮", "点击查看回复")
+            return ("\(subject) 已完成一轮", "点击查看回复")
         case .failed:
             let reason = error?.trimmed.components(separatedBy: .newlines)
                 .first(where: { !$0.trimmed.isEmpty }) ?? ""
-            return ("\(roleName) 执行失败", reason.isEmpty ? "点击查看失败原因" : String(reason.prefix(80)))
+            return ("\(subject) 执行失败", reason.isEmpty ? "点击查看失败原因" : String(reason.prefix(80)))
         case .cancelled:
-            return ("\(roleName) 已中止", "点击查看对话")
+            return ("\(subject) 已中止", "点击查看对话")
         }
     }
 
@@ -102,12 +108,13 @@ enum TurnNotification {
     /// 系统授权框，之后不再弹。通知里带项目和分支 id，点横幅时按这个
     /// 跳过去；标识按分支固定，同一分支的新通知顶掉旧的，不在通知中心
     /// 里攒一排。
-    static func post(roleName: String, projectID: UUID, roleID: UUID,
+    static func post(roleName: String, projectName: String = "", projectID: UUID, roleID: UUID,
                      outcome: TurnRecord.Outcome, error: String? = nil) {
         guard shouldPost(outcome: outcome,
                          enabled: TurnNotificationPreference.load(),
                          failureOnly: TurnNotificationPreference.loadFailureOnly()) else { return }
-        let content = content(roleName: roleName, outcome: outcome, error: error)
+        let content = content(roleName: roleName, projectName: projectName,
+                              outcome: outcome, error: error)
         let center = UNUserNotificationCenter.current()
         center.getNotificationSettings { settings in
             switch settings.authorizationStatus {
