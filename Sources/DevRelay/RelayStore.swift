@@ -2061,6 +2061,70 @@ final class RelayStore {
         return true
     }
 
+    /// 下一张要审的有附件待确认卡（Slack 搜索按内
+    /// 容类型筛的巡视思路）：全部项目里带了附件的
+    /// 待确认卡放最久的一张，附件为空数组的不算，
+    /// 和总览只看有附件同一条线；没有时为 nil，
+    /// 菜单项禁用。
+    var nextAttachmentCardTarget: (projectID: UUID, roleID: UUID, cardID: UUID)? {
+        var best: (projectID: UUID, roleID: UUID, cardID: UUID, created: Date)?
+        for project in data.projects {
+            for card in project.cards
+            where card.status == .pending && !(card.attachments?.isEmpty ?? true) {
+                if best == nil || card.created < best!.created {
+                    best = (project.id, card.target, card.id, card.created)
+                }
+            }
+        }
+        guard let best else { return nil }
+        return (best.projectID, best.roleID, best.cardID)
+    }
+
+    /// 审下一张有附件待确认卡（⌃⌥⌘E）：切到它所
+    /// 在的项目和接收分支，记下要打开的卡，工作
+    /// 台看到 pendingCardJump 就弹详情，对着截图
+    /// 或文件审；审完关掉再按一次，接着审下一张
+    /// 放最久的带了附件的卡，不用先开总览只看有
+    /// 附件再点。⌃⌥⌘I 只审写了备注的，这个键只
+    /// 审带了附件的；没有时什么都不做、返回
+    /// false。
+    @discardableResult
+    func reviewNextAttachmentCard() -> Bool {
+        guard let target = nextAttachmentCardTarget else { return false }
+        select(projectID: target.projectID, roleID: target.roleID)
+        pendingCardJump = target.cardID
+        return true
+    }
+
+    /// 本项目下一张要审的有附件待确认卡（Slack 按
+    /// 内容类型筛按项目收窄的思路）：只取当前项目
+    /// 里带了附件的待确认卡放最久的一张，附件为
+    /// 空数组的不算，别项目更老的卡不混进来；本
+    /// 项目没有这样的卡时为 nil，菜单项禁用。
+    var currentProjectNextAttachmentCardTarget: (roleID: UUID, cardID: UUID)? {
+        guard let project else { return nil }
+        let attached = project.cards.filter {
+            $0.status == .pending && !($0.attachments?.isEmpty ?? true)
+        }
+        guard let oldest = attached.min(by: { $0.created < $1.created }) else { return nil }
+        return (oldest.target, oldest.id)
+    }
+
+    /// 审本项目下一张有附件待确认卡（⌃⌥⌘⇧E）：
+    /// 切到它所在的接收分支，记下要打开的卡，工
+    /// 作台看到 pendingCardJump 就弹详情；只想先
+    /// 清完手头项目跟着截图或文件一起派的卡时不
+    /// 用被别项目更老的卡带走。⌃⌥⌘E 是全部项
+    /// 目放最久的一张，多按一个 ⇧ 只审本项目；
+    /// 没有时什么都不做、返回 false。
+    @discardableResult
+    func reviewNextAttachmentCardInCurrentProject() -> Bool {
+        guard let project, let target = currentProjectNextAttachmentCardTarget else { return false }
+        select(projectID: project.id, roleID: target.roleID)
+        pendingCardJump = target.cardID
+        return true
+    }
+
     /// 轮次代次：每次 startTurn 和轮次结束时各加一；流式进度只接受当前代次的更新，
     /// 这样上一轮迟到的进度不会在轮次结束后又把 streamingText 写回来。
     private var turnEpoch: [UUID: Int] = [:]
@@ -2974,6 +3038,74 @@ final class RelayStore {
     @discardableResult
     func jumpToPreviousOverdueRole() -> Bool {
         guard let target = previousOverdueRoleTarget else { return false }
+        select(projectID: target.projectID, roleID: target.roleID)
+        return true
+    }
+
+    /// 下一个有备注待确认卡的分支（Linear 私人备
+    /// 注巡视的思路）：「前往」菜单的禁用状态也看
+    /// 它，没有别的分支有备注卡时菜单项是灰的。
+    var nextNotedRoleTarget: (projectID: UUID, roleID: UUID)? {
+        NotedJump.nextNoted(projects: data.projects,
+                            currentProjectID: selectedProjectID,
+                            currentRoleID: selectedRoleID)
+    }
+
+    /// 跳到下一个有备注待确认卡的分支（⌃⌥⌘J）：
+    /// 审卡时写下的顾虑散在几个分支里，挨个落到
+    /// 有备注卡的接收分支上连上下文一起处理，不
+    /// 用开待处理总览只看有备注再逐张点；跨项目
+    /// 先切项目、再切分支，和跳未读同一条路；没
+    /// 有时什么都不做、返回 false。⌃⌘U 是下一个
+    /// 有超期卡的分支，这个键只跳有备注卡的。
+    @discardableResult
+    func jumpToNextNotedRole() -> Bool {
+        guard let target = nextNotedRoleTarget else { return false }
+        select(projectID: target.projectID, roleID: target.roleID)
+        return true
+    }
+
+    /// 上一个有备注待确认卡的分支：「前往」菜单的
+    /// 禁用状态也看它，没有别的分支有备注卡时菜
+    /// 单项是灰的。
+    var previousNotedRoleTarget: (projectID: UUID, roleID: UUID)? {
+        NotedJump.previousNoted(projects: data.projects,
+                                currentProjectID: selectedProjectID,
+                                currentRoleID: selectedRoleID)
+    }
+
+    /// 跳到上一个有备注待确认卡的分支
+    /// （⌃⌥⌘⇧J）：⌃⌥⌘J 跳过头了直接退回去，
+    /// 不用绕一整圈；没有时什么都不做、返回
+    /// false。
+    @discardableResult
+    func jumpToPreviousNotedRole() -> Bool {
+        guard let target = previousNotedRoleTarget else { return false }
+        select(projectID: target.projectID, roleID: target.roleID)
+        return true
+    }
+
+    /// 下一个验收未完成卡的分支（Linear / GitHub
+    /// 任务清单未完成项巡视的思路）：「前往」菜单
+    /// 的禁用状态也看它，没有别的分支有验收没勾
+    /// 完的卡时菜单项是灰的。
+    var nextUncheckedRoleTarget: (projectID: UUID, roleID: UUID)? {
+        UncheckedJump.nextUnchecked(projects: data.projects,
+                                    currentProjectID: selectedProjectID,
+                                    currentRoleID: selectedRoleID)
+    }
+
+    /// 跳到下一个验收未完成卡的分支（⌃⌥⌘K）：验
+    /// 收没勾完的卡散在几个分支里，挨个落到有未
+    /// 完成卡的接收分支上连上下文一起处理，不用
+    /// 开待处理总览只看验收未完成再逐张点；跨项
+    /// 目先切项目、再切分支，和跳未读同一条路；
+    /// 没有时什么都不做、返回 false。⌃⌥⌘J 是下
+    /// 一个有备注卡的分支，这个键只跳验收没勾完
+    /// 的。
+    @discardableResult
+    func jumpToNextUncheckedRole() -> Bool {
+        guard let target = nextUncheckedRoleTarget else { return false }
         select(projectID: target.projectID, roleID: target.roleID)
         return true
     }

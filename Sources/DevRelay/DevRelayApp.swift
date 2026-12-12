@@ -857,6 +857,35 @@ struct DevRelayApp: App {
                 }
                     .keyboardShortcut("i", modifiers: [.command, .control, .option, .shift])
                     .disabled(store.currentProjectNextNotedCardTarget == nil)
+                // 审下一张有附件待确认卡（Slack 搜索按内
+                // 容类型筛的巡视思路）：卡跟着截图或文件
+                // 一起派、散在几个项目里时，⌃⌥⌘E 直接
+                // 打开放最久的一张对着原图审，审完关掉
+                // 再按接着审下一张，不用先开待处理总览
+                // 只看有附件再点；菜单里写清几张，没有
+                // 时禁用。⌃⌥⌘I 只审写了备注的，这个键
+                // 只审带了附件的。
+                Button(store.attachmentCardTotal > 0
+                       ? "审下一张有附件待确认卡（\(store.attachmentCardTotal) 张）"
+                       : "审下一张有附件待确认卡") {
+                    store.reviewNextAttachmentCard()
+                }
+                    .keyboardShortcut("e", modifiers: [.command, .control, .option])
+                    .disabled(store.nextAttachmentCardTarget == nil)
+                // 审本项目下一张有附件待确认卡（Slack 按
+                // 内容类型筛按项目收窄的思路）：只想先清
+                // 完手头项目跟着截图或文件一起派的卡时
+                // ⌃⌥⌘⇧E 直接打开本项目放最久的一张，
+                // 不会被别项目更老的卡带走；菜单里写清
+                // 本项目几张，没有时禁用。⌃⌥⌘E 是全部
+                // 项目，多按一个 ⇧ 只审本项目。
+                Button(store.currentProjectAttachmentPendingCount > 0
+                       ? "审本项目下一张有附件待确认卡（\(store.currentProjectAttachmentPendingCount) 张）"
+                       : "审本项目下一张有附件待确认卡") {
+                    store.reviewNextAttachmentCardInCurrentProject()
+                }
+                    .keyboardShortcut("e", modifiers: [.command, .control, .option, .shift])
+                    .disabled(store.currentProjectNextAttachmentCardTarget == nil)
                 Button("收藏一览…") { store.showStarredOverview = true }
                     .keyboardShortcut("s", modifiers: [.command, .shift])
                 // 跳到下一个未读分支（Slack 跳到下一个未读频道的思路）：
@@ -979,6 +1008,34 @@ struct DevRelayApp: App {
                 Button("上一个有超期待确认卡的分支") { store.jumpToPreviousOverdueRole() }
                     .keyboardShortcut("u", modifiers: [.command, .control, .shift])
                     .disabled(store.previousOverdueRoleTarget == nil)
+                // 下一个有备注待确认卡的分支（Linear 私
+                // 人备注巡视的思路）：审卡时写下的顾虑散
+                // 在几个分支里时，⌃⌥⌘J 挨个落到有备注
+                // 卡的接收分支上连上下文一起处理，不用
+                // 开待处理总览只看有备注再逐张点；没有
+                // 别的分支有备注卡时禁用。⌃⌘U 是下一个
+                // 有超期卡的分支，这个键只跳有备注卡的。
+                Button("下一个有备注待确认卡的分支") { store.jumpToNextNotedRole() }
+                    .keyboardShortcut("j", modifiers: [.command, .control, .option])
+                    .disabled(store.nextNotedRoleTarget == nil)
+                // 上一个有备注待确认卡的分支：⌃⌥⌘J 跳
+                // 过头了 ⌃⌥⌘⇧J 直接退回去，不用绕一整
+                // 圈；没有别的分支有备注卡时同样禁用。
+                Button("上一个有备注待确认卡的分支") { store.jumpToPreviousNotedRole() }
+                    .keyboardShortcut("j", modifiers: [.command, .control, .option, .shift])
+                    .disabled(store.previousNotedRoleTarget == nil)
+                // 下一个验收未完成卡的分支（Linear /
+                // GitHub 任务清单未完成项巡视的思路）：
+                // 验收没勾完的卡散在几个分支里时，
+                // ⌃⌥⌘K 挨个落到有未完成卡的接收分支
+                // 上连上下文一起处理，不用开待处理总览
+                // 只看验收未完成再逐张点；没有别的分支
+                // 有验收没勾完的卡时禁用。⌃⌥⌘J 是下一
+                // 个有备注卡的分支，这个键只跳验收没勾
+                // 完的。
+                Button("下一个验收未完成卡的分支") { store.jumpToNextUncheckedRole() }
+                    .keyboardShortcut("k", modifiers: [.command, .control, .option])
+                    .disabled(store.nextUncheckedRoleTarget == nil)
                 Divider()
                 // 后退 / 前进到看过的分支（浏览器 / VS Code 的思路）：
                 // 在几个项目、几个分支之间来回跳着看时 ⌘[ 直接退回
