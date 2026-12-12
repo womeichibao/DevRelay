@@ -308,6 +308,13 @@ struct DevRelayApp: App {
                        : "交接面板切到记录") { store.toggleHandoffTab() }
                     .keyboardShortcut("h", modifiers: [.command, .option])
                     .disabled(!store.canToggleHandoffTab)
+                // 重置面板宽度（VS Code 重置布局的键盘思路）：
+                // 侧边栏和交接面板拖来拖去、对话区被挤窄时
+                // ⌘⌥= 一下回到默认宽，不用分别拖两条分隔线
+                // 对半天；已经是默认宽时禁用。
+                Button("重置侧边栏与交接面板宽度") { store.requestResetPaneWidths() }
+                    .keyboardShortcut("=", modifiers: [.command, .option])
+                    .disabled(!store.canResetPaneWidths)
                 Divider()
                 // 轮次完成时发系统通知（Slack / Mail 的后台通知思路）：Dock 跳一下
                 // 容易错过，横幅写着哪个分支跑完了、成功还是失败；默认开着，关掉后
@@ -386,6 +393,17 @@ struct DevRelayApp: App {
                 Button("跳到对话底部") { store.scrollConversationBottomRequest += 1 }
                     .keyboardShortcut(.downArrow, modifiers: .command)
                     .disabled(store.selectedRoleID == nil)
+                // 按天跳转（Slack 按日期跳转的键盘入口）：长对话
+                // 跨了好几天时 ⌘⇧[ / ⌘⇧] 一天一天跳到那天
+                // 第一条消息，不用开按日期跳转菜单再选哪天；
+                // 消息不到两天时禁用。⌘[ / ⌘] 是后退前进到
+                // 看过的分支，多按一个 ⇧ 是按天跳。
+                Button("跳到上一天的消息") { store.jumpToPreviousDay() }
+                    .keyboardShortcut("[", modifiers: [.command, .shift])
+                    .disabled(!store.canJumpToAdjacentDay)
+                Button("跳到下一天的消息") { store.jumpToNextDay() }
+                    .keyboardShortcut("]", modifiers: [.command, .shift])
+                    .disabled(!store.canJumpToAdjacentDay)
                 // 跳到下一条收藏（Slack 跳到下一条收藏的思路）：只看收藏
                 // 筛选会把上下文一起筛掉，⌘⇧J 一条一条跳过去看，最后
                 // 一条之后绕回第一条；没有收藏时禁用。
@@ -674,6 +692,13 @@ struct DevRelayApp: App {
                 Button("选择当前分支已有会话…") { store.requestSessionPicker() }
                     .keyboardShortcut("/", modifiers: [.command, .option])
                     .disabled(!store.canOpenSessionPicker)
+                // 解除当前分支会话绑定（VS Code 断开会话的键盘
+                // 入口）：绑错会话、或会话在 CLI 里删了时
+                // ⌘⌥\\ 直接解掉，不用先进会话选择器再点
+                // “解除绑定”；没绑会话或正在执行时禁用。
+                Button("解除当前分支会话绑定") { store.unbindCurrentSession() }
+                    .keyboardShortcut("\\", modifiers: [.command, .option])
+                    .disabled(!store.canUnbindCurrentSession)
                 Divider()
                 // 置顶当前分支（Slack 钉选频道的键盘入口）：正在看
                 // 的这支想钉到侧边栏前面时 ⌘⌥⇧T 直接切换，不用回
@@ -789,6 +814,14 @@ struct DevRelayApp: App {
                 }
                 .keyboardShortcut("c", modifiers: [.command, .option])
                 .disabled(store.role == nil)
+                // 导出当前分支配置为文件（VS Code 导出设置的
+                // 键盘入口）：配置要留档、发给别人照着建分支
+                // 时 ⌘⌥` 直接弹保存面板，不用先进分支设置
+                // 点“导出配置…”；没选分支时禁用。⌘⌥C 是
+                // 复制配置进剪贴板，这个是存成文件。
+                Button("导出当前分支配置…") { store.requestExportCurrentRoleConfig() }
+                    .keyboardShortcut("`", modifiers: [.command, .option])
+                    .disabled(store.role == nil)
                 // 复制当前分支会话 ID（VS Code 复制会话标识的
                 // 键盘思路）：去终端里按 ID 恢复会话时 ⌘⌥S
                 // 直接进剪贴板，不用回侧边栏右键找；还没绑
@@ -850,6 +883,19 @@ struct DevRelayApp: App {
                 }
                 .keyboardShortcut("b", modifiers: [.command, .shift])
                 .disabled(store.currentRoleModelName == nil)
+                // 复制当前分支对话概览（Linear / GitHub 统计
+                // 行的键盘思路）：汇报里写这一支多少条消息、
+                // 多少个附件时 ⌘⌥' 直接进剪贴板，不用先进
+                // 分支设置点；一条消息都没有时禁用。菜单点完
+                // 即关、没有已复制反馈，和复制模型名同一
+                // 口径。
+                Button("复制当前分支对话概览") {
+                    if let overview = store.currentRoleOverviewText {
+                        _ = copyMessageText(overview)
+                    }
+                }
+                .keyboardShortcut("'", modifiers: [.command, .option])
+                .disabled(store.currentRoleOverviewText == nil)
                 // 复制当前分支草稿（Slack 草稿汇总的键盘
                 // 思路）：写了一半的口令想贴到别的分支或
                 // 文档里接着写时 ⌘⌥⇧G 直接进剪贴板，不用

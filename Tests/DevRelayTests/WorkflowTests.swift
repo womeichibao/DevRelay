@@ -213,6 +213,11 @@ struct WorkflowTests {
         try await tests.clearCurrentTurnHistoryShortcut()
         try tests.sessionPickerShortcut()
         try await tests.copyQueuedShortcut()
+        try await tests.jumpAdjacentDayShortcut()
+        try await tests.copyRoleOverviewShortcut()
+        try tests.resetPaneWidthsShortcut()
+        try tests.unbindCurrentSessionShortcut()
+        try tests.exportRoleConfigShortcut()
         try tests.messageDaysJumpTargetsListDays()
         try tests.dayCollapseTogglesExceptToday()
         try tests.dayCollapseCollapseAllExcludesToday()
@@ -448,7 +453,7 @@ struct WorkflowTests {
         try tests.sidebarWidthClampsAndPersists()
         try tests.handoffPaneWidthClampsAndPersists()
         try tests.claudeSessionsCarryLastActive()
-        print("工作流、模型、项目设置、附件与 Markdown 1449 项检查通过。")
+        print("工作流、模型、项目设置、附件与 Markdown 1513 项检查通过。")
     }
 
     func routesApprovedTaskAndResult() async throws {
@@ -5400,6 +5405,173 @@ struct WorkflowTests {
         try check(store.currentQueuedText == nil)
         try check(KeyboardShortcuts.all.contains { $0.id == "copy-queued" && $0.keys == "⌘⌥;" })
         try check(KeyboardShortcuts.filter(query: "排队消息").contains { $0.id == "copy-queued" })
+    }
+
+    func jumpAdjacentDayShortcut() async throws {
+        // ⌘⇧[ / ⌘⇧] 按天跳转：不到两天时没有落点、菜单
+        // 禁用；跨三天时下一天从第一天算起一条一条往后、
+        // 最后一天绕回第一天，上一天从最后一天算起往前退、
+        // 第一天之前绕回最后一天。快捷键已登记，敲“上一天”
+        // 和“下一天”能查到。
+        let calendar = Calendar.current
+        let now = try require(calendar.date(from: DateComponents(year: 2026, month: 12, day: 11, hour: 14, minute: 32)))
+        let day1 = try require(calendar.date(byAdding: .day, value: -2, to: now))
+        let day2 = try require(calendar.date(byAdding: .day, value: -1, to: now))
+        let first = RelayMessage(isUser: true, text: "前天一", created: day1)
+        let firstAgain = RelayMessage(isUser: false, text: "前天二", created: day1.addingTimeInterval(60))
+        let second = RelayMessage(isUser: true, text: "昨天", created: day2)
+        let third = RelayMessage(isUser: true, text: "今天", created: now)
+        let messages = [first, firstAgain, second, third]
+        try check(MessageDays.adjacentDayMessageID(in: [], after: nil, step: 1) == nil)
+        try check(MessageDays.adjacentDayMessageID(in: [third], after: nil, step: 1) == nil)
+        try check(MessageDays.adjacentDayMessageID(in: messages, after: nil, step: 1) == first.id)
+        try check(MessageDays.adjacentDayMessageID(in: messages, after: first.id, step: 1) == second.id)
+        try check(MessageDays.adjacentDayMessageID(in: messages, after: second.id, step: 1) == third.id)
+        try check(MessageDays.adjacentDayMessageID(in: messages, after: third.id, step: 1) == first.id)
+        try check(MessageDays.adjacentDayMessageID(in: messages, after: nil, step: -1) == third.id)
+        try check(MessageDays.adjacentDayMessageID(in: messages, after: third.id, step: -1) == second.id)
+        try check(MessageDays.adjacentDayMessageID(in: messages, after: second.id, step: -1) == first.id)
+        try check(MessageDays.adjacentDayMessageID(in: messages, after: first.id, step: -1) == third.id)
+        // 落点在那天中间的消息上时，下一天跳到再下一天，
+        // 不会跳回同一天的第一条。
+        try check(MessageDays.adjacentDayMessageID(in: messages, after: firstAgain.id, step: 1) == second.id)
+        // store 层：没建项目、或只有今天的消息时不能跳。
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = RelayStore(dataURL: directory.appending(path: "local.json")) { _, _, _, _, _ in
+            AgentReply(text: "好的。")
+        }
+        try check(!store.canJumpToAdjacentDay)
+        try check(!store.jumpToNextDay())
+        try check(!store.jumpToPreviousDay())
+        store.addProject(name: "示例", directory: directory.path)
+        try check(store.send("今天的第一句"))
+        try await waitForTurns(store)
+        try check(!store.canJumpToAdjacentDay)
+        try check(!store.jumpToNextDay())
+        try check(KeyboardShortcuts.all.contains { $0.id == "prev-day" && $0.keys == "⌘⇧[" })
+        try check(KeyboardShortcuts.all.contains { $0.id == "next-day" && $0.keys == "⌘⇧]" })
+        try check(KeyboardShortcuts.filter(query: "上一天").contains { $0.id == "prev-day" })
+        try check(KeyboardShortcuts.filter(query: "下一天").contains { $0.id == "next-day" })
+    }
+
+    func copyRoleOverviewShortcut() async throws {
+        // ⌘⌥' 复制当前分支对话概览：没建项目、或一条消息
+        // 都没有时没有可复制的、菜单项禁用；发过一轮后
+        // 给出的就是分支设置里同一份概览文案。快捷键已
+        // 登记，敲“对话概览”能查到。
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = RelayStore(dataURL: directory.appending(path: "local.json")) { _, _, _, _, _ in
+            AgentReply(text: "好的。")
+        }
+        try check(store.currentRoleOverviewText == nil)
+        store.addProject(name: "示例", directory: directory.path)
+        try check(store.currentRoleOverviewText == nil)
+        try check(store.send("核对退款规则"))
+        try await waitForTurns(store)
+        try check(store.currentRoleOverviewText == "2 条消息 · 0 个附件")
+        let role = try require(store.role)
+        try check(store.currentRoleOverviewText == RoleOverview.summary(for: role))
+        // 切到没消息的开发分支，又没有可复制的。
+        let developer = try require(store.project?.roles.first { $0.kind == .developer })
+        store.selectRole(developer.id)
+        try check(store.currentRoleOverviewText == nil)
+        try check(KeyboardShortcuts.all.contains { $0.id == "copy-role-overview" && $0.keys == "⌘⌥'" })
+        try check(KeyboardShortcuts.filter(query: "对话概览").contains { $0.id == "copy-role-overview" })
+    }
+
+    func resetPaneWidthsShortcut() throws {
+        // ⌘⌥= 重置面板宽度：两个面板都是默认宽时请求不
+        // 发；拖宽任意一个后能重置，重置后两个都回默认、
+        // 请求计数加一，再按又请求不发。快捷键已登记，
+        // 敲“重置”能查到。测完把原来的宽度偏好放回去。
+        let previousSidebar = UserDefaults.standard.object(forKey: SidebarWidth.defaultsKey)
+        let previousHandoff = UserDefaults.standard.object(forKey: HandoffPaneWidth.defaultsKey)
+        defer {
+            if let previousSidebar {
+                UserDefaults.standard.set(previousSidebar, forKey: SidebarWidth.defaultsKey)
+            } else {
+                UserDefaults.standard.removeObject(forKey: SidebarWidth.defaultsKey)
+            }
+            if let previousHandoff {
+                UserDefaults.standard.set(previousHandoff, forKey: HandoffPaneWidth.defaultsKey)
+            } else {
+                UserDefaults.standard.removeObject(forKey: HandoffPaneWidth.defaultsKey)
+            }
+        }
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = RelayStore(dataURL: directory.appending(path: "local.json")) { _, _, _, _, _ in
+            AgentReply(text: "好的。")
+        }
+        SidebarWidth.save(SidebarWidth.default)
+        HandoffPaneWidth.save(HandoffPaneWidth.default)
+        try check(!store.canResetPaneWidths)
+        try check(!store.requestResetPaneWidths())
+        try check(store.resetPaneWidthsRequest == 0)
+        SidebarWidth.save(280)
+        try check(store.canResetPaneWidths)
+        try check(store.requestResetPaneWidths())
+        try check(store.resetPaneWidthsRequest == 1)
+        try check(SidebarWidth.load() == SidebarWidth.default)
+        try check(HandoffPaneWidth.load() == HandoffPaneWidth.default)
+        try check(!store.canResetPaneWidths)
+        HandoffPaneWidth.save(400)
+        try check(store.canResetPaneWidths)
+        try check(store.requestResetPaneWidths())
+        try check(HandoffPaneWidth.load() == HandoffPaneWidth.default)
+        try check(!store.requestResetPaneWidths())
+        try check(KeyboardShortcuts.all.contains { $0.id == "reset-pane-widths" && $0.keys == "⌘⌥=" })
+        try check(KeyboardShortcuts.filter(query: "重置").contains { $0.id == "reset-pane-widths" })
+    }
+
+    func unbindCurrentSessionShortcut() throws {
+        // ⌘⌥\\ 解除当前分支会话绑定：没建项目、或没绑
+        // 会话时不能解、菜单项禁用；绑上后能解，解完
+        // 会话 ID 清掉，再解又不能。快捷键已登记，敲
+        // “解除”能查到。
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = RelayStore(dataURL: directory.appending(path: "local.json")) { _, _, _, _, _ in
+            AgentReply(text: "好的。")
+        }
+        try check(!store.canUnbindCurrentSession)
+        try check(!store.unbindCurrentSession())
+        store.addProject(name: "示例", directory: directory.path)
+        let business = try require(store.role)
+        try check(!store.canUnbindCurrentSession)
+        try check(!store.unbindCurrentSession())
+        let sessionID = "123e4567-e89b-12d3-a456-426614174000"
+        try check(store.bindSession(sessionID, for: business.id))
+        try check(store.canUnbindCurrentSession)
+        try check(store.unbindCurrentSession())
+        try check(store.project?.role(business.id)?.sessionID == nil)
+        try check(!store.canUnbindCurrentSession)
+        try check(!store.unbindCurrentSession())
+        try check(KeyboardShortcuts.all.contains { $0.id == "unbind-session" && $0.keys == "⌘⌥\\" })
+        try check(KeyboardShortcuts.filter(query: "解除").contains { $0.id == "unbind-session" })
+    }
+
+    func exportRoleConfigShortcut() throws {
+        // ⌘⌥` 导出当前分支配置：没建项目时请求不发、菜单
+        // 项禁用；有当前分支时请求计数加一，工作台据此弹
+        // 保存面板。快捷键已登记，敲“导出当前分支配置”
+        // 能查到。
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = RelayStore(dataURL: directory.appending(path: "local.json")) { _, _, _, _, _ in
+            AgentReply(text: "好的。")
+        }
+        try check(!store.requestExportCurrentRoleConfig())
+        try check(store.exportRoleConfigRequest == 0)
+        store.addProject(name: "示例", directory: directory.path)
+        try check(store.requestExportCurrentRoleConfig())
+        try check(store.exportRoleConfigRequest == 1)
+        try check(store.requestExportCurrentRoleConfig())
+        try check(store.exportRoleConfigRequest == 2)
+        try check(KeyboardShortcuts.all.contains { $0.id == "export-role-config" && $0.keys == "⌘⌥`" })
+        try check(KeyboardShortcuts.filter(query: "导出当前分支配置").contains { $0.id == "export-role-config" })
     }
 
     func messageDaysJumpTargetsListDays() throws {

@@ -43,6 +43,24 @@ enum MessageDays {
         }
     }
 
+    /// 上一天 / 下一天的落点（Slack 按日期跳转的键盘思路）：
+    /// 长对话跨了好几天时，按日期跳转菜单要点开再选哪天；
+    /// ⌘⇧[ / ⌘⇧] 一天一天跳到那天第一条消息，最后一天
+    /// 之后绕回第一天、第一天之前绕回最后一天。还没跳过、
+    /// 或上次落点不在这个对话里时，下一天从第一天算起、
+    /// 上一天从最后一天算起。不到两天时返回 nil，菜单项
+    /// 跟着禁用。纯函数，方便测试。
+    static func adjacentDayMessageID(in messages: [RelayMessage], after id: UUID?,
+                                     step: Int) -> UUID? {
+        let targets = jumpTargets(for: messages)
+        guard targets.count >= 2 else { return nil }
+        let firstIDs = Set(targets.map(\.messageID))
+        if step >= 0 {
+            return MessageJump.next(in: messages, after: id) { firstIDs.contains($0.id) }
+        }
+        return MessageJump.previous(in: messages, before: id) { firstIDs.contains($0.id) }
+    }
+
     /// 某一天的分隔线文案：今天、昨天、同年写月日、跨年写完整年份。
     static func label(for day: Date, now: Date = Date()) -> String {
         let calendar = Calendar.current
