@@ -14,14 +14,26 @@ enum PendingOverview {
     /// 的交接列表里跟进；项目按列表顺序，卡按最老优先；没有待确认的项目不成组。
     /// 只看超期时（Linear 收件箱只看逾期任务的思路）再筛掉放不到一天的卡，
     /// 和交接面板的“只看超期”药丸同一条线；默认不过滤，和以前一样。
+    /// 关键字（Linear 收件箱搜索的思路）按标题、口令、验收、备注和
+    /// 来源/接收分支名筛，项目名对上时整个项目的待确认卡都留；
+    /// 空关键字不过滤，和以前一样。
     static func groups(projects: [RelayProject], overdueOnly: Bool = false,
-                       now: Date = Date()) -> [Group] {
-        projects.compactMap { project in
+                       query: String = "", now: Date = Date()) -> [Group] {
+        let query = query.trimmed
+        return projects.compactMap { project in
             let cards = project.cards.filter { $0.status == .pending }
                 .filter { !overdueOnly || CardOverdue.isOverdue($0, now: now) }
+                .filter { query.isEmpty || matches($0, in: project, query: query) }
                 .sorted { $0.created < $1.created }
             return cards.isEmpty ? nil : Group(project: project, cards: cards)
         }
+    }
+
+    private static func matches(_ card: RelayCard, in project: RelayProject, query: String) -> Bool {
+        let fields = [project.name, card.title, card.brief, card.acceptance, card.note,
+                      project.role(card.source)?.name ?? "",
+                      project.role(card.target)?.name ?? ""]
+        return fields.contains { $0.localizedCaseInsensitiveContains(query) }
     }
 
     /// 全部项目待确认卡总数：侧边栏总览按钮旁的角标和 Dock 徽标都用它。

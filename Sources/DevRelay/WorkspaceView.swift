@@ -853,6 +853,11 @@ struct WorkspaceView: View {
             if role.unreadCount > 0 {
                 Button("标为已读") { store.markRead(role.id) }
             }
+            // 标为未读（Slack 右键标为未读的思路）：看完想留着提醒自己
+            // 回头处理时，把最后一条重新标成未读；没消息或已有未读时不给。
+            if role.unreadCount == 0, !role.messages.isEmpty {
+                Button("标为未读") { store.markUnread(role.id) }
+            }
             // 归档分支：做完的开发/测试分支先收进“已归档”，不用删掉历史；
             // 主业务不能归档，已归档的分支在这里不重复出现（对话头有“恢复分支”）。
             if role.kind != .business && !role.archived {
@@ -3045,6 +3050,9 @@ struct AssistantMessage: View {
         .contextMenu {
             Button("复制 Markdown 原文") { _ = copyMessageText(reply) }
             Button("复制纯文本") { _ = copyMessageText(MessageCopy.plainText(from: reply)) }
+            // 保存回复为文件：整段方案想留一份到项目文档里时，不用先
+            // 复制再新建文件粘贴；存的是 Markdown 原文，和复制原文同一份。
+            Button("保存回复为文件…") { saveReply() }
             if let quote {
                 Button("引用回复") { quote(reply, message.id) }
             }
@@ -3066,6 +3074,16 @@ struct AssistantMessage: View {
             activityCopied = false
         }
         .help("聚焦本条回复后按 ⌘C 复制整条回复")
+    }
+
+    /// 保存回复为文件：默认文件名取回复第一行，写盘失败静默忽略，
+    /// 和代码块“保存为文件”同一口径。
+    private func saveReply() {
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = MessageCopy.replyFilename(reply: reply)
+        panel.canCreateDirectories = true
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        try? reply.write(to: url, atomically: true, encoding: .utf8)
     }
 }
 

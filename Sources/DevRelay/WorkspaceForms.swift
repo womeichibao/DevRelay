@@ -950,6 +950,9 @@ struct CardReviewSheet: View {
     // 复制未完成验收项后的“已复制”提示：和复制口令同一口径，两秒后恢复。
     @State private var copiedUnchecked = false
     @State private var uncheckedCopyCount = 0
+    // 复制全部验收项后的“已复制”提示：和复制未完成各记各的。
+    @State private var copiedAllItems = false
+    @State private var allItemsCopyCount = 0
 
     private enum ReviewConfirmation {
         case cancel
@@ -1264,6 +1267,23 @@ struct CardReviewSheet: View {
                                   !Task.isCancelled else { return }
                             copiedUnchecked = false
                         }
+                    }
+                    // 复制全部验收项：审完把整份验收结果贴到汇报里，勾没勾
+                    // 都带上；和复制未完成并排，全勾上了也给。
+                    Button(copiedAllItems ? "已复制" : "复制全部") {
+                        copiedAllItems = copyMessageText(
+                            AcceptanceChecklist.allText(items: items))
+                        if copiedAllItems { allItemsCopyCount += 1 }
+                    }
+                    .buttonStyle(.borderless)
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(copiedAllItems ? RelayPalette.sent : RelayPalette.accent)
+                    .help("把全部验收项连同勾选状态复制成清单")
+                    .accessibilityLabel(copiedAllItems ? "已复制全部验收项" : "复制全部验收项")
+                    .task(id: allItemsCopyCount) {
+                        guard copiedAllItems, (try? await Task.sleep(for: .seconds(2))) != nil,
+                              !Task.isCancelled else { return }
+                        copiedAllItems = false
                     }
                     // 全选 / 全不选（Linear / GitHub 的清单全选思路）：验收项一多，
                     // 交付明显通过时一项一项点太费事；全勾上了点一下全取消。
@@ -2083,6 +2103,9 @@ struct GlobalSearchSheet: View {
     // 的包含匹配；搜代码标识符时 “Card” 和 “card” 是两个东西，“卡”
     // 不该命中 “卡片”，这里补齐同一口径，默认都关着。
     @State private var options: GlobalSearch.Options
+    // 搜索范围：项目一多同句话在别的项目里也命中，开着时只搜当前
+    // 打开的项目；偏好记下来，下次打开接着上次的范围。
+    @State private var currentProjectOnly: Bool
     @Environment(\.dismiss) private var dismiss
     // 键盘选中的行：上下键在全部结果之间移动，回车打开当前行；
     // 查询或排序变了就回到第一行，旧下标别指到不存在的行。
@@ -2099,11 +2122,20 @@ struct GlobalSearchSheet: View {
         _kind = State(initialValue: preferences.kind)
         _timeRange = State(initialValue: preferences.timeRange)
         _options = State(initialValue: preferences.options)
+        _currentProjectOnly = State(initialValue: preferences.currentProjectOnly)
     }
 
     private func savePreferences() {
         GlobalSearchPreferences(sort: sort, kind: kind,
-                                timeRange: timeRange, options: options).save()
+                                timeRange: timeRange, options: options,
+                                currentProjectOnly: currentProjectOnly).save()
+    }
+
+    /// 实际搜的项目：只搜当前项目开着且有当前项目时就那一个，
+    /// 否则全部项目，和以前一样。
+    private var scopedProjects: [RelayProject] {
+        if currentProjectOnly, let project = store.project { return [project] }
+        return store.data.projects
     }
 
     // 四区先按查询各算一份，再按类型筛：筛掉的分区为空，计数行与
@@ -2121,19 +2153,19 @@ struct GlobalSearchSheet: View {
 
     private var allHits: [GlobalSearch.Hit] {
         GlobalSearch.filtered(
-            GlobalSearch.sorted(GlobalSearch.search(in: store.data.projects, query: query, options: options), by: sort),
+            GlobalSearch.sorted(GlobalSearch.search(in: scopedProjects, query: query, options: options), by: sort),
             range: timeRange)
     }
 
     private var allCardHits: [GlobalSearch.CardHit] {
         GlobalSearch.filtered(
-            GlobalSearch.sorted(GlobalSearch.searchCards(in: store.data.projects, query: query, options: options), by: sort),
+            GlobalSearch.sorted(GlobalSearch.searchCards(in: scopedProjects, query: query, options: options), by: sort),
             range: timeRange)
     }
 
     private var allAttachmentHits: [GlobalSearch.AttachmentHit] {
         GlobalSearch.filtered(
-            GlobalSearch.sorted(GlobalSearch.searchAttachments(in: store.data.projects, query: query, options: options), by: sort),
+            GlobalSearch.sorted(GlobalSearch.searchAttachments(in: scopedProjects, query: query, options: options), by: sort),
             range: timeRange)
     }
 
@@ -2147,7 +2179,7 @@ struct GlobalSearchSheet: View {
         // 搜出来的分支行就能先看到哪句还留着半截。
         let drafts = ComposerDrafts.load()
         let draftIDs = Set(drafts.keys.filter { ComposerDrafts.hasDraft(for: $0, in: drafts) })
-        return GlobalSearch.searchRoles(in: store.data.projects, query: query,
+        return GlobalSearch.searchRoles(in: scopedProjects, query: query,
                                         runningIDs: runningIDs, draftIDs: draftIDs,
                                         options: options)
     }
@@ -2231,6 +2263,29 @@ struct GlobalSearchSheet: View {
                 .padding(.vertical, 8)
                 .background(RelayPalette.pane, in: Capsule())
                 .overlay { Capsule().strokeBorder(RelayPalette.line).allowsHitTesting(false) }
+                // 搜索范围：开着时只搜当前打开的项目，别的项目的同名
+                // 命中不再占满结果；范围写在开关旁，忘了上次开过也看得出来。
+                if let project = store.project {
+                    HStack(spacing: 8) {
+                        Button { currentProjectOnly.toggle() } label: {
+                            Text("只搜当前项目")
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(currentProjectOnly ? RelayPalette.paper : RelayPalette.muted)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 3)
+                                .background(currentProjectOnly ? RelayPalette.ink : Color.clear, in: Capsule())
+                                .overlay { Capsule().strokeBorder(RelayPalette.line).allowsHitTesting(false) }
+                        }
+                        .buttonStyle(.plain)
+                        .help("只在当前打开的项目里搜")
+                        .accessibilityLabel("只搜当前项目")
+                        Text(currentProjectOnly ? "只搜「\(project.name)」" : "搜全部项目")
+                            .font(.system(size: 11))
+                            .foregroundStyle(RelayPalette.muted)
+                            .lineLimit(1)
+                        Spacer()
+                    }
+                }
                 if query.trimmed.isEmpty {
                     if !recents.isEmpty {
                         VStack(alignment: .leading, spacing: 6) {
@@ -2286,7 +2341,7 @@ struct GlobalSearchSheet: View {
                             }
                         }
                     }
-                    Text("敲几个字，在全部项目的对话分支、交接卡、附件文件名和分支备注里找。已归档的分支不搜。")
+                    Text("敲几个字，在对话分支、交接卡、附件文件名和分支备注里找。已归档的分支不搜。")
                         .font(.system(size: 12))
                         .foregroundStyle(RelayPalette.muted)
                 } else if hits.isEmpty && cardHits.isEmpty && attachmentHits.isEmpty && roleHits.isEmpty {
@@ -2684,6 +2739,7 @@ struct GlobalSearchSheet: View {
             .onChange(of: kind) { _, _ in selectedIndex = 0; savePreferences() }
             .onChange(of: timeRange) { _, _ in selectedIndex = 0; savePreferences() }
             .onChange(of: options) { _, _ in selectedIndex = 0; savePreferences() }
+            .onChange(of: currentProjectOnly) { _, _ in selectedIndex = 0; savePreferences() }
             // 键盘导航（⌘K 快速切换同款）：搜索框获焦时上下键在结果之间
             // 移动，回车打开当前行；没结果时不拦截，免得挡住别的按键。
             .onKeyPress(phases: .down) { press in
@@ -2720,9 +2776,13 @@ struct PendingOverviewSheet: View {
     // 和交接面板的“只看超期”药丸同一条线；开关记下来，下次打开
     // 接着上次的口径，不用每回重新点。
     @State private var overdueOnly = PendingOverviewPreference.load()
+    // 关键字筛选（Linear 收件箱搜索的思路）：总览里几十张卡时按标题、
+    // 口令、备注或分支名找那一张，不用一个项目一个项目翻；不持久化，
+    // 关掉面板再打开回到空，和诊断日志搜索同一条线。
+    @State private var query = ""
 
     private var groups: [PendingOverview.Group] {
-        PendingOverview.groups(projects: store.data.projects, overdueOnly: overdueOnly)
+        PendingOverview.groups(projects: store.data.projects, overdueOnly: overdueOnly, query: query)
     }
 
     /// 总览里现在列出来的卡数：不过滤时和 totalPending 一致，筛超期时
@@ -2733,7 +2793,9 @@ struct PendingOverviewSheet: View {
         DialogFrame(title: "待处理总览", symbol: "tray.full", width: 560) {
             VStack(alignment: .leading, spacing: 12) {
                 HStack(spacing: 8) {
-                    Text(overdueOnly
+                    Text(!query.trimmed.isEmpty
+                         ? "筛出 \(shownCount) 张待确认交接，按最老优先排。"
+                         : overdueOnly
                          ? "全部项目共 \(shownCount) 张超期待确认交接，按最老优先排。"
                          : "全部项目共 \(PendingOverview.totalPending(in: store.data.projects)) 张待确认交接，按最老优先排。")
                         .font(.system(size: 12))
@@ -2749,12 +2811,37 @@ struct PendingOverviewSheet: View {
                             PendingOverviewPreference.save(value)
                         }
                 }
+                HStack(spacing: 6) {
+                    Image(systemName: "magnifyingglass")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(RelayPalette.muted)
+                        .accessibilityHidden(true)
+                    TextField("按标题、口令、备注或分支名筛…", text: $query)
+                        .textFieldStyle(.plain)
+                        .font(.system(size: 12))
+                        .accessibilityLabel("筛选待确认交接")
+                    if !query.isEmpty {
+                        Button { query = "" } label: {
+                            Label("清空筛选", systemImage: "xmark.circle.fill").labelStyle(.iconOnly)
+                        }
+                        .buttonStyle(.plain)
+                        .foregroundStyle(RelayPalette.muted)
+                        .help("清空筛选")
+                        .accessibilityLabel("清空筛选")
+                    }
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 7)
+                .background(RelayPalette.pane, in: Capsule())
+                .overlay { Capsule().strokeBorder(RelayPalette.line).allowsHitTesting(false) }
                 if groups.isEmpty {
                     VStack(spacing: 7) {
                         Image(systemName: "checkmark.circle")
                             .font(.system(size: 22, weight: .light))
                             .accessibilityHidden(true)
-                        Text(overdueOnly ? "暂无超期待确认交接" : "暂无待确认交接")
+                        Text(!query.trimmed.isEmpty
+                             ? "没有匹配「\(query.trimmed)」的待确认交接"
+                             : overdueOnly ? "暂无超期待确认交接" : "暂无待确认交接")
                             .font(.system(size: 12, weight: .medium))
                     }
                     .foregroundStyle(RelayPalette.muted)
