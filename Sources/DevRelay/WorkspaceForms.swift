@@ -400,6 +400,13 @@ struct RoleSettingsSheet: View {
                     if !role.recentTurns.isEmpty {
                         VStack(alignment: .leading, spacing: 7) {
                             FormLabel("最近轮次")
+                            // 结果汇总：逐行看 10 条才知道最近稳不稳，
+                            // 先一行说清成功、失败、已中止各几轮。
+                            if let summary = TurnLog.summary(of: role.recentTurns) {
+                                Text(summary)
+                                    .font(.system(size: 12))
+                                    .foregroundStyle(RelayPalette.muted)
+                            }
                             ForEach(Array(role.recentTurns.reversed().enumerated()), id: \.offset) { _, record in
                                 VStack(alignment: .leading, spacing: 2) {
                                     HStack(spacing: 8) {
@@ -1360,7 +1367,29 @@ struct CardReviewSheet: View {
         }
     }
 
+    /// 路由端点：来源和接收两端都写分支名、提供方和模型。端点本身
+    /// 可以点（Linear 详情页里点负责人跳过去的思路）：审卡时想看来源
+    /// 分支那边的上下文、或接收分支跑到哪了，点一下直接打开那个分支，
+    /// 不用关掉详情再去侧边栏找；分支已归档或已被删时只是展示、不给点。
+    @ViewBuilder
     private func routeEndpoint(_ title: String, role: RelayRole?, fallback: String) -> some View {
+        if let role, !role.archived {
+            Button {
+                store.selectRole(role.id)
+                dismiss()
+            } label: {
+                routeEndpointContent(title, role: role, fallback: fallback, clickable: true)
+            }
+            .buttonStyle(.plain)
+            .help("打开\(role.name)分支的对话")
+            .accessibilityLabel("\(title)分支\(role.name)，点一下打开它的对话")
+        } else {
+            routeEndpointContent(title, role: role, fallback: fallback, clickable: false)
+        }
+    }
+
+    private func routeEndpointContent(_ title: String, role: RelayRole?,
+                                      fallback: String, clickable: Bool) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             Text(title)
                 .font(.system(size: 10, weight: .semibold))
@@ -1373,6 +1402,12 @@ struct CardReviewSheet: View {
                 Text(role?.name ?? fallback)
                     .font(.system(size: 13, weight: .semibold))
                     .lineLimit(1)
+                if clickable {
+                    Image(systemName: "arrow.up.right")
+                        .font(.system(size: 9, weight: .semibold))
+                        .foregroundStyle(RelayPalette.muted)
+                        .accessibilityHidden(true)
+                }
                 if let role {
                     Text(role.provider.title)
                         .font(.system(size: 10))
@@ -1624,16 +1659,18 @@ struct AttachmentsSheet: View {
 
     @Environment(\.dismiss) private var dismiss
     @State private var previewID: UUID?
+    // 类型、发送者、排序记进 UserDefaults（Linear 视图状态的思路），
+    // 下次打开一览接着上次的口径；文件名搜索是临时找文件用的，不记。
     // 附件按类型筛选（Slack 文件浏览的筛选思路）：图片和文件分开看，
     // 找截图不用在文档里翻，找文档不用在截图里翻。
-    @State private var kind: BranchAttachments.Kind = .all
+    @State private var kind: BranchAttachments.Kind = AttachmentListPreferences.load().kind
     // 附件按发送者筛选（Slack 文件浏览按发送者筛的思路）：自己发的
     // 需求截图和 AI 产出的文件分开看。
-    @State private var sender: BranchAttachments.Sender = .all
+    @State private var sender: BranchAttachments.Sender = AttachmentListPreferences.load().sender
     // 附件按文件名搜索：和类型筛选叠加用，附件多了先按类型收窄、再按名字找。
     @State private var query = ""
     // 附件排序：默认按消息顺序，大文件多时按大小找最大的、按名字找某个文件。
-    @State private var sort: BranchAttachments.Sort = .messageOrder
+    @State private var sort: BranchAttachments.Sort = AttachmentListPreferences.load().sort
     // 导出结果：拷好几个、跳过几个，导完写一句话，失败的也写清楚。
     @State private var exportResult: String?
 
@@ -1751,6 +1788,14 @@ struct AttachmentsSheet: View {
                 .relayAction(prominent: true)
                 .keyboardShortcut(.cancelAction)
         }
+        // 类型、发送者、排序一变就存盘，下次打开一览接着这个口径。
+        .onChange(of: kind) { _, _ in savePreferences() }
+        .onChange(of: sender) { _, _ in savePreferences() }
+        .onChange(of: sort) { _, _ in savePreferences() }
+    }
+
+    private func savePreferences() {
+        AttachmentListPreferences(kind: kind, sender: sender, sort: sort).save()
     }
 
     /// 导出一批附件到用户选的文件夹：找不到文件的跳过，导完写一句话。

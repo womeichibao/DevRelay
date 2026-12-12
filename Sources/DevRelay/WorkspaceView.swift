@@ -3229,6 +3229,10 @@ private struct HandoffPane: View {
     @State private var filterStatus: CardFilterStatus = HandoffPanePreferences.load().status
     @State private var filterTarget: UUID?
     @State private var filterSource: UUID?
+    // 按卡片类型筛（Linear 按议题类型过滤的思路）：待处理里派单、回传、
+    // 子需求合并混在一起，只想先审回传时不用一张一张认图标；和接收/
+    // 来源一样是本项目的临时口径，不记进偏好。
+    @State private var filterKind: CardKind?
     @State private var filterQuery = ""
     // 交接卡分组（Linear 的分组视图）：待处理卡多时按接收分支或按状态分段列出，
     // 找某个分支或某类状态的卡不用在整列里扫；分组在筛选之后做，只分筛出来的卡。
@@ -3253,7 +3257,8 @@ private struct HandoffPane: View {
     }
 
     private var filtering: Bool {
-        filterStatus != .all || filterTarget != nil || filterSource != nil || !filterQuery.trimmed.isEmpty
+        filterStatus != .all || filterTarget != nil || filterSource != nil
+            || filterKind != nil || !filterQuery.trimmed.isEmpty
     }
 
     var body: some View {
@@ -3321,7 +3326,7 @@ private struct HandoffPane: View {
 
             let base = showingHistory ? history : awaiting
             let visible = CardGrouping.sorted(cards: CardFilter.apply(cards: base, status: filterStatus, target: filterTarget,
-                                               source: filterSource,
+                                               source: filterSource, kind: filterKind,
                                                query: filterQuery, roleName: { project.role($0)?.name }),
                                               order: sortOrder)
             ScrollView {
@@ -3458,7 +3463,7 @@ private struct HandoffPane: View {
     }
 
     /// 筛选条：状态药丸（选中是实心墨色药丸，Grokbot 的单色点缀思路）、
-    /// 接收分支菜单、来源分支菜单、关键字搜索。只筛当前在看的待处理或记录，不跨页。
+    /// 接收分支菜单、来源分支菜单、类型菜单、关键字搜索。只筛当前在看的待处理或记录，不跨页。
     /// 每个药丸上写该状态有几张卡，不用点进去才知道。
     private var filterBar: some View {
         let counts = CardFilter.counts(cards: showingHistory ? history : awaiting)
@@ -3561,13 +3566,14 @@ private struct HandoffPane: View {
                 .menuStyle(.borderlessButton)
                 .help("待处理卡按创建时间排序：最老优先或最新优先")
                 .accessibilityLabel("交接卡排序，当前\(sortOrder.title)")
-                // 一键清除筛选：状态、接收方、来源、关键字、分组、排序六处都
+                // 一键清除筛选：状态、接收方、来源、类型、关键字、分组、排序七处都
                 // 动过之后，一个一个点回去太绕，点一下全回默认。
                 if filtering || grouping != .none || sortOrder != .oldestFirst {
                     Button("清除筛选") {
                         filterStatus = .all
                         filterTarget = nil
                         filterSource = nil
+                        filterKind = nil
                         filterQuery = ""
                         grouping = .none
                         sortOrder = .oldestFirst
@@ -3579,26 +3585,63 @@ private struct HandoffPane: View {
                     .accessibilityLabel("清除筛选")
                 }
             }
-            HStack(spacing: 6) {
-                Image(systemName: "magnifyingglass")
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(RelayPalette.muted)
-                    .accessibilityHidden(true)
-                TextField("按标题、口令或分支搜…", text: $filterQuery)
-                    .textFieldStyle(.plain)
-                    .font(.system(size: 12))
-                if !filterQuery.isEmpty {
-                    Button { filterQuery = "" } label: {
-                        Label("清空搜索", systemImage: "xmark.circle.fill").labelStyle(.iconOnly)
+            HStack(spacing: 8) {
+                HStack(spacing: 6) {
+                    Image(systemName: "magnifyingglass")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(RelayPalette.muted)
+                        .accessibilityHidden(true)
+                    TextField("按标题、口令或分支搜…", text: $filterQuery)
+                        .textFieldStyle(.plain)
+                        .font(.system(size: 12))
+                    if !filterQuery.isEmpty {
+                        Button { filterQuery = "" } label: {
+                            Label("清空搜索", systemImage: "xmark.circle.fill").labelStyle(.iconOnly)
+                        }
+                        .buttonStyle(.plain)
+                        .foregroundStyle(RelayPalette.muted)
                     }
-                    .buttonStyle(.plain)
-                    .foregroundStyle(RelayPalette.muted)
                 }
+                .padding(.horizontal, 9)
+                .padding(.vertical, 5)
+                .background(RelayPalette.pane, in: Capsule())
+                .overlay { Capsule().strokeBorder(RelayPalette.line).allowsHitTesting(false) }
+                // 类型菜单：只看派单、回传或子需求合并，和状态药丸叠加筛。
+                Menu {
+                    Button {
+                        filterKind = nil
+                    } label: {
+                        if filterKind == nil {
+                            Label("全部类型", systemImage: "checkmark")
+                        } else {
+                            Text("全部类型")
+                        }
+                    }
+                    ForEach(CardKind.allCases, id: \.self) { kind in
+                        Button {
+                            filterKind = kind
+                        } label: {
+                            if filterKind == kind {
+                                Label(kind.title, systemImage: "checkmark")
+                            } else {
+                                Text(kind.title)
+                            }
+                        }
+                    }
+                } label: {
+                    HStack(spacing: 3) {
+                        Text(filterKind?.title ?? "全部类型")
+                        Image(systemName: "chevron.up.chevron.down")
+                            .font(.system(size: 9, weight: .medium))
+                    }
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(filterKind == nil ? RelayPalette.muted : RelayPalette.accent)
+                }
+                .menuStyle(.borderlessButton)
+                .fixedSize()
+                .help("只看某一类交接卡：派单、回传或子需求合并")
+                .accessibilityLabel("交接卡类型，当前\(filterKind?.title ?? "全部类型")")
             }
-            .padding(.horizontal, 9)
-            .padding(.vertical, 5)
-            .background(RelayPalette.pane, in: Capsule())
-            .overlay { Capsule().strokeBorder(RelayPalette.line).allowsHitTesting(false) }
         }
     }
 

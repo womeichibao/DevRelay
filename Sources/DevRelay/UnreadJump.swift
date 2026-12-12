@@ -11,4 +11,29 @@ enum UnreadJump {
         guard read < messages.count else { return nil }
         return (messages[read].id, messages.count - read)
     }
+
+    /// 下一个有未读的分支（Slack 跳到下一个未读频道的思路）：未读角标
+    /// 散在几个项目、几个分支上时，一个一个点过去太绕；按项目顺序、
+    /// 项目内侧边栏顺序（置顶在前）从当前分支往后找，找不到绕回开头。
+    /// 已归档分支不算（侧边栏收在已归档里，跳过去反而找不到），当前
+    /// 分支本身不算（正在看的分支标了未读也不原地打转）。没有时 nil。
+    static func nextUnread(projects: [RelayProject], currentProjectID: UUID?,
+                           currentRoleID: UUID?) -> (projectID: UUID, roleID: UUID)? {
+        let ordered: [(projectID: UUID, role: RelayRole)] = projects.flatMap { project in
+            RoleOrdering.sorted(project.roles.filter { !$0.archived })
+                .map { (projectID: project.id, role: $0) }
+        }
+        guard !ordered.isEmpty else { return nil }
+        let start = ordered.firstIndex {
+            $0.projectID == currentProjectID && $0.role.id == currentRoleID
+        }.map { $0 + 1 } ?? 0
+        for offset in 0..<ordered.count {
+            let entry = ordered[(start + offset) % ordered.count]
+            if entry.projectID == currentProjectID && entry.role.id == currentRoleID { continue }
+            if entry.role.unreadCount > 0 {
+                return (projectID: entry.projectID, roleID: entry.role.id)
+            }
+        }
+        return nil
+    }
 }

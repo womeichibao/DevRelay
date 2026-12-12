@@ -32,11 +32,13 @@ enum CardFilterStatus: String, CaseIterable, Sendable {
 }
 
 enum CardFilter {
-    /// 对传入的卡片列表做筛选：状态、接收分支、来源分支（nil 为全部）、关键字
+    /// 对传入的卡片列表做筛选：状态、接收分支、来源分支（nil 为全部）、类型
+    /// （派单 / 回传 / 子需求合并，nil 为全部）、关键字
     /// （标题、口令、来源或接收分支名，忽略大小写）。空查询不限制。
     /// 超期只留待确认里放超过一天的卡，超期多久以 now 为准，默认现在。
     static func apply(cards: [RelayCard], status: CardFilterStatus, target: UUID?,
-                      source: UUID? = nil, query: String, roleName: (UUID) -> String?,
+                      source: UUID? = nil, kind: CardKind? = nil, query: String,
+                      roleName: (UUID) -> String?,
                       now: Date = Date()) -> [RelayCard] {
         let needle = query.trimmed.lowercased()
         return cards.filter { card in
@@ -44,6 +46,7 @@ enum CardFilter {
             if status == .overdue, !CardOverdue.isOverdue(card, now: now) { return false }
             if let target, card.target != target { return false }
             if let source, card.source != source { return false }
+            if let kind, card.kind != kind { return false }
             guard !needle.isEmpty else { return true }
             let haystack = [
                 card.title, card.brief,
