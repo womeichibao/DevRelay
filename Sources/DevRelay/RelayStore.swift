@@ -493,6 +493,32 @@ final class RelayStore {
     func currentProjectMarkdown() -> String? {
         project.map { ConversationExport.projectMarkdown(project: $0) }
     }
+    /// 当前分支的名字（Finder / VS Code 复制名称的键盘
+    /// 思路）：写文档、汇报里提这个分支时 ⌘⌥B 直接进
+    /// 剪贴板，不用回侧边栏右键点“复制分支名”；没选
+    /// 分支时为 nil，菜单项跟着禁用。⌘B 是隐藏/显示
+    /// 侧边栏，多按一个 ⌥ 是分支名。菜单点完即关、
+    /// 没有已复制反馈，和复制项目名同一口径。
+    var currentRoleName: String? { role?.name }
+    /// 当前分支的配置文本（VS Code 复制设置的键盘思路）：
+    /// 同一个分支的配置要在别的项目里再建一条时 ⌘⌥C
+    /// 整段进剪贴板，贴过去对照着建，不用回侧边栏右键
+    /// 点“复制配置”、也不用先进分支设置；复制的就是
+    /// 侧边栏右键同一份文本。没选分支时为 nil，菜单项
+    /// 跟着禁用；正文只在点的时候算。
+    func currentRoleConfigText() -> String? {
+        role.map { RoleConfigText.summary(for: $0) }
+    }
+    /// 当前分支绑定的原生会话 ID（VS Code 复制会话标识的
+    /// 键盘思路）：去终端里按 ID 恢复 Codex / Claude 会话
+    /// 时 ⌘⌥S 直接进剪贴板，不用回侧边栏右键点“复制
+    /// 会话 ID”、也不用先进分支设置；没选分支或还没绑
+    /// 会话时为 nil，菜单项跟着禁用。复制的是去掉首尾
+    /// 空白的 ID，和侧边栏右键同一口径。
+    var currentRoleSessionID: String? {
+        guard let sessionID = role?.sessionID?.trimmed, !sessionID.isEmpty else { return nil }
+        return sessionID
+    }
     /// 全局搜索跳过去的那条消息：ConversationView 看到它就滚到那条消息，
     /// 滚完自己清掉；分支切换时先选分支再设它，免得旧对话里找不到。
     var jumpToMessageID: UUID? = nil
@@ -869,6 +895,27 @@ final class RelayStore {
             unreadDividerID = nil
             unreadDividerCount = 0
         }
+    }
+
+    /// 当前分支有没有第一条未读可跳：点开分支时记下的
+    /// 分隔线还在、且那条消息还在本分支里时菜单项才
+    /// 可用；清空对话删掉了那条就不给，免得点了没反应。
+    var canJumpToFirstUnread: Bool {
+        guard let unreadDividerID, let role else { return false }
+        return role.messages.contains { $0.id == unreadDividerID }
+    }
+
+    /// 跳到第一条未读（Slack / Telegram 回到未读的键盘
+    /// 入口）：点开有未读的分支自动滚到分隔线，但往下
+    /// 看完、或上翻看上下文之后想再回到未读开头时
+    /// ⌘⌥J 直接滚回去，不用逐条往回滚；落点和点开
+    /// 分支时同一条，分隔线也还在。没有可跳的时什么
+    /// 都不做、返回 false。
+    @discardableResult
+    func jumpToFirstUnread() -> Bool {
+        guard canJumpToFirstUnread, let unreadDividerID else { return false }
+        jumpToMessageID = unreadDividerID
+        return true
     }
 
     /// 全局搜索跳到某条消息：先切到那个分支，再把消息 id 交给对话视图去滚。
@@ -1866,6 +1913,26 @@ final class RelayStore {
                   current.roles[index].unreadCount == 0 else { return }
             current.roles[index].readCount = current.roles[index].messages.count - 1
         }
+    }
+
+    /// 当前分支能不能标为未读：没选分支、一条消息都没有、
+    /// 或本来就有未读时菜单项禁用，和侧边栏右键同一口径
+    /// （右键只在没未读且有消息时给“标为未读”）。
+    var canMarkCurrentUnread: Bool {
+        guard let role else { return false }
+        return !role.messages.isEmpty && role.unreadCount == 0
+    }
+
+    /// 标当前分支未读（Slack 标为未读的键盘入口）：看完
+    /// 回复想留着提醒自己回头处理时 ⌘⌥U 把最后一条重新
+    /// 标成未读、侧边栏角标回来，不用回侧边栏右键找；
+    /// ⌘⇧U 是跳到下一个未读分支，多按一个 ⌥ 是把当前
+    /// 这支标回去。不能标时什么都不做、返回 false。
+    @discardableResult
+    func markCurrentUnread() -> Bool {
+        guard canMarkCurrentUnread, let role else { return false }
+        markUnread(role.id)
+        return self.role?.unreadCount == 1
     }
 
     /// 导出整份数据备份：和磁盘保存用同一份编码，导出的文件能直接恢复。
