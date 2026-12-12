@@ -198,6 +198,11 @@ struct WorkflowTests {
         try tests.copyCurrentDraftShortcut()
         try tests.exportHandoffRecordsShortcut()
         try await tests.clearCurrentConversationShortcut()
+        try tests.toggleTurnNotificationsShortcut()
+        try tests.toggleFailureOnlyNotificationsShortcut()
+        try tests.exportConversationHTMLShortcut()
+        try tests.exportConversationPlainTextShortcut()
+        try tests.deleteCurrentRoleShortcut()
         try tests.messageDaysJumpTargetsListDays()
         try tests.dayCollapseTogglesExceptToday()
         try tests.dayCollapseCollapseAllExcludesToday()
@@ -433,7 +438,7 @@ struct WorkflowTests {
         try tests.sidebarWidthClampsAndPersists()
         try tests.handoffPaneWidthClampsAndPersists()
         try tests.claudeSessionsCarryLastActive()
-        print("工作流、模型、项目设置、附件与 Markdown 1273 项检查通过。")
+        print("工作流、模型、项目设置、附件与 Markdown 1312 项检查通过。")
     }
 
     func routesApprovedTaskAndResult() async throws {
@@ -4866,6 +4871,116 @@ struct WorkflowTests {
         try check(!store.canClearCurrentConversation)
         try check(KeyboardShortcuts.all.contains { $0.id == "clear-current-conversation" && $0.keys == "⌘⌥⇧Z" })
         try check(KeyboardShortcuts.filter(query: "清空当前对话").contains { $0.id == "clear-current-conversation" })
+    }
+
+    func toggleTurnNotificationsShortcut() throws {
+        // ⌘⇧I 切换轮次完成通知：默认开，按一次关掉并存盘，
+        // 再按打开。快捷键已登记，敲“切换轮次完成通知”
+        // 能查到。测完恢复原偏好。
+        let previous = UserDefaults.standard.object(forKey: TurnNotificationPreference.defaultsKey)
+        defer {
+            if let previous {
+                UserDefaults.standard.set(previous, forKey: TurnNotificationPreference.defaultsKey)
+            } else {
+                UserDefaults.standard.removeObject(forKey: TurnNotificationPreference.defaultsKey)
+            }
+        }
+        UserDefaults.standard.removeObject(forKey: TurnNotificationPreference.defaultsKey)
+        try check(TurnNotificationPreference.load())
+        try check(!TurnNotificationPreference.toggle())
+        try check(!TurnNotificationPreference.load())
+        try check(TurnNotificationPreference.toggle())
+        try check(TurnNotificationPreference.load())
+        try check(KeyboardShortcuts.all.contains { $0.id == "toggle-turn-notifications" && $0.keys == "⌘⇧I" })
+        try check(KeyboardShortcuts.filter(query: "切换轮次完成通知").contains { $0.id == "toggle-turn-notifications" })
+    }
+
+    func toggleFailureOnlyNotificationsShortcut() throws {
+        // ⌘⇧Q 切换只在失败时发通知：默认成功失败都发，
+        // 按一次切到只报失败并存盘，再按切回来。快捷键
+        // 已登记，敲“切换只在失败时发通知”能查到。测完
+        // 恢复原偏好。
+        let previous = UserDefaults.standard.object(forKey: TurnNotificationPreference.failureOnlyKey)
+        defer {
+            if let previous {
+                UserDefaults.standard.set(previous, forKey: TurnNotificationPreference.failureOnlyKey)
+            } else {
+                UserDefaults.standard.removeObject(forKey: TurnNotificationPreference.failureOnlyKey)
+            }
+        }
+        UserDefaults.standard.removeObject(forKey: TurnNotificationPreference.failureOnlyKey)
+        try check(!TurnNotificationPreference.loadFailureOnly())
+        try check(TurnNotificationPreference.toggleFailureOnly())
+        try check(TurnNotificationPreference.loadFailureOnly())
+        try check(!TurnNotificationPreference.toggleFailureOnly())
+        try check(!TurnNotificationPreference.loadFailureOnly())
+        try check(KeyboardShortcuts.all.contains { $0.id == "toggle-failure-only-notifications" && $0.keys == "⌘⇧Q" })
+        try check(KeyboardShortcuts.filter(query: "切换只在失败时发通知").contains { $0.id == "toggle-failure-only-notifications" })
+    }
+
+    func exportConversationHTMLShortcut() throws {
+        // ⌘⇧W 导出当前对话为 HTML：没选分支时请求不发；
+        // 选了分支请求计数加一，对话视图看到就弹保存面板。
+        // 快捷键已登记，敲“导出当前对话为 HTML”能查到。
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = RelayStore(dataURL: directory.appending(path: "local.json")) { _, _, _, _, _ in
+            AgentReply(text: "好的。")
+        }
+        try check(!store.requestExportConversationHTML())
+        try check(store.exportConversationHTMLRequest == 0)
+        store.addProject(name: "示例", directory: directory.path)
+        try check(store.requestExportConversationHTML())
+        try check(store.exportConversationHTMLRequest == 1)
+        try check(KeyboardShortcuts.all.contains { $0.id == "export-conversation-html" && $0.keys == "⌘⇧W" })
+        try check(KeyboardShortcuts.filter(query: "导出当前对话为 HTML").contains { $0.id == "export-conversation-html" })
+    }
+
+    func exportConversationPlainTextShortcut() throws {
+        // ⌘⇧V 导出当前对话为纯文本：没选分支时请求不发；
+        // 选了分支请求计数加一，对话视图看到就弹保存面板。
+        // 快捷键已登记，敲“导出当前对话为纯文本”能查到。
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = RelayStore(dataURL: directory.appending(path: "local.json")) { _, _, _, _, _ in
+            AgentReply(text: "好的。")
+        }
+        try check(!store.requestExportConversationPlainText())
+        try check(store.exportConversationPlainTextRequest == 0)
+        store.addProject(name: "示例", directory: directory.path)
+        try check(store.requestExportConversationPlainText())
+        try check(store.exportConversationPlainTextRequest == 1)
+        try check(KeyboardShortcuts.all.contains { $0.id == "export-conversation-plain-text" && $0.keys == "⌘⇧V" })
+        try check(KeyboardShortcuts.filter(query: "导出当前对话为纯文本").contains { $0.id == "export-conversation-plain-text" })
+    }
+
+    func deleteCurrentRoleShortcut() throws {
+        // ⌘⇧⌫ 删除当前分支：没建项目或当前是主业务时请求
+        // 不发；切到开发分支后能请求，工作台看到就弹确认
+        // 框，确认后走 deleteRole 真的删掉、选中切回主
+        // 业务。快捷键已登记，敲“删除当前分支”能查到。
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = RelayStore(dataURL: directory.appending(path: "local.json")) { _, _, _, _, _ in
+            AgentReply(text: "好的。")
+        }
+        try check(!store.canDeleteCurrentRole)
+        try check(!store.requestDeleteCurrentRole())
+        store.addProject(name: "示例", directory: directory.path)
+        let business = try require(store.project?.business)
+        let developer = try require(store.project?.roles.first { $0.kind == .developer })
+        try check(!store.canDeleteCurrentRole)
+        try check(!store.requestDeleteCurrentRole())
+        try check(store.deleteCurrentRoleRequest == 0)
+        store.selectRole(developer.id)
+        try check(store.canDeleteCurrentRole)
+        try check(store.requestDeleteCurrentRole())
+        try check(store.deleteCurrentRoleRequest == 1)
+        try check(store.deleteRole(developer.id))
+        try check(store.project?.role(developer.id) == nil)
+        try check(store.selectedRoleID == business.id)
+        try check(KeyboardShortcuts.all.contains { $0.id == "delete-current-role" && $0.keys == "⌘⇧⌫" })
+        try check(KeyboardShortcuts.filter(query: "删除当前分支").contains { $0.id == "delete-current-role" })
     }
 
     func dayCollapseTogglesExceptToday() throws {
