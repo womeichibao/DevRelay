@@ -49,8 +49,10 @@ struct WorkflowTests {
         try tests.globalSearchHighlightAndSnippetRespectOptions()
         try tests.globalSearchPreferencesRoundTripAndFallback()
         try tests.handoffPanePreferencesRoundTripAndFallback()
+        try tests.attachmentListPreferencesRoundTripAndFallback()
         try tests.slashCommandsMatchAndExpand()
         try tests.cardFilterAppliesStatusTargetQuery()
+        try tests.cardFilterAppliesKind()
         try tests.conversationExportMarkdown()
         try tests.conversationExportIncludesAnswerModel()
         try tests.conversationExportMarksCancelledReply()
@@ -227,6 +229,7 @@ struct WorkflowTests {
         try tests.branchAttachmentMessageIDResolves()
         try tests.cardMarkdownFormatsSingleCard()
         try tests.unreadJumpFindsFirstUnread()
+        try tests.nextUnreadCyclesAcrossProjects()
         try await tests.selectRoleJumpsToFirstUnread()
         try tests.roleNamingCopyNameIsUnique()
         try tests.duplicateRoleCopiesSettingsAndStartsFresh()
@@ -255,6 +258,7 @@ struct WorkflowTests {
         try tests.handoffPaneTogglePersistsInUserDefaults()
         try tests.sidebarTogglePersistsInUserDefaults()
         try tests.turnLogKeepsOnlyRecentTen()
+        try tests.turnLogSummaryCountsOutcomes()
         try tests.turnAttentionNudgesOnlyOnNewCompletion()
         try tests.turnNotificationFindsFinishedRoles()
         try tests.turnNotificationTargetRoundTripsThroughPendingTarget()
@@ -275,7 +279,7 @@ struct WorkflowTests {
         try tests.appearancePreferenceMapsAndPersists()
         try tests.sidebarWidthClampsAndPersists()
         try tests.claudeSessionsCarryLastActive()
-        print("工作流、模型、项目设置、附件与 Markdown 269 项检查通过。")
+        print("工作流、模型、项目设置、附件与 Markdown 273 项检查通过。")
     }
 
     func routesApprovedTaskAndResult() async throws {
@@ -1683,6 +1687,36 @@ struct WorkflowTests {
         try check(byKeyword.map(\.title) == ["落地登录", "核对"])
         let byRole = CardFilter.apply(cards: project.cards, status: .all, target: nil, query: "测试", roleName: name)
         try check(byRole.map(\.title) == ["核对"])
+    }
+
+    func cardFilterAppliesKind() throws {
+        // 按类型筛：派单、回传、子需求合并分开看，和状态筛选叠加；
+        // 不传类型时和以前一样，三类都留。
+        var project = RelayProject(name: "示例", directory: "/tmp")
+        let business = try require(project.business)
+        let developer = try require(project.roles.first { $0.kind == .developer })
+        project.cards = [
+            RelayCard(source: business.id, target: developer.id, title: "派单卡", brief: "做登录"),
+            RelayCard(source: developer.id, target: business.id, title: "回传卡", brief: "已做完",
+                      kind: .result),
+            RelayCard(source: business.id, target: developer.id, title: "子需求卡", brief: "合并需求",
+                      kind: .requirements, status: .sent),
+            RelayCard(source: developer.id, target: business.id, title: "旧回传", brief: "上次的",
+                      kind: .result, status: .returned),
+        ]
+        let name = { (id: UUID) in project.role(id)?.name }
+        let results = CardFilter.apply(cards: project.cards, status: .all, target: nil,
+                                       kind: .result, query: "", roleName: name)
+        try check(results.map(\.title) == ["回传卡", "旧回传"])
+        let pendingResults = CardFilter.apply(cards: project.cards, status: .pending, target: nil,
+                                              kind: .result, query: "", roleName: name)
+        try check(pendingResults.map(\.title) == ["回传卡"])
+        let tasks = CardFilter.apply(cards: project.cards, status: .all, target: nil,
+                                     kind: .task, query: "", roleName: name)
+        try check(tasks.map(\.title) == ["派单卡"])
+        let all = CardFilter.apply(cards: project.cards, status: .all, target: nil,
+                                   query: "", roleName: name)
+        try check(all.count == 4)
     }
 
     func conversationExportMarkdown() throws {
@@ -4284,6 +4318,33 @@ struct WorkflowTests {
         try check(HandoffPanePreferences.load() == HandoffPanePreferences())
     }
 
+    func attachmentListPreferencesRoundTripAndFallback() throws {
+        // 附件一览筛选偏好：类型、发送者、排序存进 UserDefaults，下次
+        // 打开接着上次的口径；存的值读不懂时回退到默认，某一段坏了只
+        // 回退那一段，不把一览筛成一片空。
+        let custom = AttachmentListPreferences(kind: .images, sender: .mine, sort: .size)
+        try check(AttachmentListPreferences.decode(custom.encoded) == custom)
+        try check(AttachmentListPreferences.decode(nil) == AttachmentListPreferences())
+        try check(AttachmentListPreferences.decode("乱写的") == AttachmentListPreferences())
+        try check(AttachmentListPreferences.decode("images|mine") == AttachmentListPreferences())
+        let partial = AttachmentListPreferences.decode("images|不认识|name")
+        try check(partial.kind == .images)
+        try check(partial.sender == .all)
+        try check(partial.sort == .name)
+        let previous = UserDefaults.standard.object(forKey: AttachmentListPreferences.defaultsKey)
+        defer {
+            if let previous {
+                UserDefaults.standard.set(previous, forKey: AttachmentListPreferences.defaultsKey)
+            } else {
+                UserDefaults.standard.removeObject(forKey: AttachmentListPreferences.defaultsKey)
+            }
+        }
+        custom.save()
+        try check(AttachmentListPreferences.load() == custom)
+        UserDefaults.standard.removeObject(forKey: AttachmentListPreferences.defaultsKey)
+        try check(AttachmentListPreferences.load() == AttachmentListPreferences())
+    }
+
     func globalSearchNavigationFlattensSectionsInPanelOrder() throws {
         // 全局搜索键盘导航：四类结果按面板顺序拼成一列，分支、卡片、
         // 消息、附件；上下键越过头尾循环，和对话内搜索同一条线。
@@ -5284,6 +5345,54 @@ struct WorkflowTests {
         try check(UnreadJump.firstUnread(in: [], readCount: 0) == nil)
     }
 
+    func nextUnreadCyclesAcrossProjects() throws {
+        // 下一个未读分支：按项目顺序、项目内侧边栏顺序从当前分支往后找，
+        // 到头绕回开头；已归档分支和当前分支本身不算，没有未读时为 nil。
+        var first = RelayProject(name: "甲", directory: "/tmp")
+        var second = RelayProject(name: "乙", directory: "/tmp")
+        let firstBusiness = try require(first.business)
+        let firstDeveloper = try require(first.roles.first { $0.kind == .developer })
+        let secondTester = try require(second.roles.first { $0.kind == .tester })
+        // 新分支 readCount 初始是 0，加了消息就算未读。
+        addMessage("甲开发的新消息", to: firstDeveloper.id, in: &first)
+        addMessage("乙测试的新消息", to: secondTester.id, in: &second)
+        // 从甲主业务出发：先到甲开发，再到乙测试，再绕回甲开发。
+        var next = try require(UnreadJump.nextUnread(
+            projects: [first, second],
+            currentProjectID: first.id, currentRoleID: firstBusiness.id))
+        try check(next.projectID == first.id && next.roleID == firstDeveloper.id)
+        next = try require(UnreadJump.nextUnread(
+            projects: [first, second],
+            currentProjectID: first.id, currentRoleID: firstDeveloper.id))
+        try check(next.projectID == second.id && next.roleID == secondTester.id)
+        next = try require(UnreadJump.nextUnread(
+            projects: [first, second],
+            currentProjectID: second.id, currentRoleID: secondTester.id))
+        try check(next.projectID == first.id && next.roleID == firstDeveloper.id)
+        // 没选中分支时从头找。
+        next = try require(UnreadJump.nextUnread(
+            projects: [first, second], currentProjectID: nil, currentRoleID: nil))
+        try check(next.roleID == firstDeveloper.id)
+        // 归档掉甲开发后只剩乙测试；乙测试也读完就没有下一个了。
+        if var role = first.role(firstDeveloper.id) {
+            role.archived = true
+            first.roles.replaceByID(role)
+        }
+        next = try require(UnreadJump.nextUnread(
+            projects: [first, second],
+            currentProjectID: first.id, currentRoleID: firstBusiness.id))
+        try check(next.roleID == secondTester.id)
+        if var role = second.role(secondTester.id) {
+            role.readCount = role.messages.count
+            second.roles.replaceByID(role)
+        }
+        try check(UnreadJump.nextUnread(
+            projects: [first, second],
+            currentProjectID: first.id, currentRoleID: firstBusiness.id) == nil)
+        try check(UnreadJump.nextUnread(
+            projects: [], currentProjectID: nil, currentRoleID: nil) == nil)
+    }
+
     func selectRoleJumpsToFirstUnread() async throws {
         // 点开有未读的分支：跳转目标和分隔线都记成第一条未读，条数是未读数；
         // 点开没有未读的分支：分隔线清掉，旧的跳转目标也不留。
@@ -6088,6 +6197,21 @@ struct WorkflowTests {
         let encoded = try JSONEncoder().encode(withError)
         let roundTripped = try JSONDecoder().decode(TurnRecord.self, from: encoded)
         try check(roundTripped.error == "模拟失败。")
+    }
+
+    func turnLogSummaryCountsOutcomes() throws {
+        // 最近轮次汇总：成功、失败、已中止各几轮一行说清，没有的那类
+        // 不写；没有记录时为 nil，分支设置里不显示。
+        func record(_ outcome: TurnRecord.Outcome) -> TurnRecord {
+            TurnRecord(duration: 1, outcome: outcome)
+        }
+        try check(TurnLog.summary(of: []) == nil)
+        try check(TurnLog.summary(of: [record(.success), record(.success)])
+            == "最近 2 轮 · 成功 2")
+        try check(TurnLog.summary(of: [record(.success), record(.failed),
+                                       record(.failed), record(.cancelled)])
+            == "最近 4 轮 · 成功 1 · 失败 2 · 已中止 1")
+        try check(TurnLog.summary(of: [record(.failed)]) == "最近 1 轮 · 失败 1")
     }
 
     func recentTurnsRecordSuccessAndFailure() async throws {
