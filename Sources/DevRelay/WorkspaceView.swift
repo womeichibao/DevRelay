@@ -848,6 +848,11 @@ struct WorkspaceView: View {
         .buttonStyle(RelayRowStyle(selected: selected))
         .contextMenu {
             Button(role.pinned ? "取消置顶" : "置顶分支") { store.togglePin(role.id) }
+            // 标为已读（Slack 右键标为已读的思路）：只清这一个分支的未读
+            // 角标，不用点进去再退出来；没未读时不给这一项。
+            if role.unreadCount > 0 {
+                Button("标为已读") { store.markRead(role.id) }
+            }
             // 归档分支：做完的开发/测试分支先收进“已归档”，不用删掉历史；
             // 主业务不能归档，已归档的分支在这里不重复出现（对话头有“恢复分支”）。
             if role.kind != .business && !role.archived {
