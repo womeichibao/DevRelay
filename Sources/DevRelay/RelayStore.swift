@@ -1076,6 +1076,13 @@ final class RelayStore {
         return text
     }
 
+    /// 把一条排队的消息往前或往后挪一位：最要紧的那句排在最后时
+    /// 挪到前面先发，不用撤回重发；挪出范围时什么都不做。
+    func moveQueuedMessage(at index: Int, by offset: Int, for roleID: UUID) {
+        guard let queue = queuedMessages[roleID] else { return }
+        queuedMessages[roleID] = SendQueue.moved(queue, from: index, by: offset)
+    }
+
     /// 清空一个分支排队的消息：本轮结束也不会再发。
     func clearQueue(for roleID: UUID) {
         queuedMessages[roleID] = nil
