@@ -3310,6 +3310,12 @@ struct PendingOverviewSheet: View {
     // 好几个项目的卡混在一起，只想先清一个项目的时收窄到那个
     // 项目；临时口径，不持久化，和类型筛选同一条线。
     @State private var filterProjectID: UUID?
+    // 按接收分支筛（Linear 收件箱按负责人过滤的思路）：总览按接收
+    // 分支分了段，但段多时还是要滚着找，只想先审发给某一支的卡
+    // 时收窄到那一支；临时口径，不持久化，和项目筛选同一条线。
+    // 选接收分支时项目筛选跟着切到它所在的项目，免得两个筛选
+    // 互相打架看空态。
+    @State private var filterTargetID: UUID?
     // 排序（Linear 收件箱排序的思路）：默认最老优先先审等最久的，
     // 刚派完一轮想先看新回传时切最新优先；和只看超期一起记下来，
     // 下次打开接着上次的口径。
@@ -3323,7 +3329,7 @@ struct PendingOverviewSheet: View {
     private var groups: [PendingOverview.Group] {
         PendingOverview.groups(projects: store.data.projects, overdueOnly: overdueOnly,
                                query: query, kind: filterKind, projectID: filterProjectID,
-                               sort: sort)
+                               sort: sort, targetID: filterTargetID)
     }
 
     /// 有待确认卡的项目：项目菜单只列这些，选了没卡的项目只会
@@ -3338,6 +3344,31 @@ struct PendingOverviewSheet: View {
               let project = store.data.projects.first(where: { $0.id == filterProjectID })
         else { return "全部项目" }
         return project.name
+    }
+
+    /// 有待确认卡发给它的分支：接收分支菜单只列这些，每行写清
+    /// 项目、分支和几张，同名分支靠项目名分清；接收分支已不在
+    /// 项目里时不列，那几张卡在全部接收方里照样看得到。
+    private var pendingReceivers: [StarredRoleOption] {
+        store.data.projects.flatMap { project in
+            project.roles.compactMap { role -> StarredRoleOption? in
+                let count = project.cards.count {
+                    $0.status == .pending && $0.target == role.id
+                }
+                guard count > 0 else { return nil }
+                return StarredRoleOption(id: role.id, projectID: project.id,
+                                         label: "\(project.name) · \(role.name) · \(count) 张",
+                                         roleName: role.name)
+            }
+        }
+    }
+
+    /// 接收分支菜单当前选的分支名：没选时写“全部接收方”。
+    private var filterTargetName: String {
+        guard let filterTargetID,
+              let option = pendingReceivers.first(where: { $0.id == filterTargetID })
+        else { return "全部接收方" }
+        return option.roleName
     }
 
     /// 键盘导航用的扁平卡列：按屏幕上的顺序排，上下键走的顺序和
@@ -3365,7 +3396,7 @@ struct PendingOverviewSheet: View {
         DialogFrame(title: "待处理总览", symbol: "tray.full", width: 560) {
             VStack(alignment: .leading, spacing: 12) {
                 HStack(spacing: 8) {
-                    Text(!query.trimmed.isEmpty || filterKind != nil || filterProjectID != nil
+                    Text(!query.trimmed.isEmpty || filterKind != nil || filterProjectID != nil || filterTargetID != nil
                          ? "筛出 \(shownCount) 张待确认交接，按\(sort.title)排。"
                          : overdueOnly
                          ? "全部项目共 \(shownCount) 张超期待确认交接，按\(sort.title)排。"
@@ -3484,7 +3515,8 @@ struct PendingOverviewSheet: View {
                             PendingOverviewPreference.save(value)
                         }
                 }
-                HStack(spacing: 6) {
+                HStack(spacing: 8) {
+                  HStack(spacing: 6) {
                     Image(systemName: "magnifyingglass")
                         .font(.system(size: 11, weight: .medium))
                         .foregroundStyle(RelayPalette.muted)
@@ -3507,6 +3539,45 @@ struct PendingOverviewSheet: View {
                 .padding(.vertical, 7)
                 .background(RelayPalette.pane, in: Capsule())
                 .overlay { Capsule().strokeBorder(RelayPalette.line).allowsHitTesting(false) }
+                    // 接收分支菜单：只看发给某一支的待确认，和项目、
+                    // 类型、只看超期、关键字叠加筛，导出导的也是筛
+                    // 出来的这几张；菜单里只列有待确认卡发给它的分支。
+                    Menu {
+                        Button {
+                            filterTargetID = nil
+                        } label: {
+                            if filterTargetID == nil {
+                                Label("全部接收方", systemImage: "checkmark")
+                            } else {
+                                Text("全部接收方")
+                            }
+                        }
+                        ForEach(pendingReceivers) { option in
+                            Button {
+                                filterTargetID = option.id
+                                filterProjectID = option.projectID
+                            } label: {
+                                if filterTargetID == option.id {
+                                    Label(option.label, systemImage: "checkmark")
+                                } else {
+                                    Text(option.label)
+                                }
+                            }
+                        }
+                    } label: {
+                        HStack(spacing: 3) {
+                            Text(filterTargetName)
+                            Image(systemName: "chevron.up.chevron.down")
+                                .font(.system(size: 9, weight: .medium))
+                        }
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(filterTargetID == nil ? RelayPalette.muted : RelayPalette.accent)
+                    }
+                    .menuStyle(.borderlessButton)
+                    .fixedSize()
+                    .help("只看发给某个分支的待确认交接")
+                    .accessibilityLabel("待确认接收分支，当前\(filterTargetName)")
+                }
                 if groups.isEmpty {
                     VStack(spacing: 7) {
                         Image(systemName: "checkmark.circle")
@@ -3514,6 +3585,8 @@ struct PendingOverviewSheet: View {
                             .accessibilityHidden(true)
                         Text(!query.trimmed.isEmpty
                              ? "没有匹配「\(query.trimmed)」的待确认交接"
+                             : filterTargetID != nil
+                             ? "发给这个分支的暂无符合筛选的待确认交接"
                              : filterProjectID != nil
                              ? "这个项目暂无符合筛选的待确认交接"
                              : filterKind != nil
@@ -3644,6 +3717,7 @@ struct PendingOverviewSheet: View {
             .onChange(of: query) { _, _ in selectedIndex = 0 }
             .onChange(of: filterKind) { _, _ in selectedIndex = 0 }
             .onChange(of: filterProjectID) { _, _ in selectedIndex = 0 }
+            .onChange(of: filterTargetID) { _, _ in selectedIndex = 0 }
             .onChange(of: overdueOnly) { _, _ in selectedIndex = 0 }
             .onChange(of: sort) { _, value in
                 selectedIndex = 0
@@ -3710,7 +3784,7 @@ struct PendingOverviewSheet: View {
     }
 }
 
-/// 收藏一览分支菜单的一行：分支 id、所在项目和菜单文案。
+/// 分支菜单的一行（收藏一览与待处理总览共用）：分支 id、所在项目和菜单文案。
 private struct StarredRoleOption: Identifiable {
     let id: UUID
     let projectID: UUID
@@ -3751,6 +3825,11 @@ struct StarredOverviewSheet: View {
     // 有附件同一条线）：要点跟着截图或文件一起留的时只看带了
     // 附件的那几条；临时口径，不持久化，和时间范围同一条线。
     @State private var attachmentsOnly = false
+    // 按模型筛（ChatGPT / Claude 按模型回看的思路）：分支中途
+    // 换过模型，收藏里好几个模型的结论混在一起，只想回看某个
+    // 模型给的方案时收窄到它；临时口径，不持久化，和只看有
+    // 附件同一条线。菜单只列收藏里出现过的模型。
+    @State private var filterModel: String?
     // 键盘导航选中的行（Slack Saved Items / Raycast 列表键盘流的思
     // 路）：收藏攒多了上下键移动、回车跳到那条消息，不用鼠标一条
     // 一条点；和待处理总览、全局搜索同一条线。
@@ -3762,7 +3841,8 @@ struct StarredOverviewSheet: View {
     private var groups: [StarredOverview.Group] {
         StarredOverview.groups(projects: store.data.projects, query: query, sender: sender,
                                projectID: filterProjectID, sort: sort, roleID: filterRoleID,
-                               range: timeRange, attachmentsOnly: attachmentsOnly)
+                               range: timeRange, attachmentsOnly: attachmentsOnly,
+                               model: filterModel)
     }
 
     /// 有收藏的项目：项目菜单只列这些，选了没收藏的项目只会看到
@@ -3791,6 +3871,23 @@ struct StarredOverviewSheet: View {
                                          roleName: role.name)
             }
         }
+    }
+
+    /// 收藏里出现过的回答模型：模型菜单只列这些，每行写清几条，
+    /// 按出现顺序排；没记模型的老回复和用户消息不进菜单。
+    private var starredModels: [(name: String, count: Int)] {
+        var order: [String] = []
+        var counts: [String: Int] = [:]
+        for project in store.data.projects {
+            for role in project.roles {
+                for message in role.messages where message.starred {
+                    guard let model = message.model?.trimmed, !model.isEmpty else { continue }
+                    if counts[model] == nil { order.append(model) }
+                    counts[model, default: 0] += 1
+                }
+            }
+        }
+        return order.map { (name: $0, count: counts[$0] ?? 0) }
     }
 
     /// 分支菜单当前选的分支名：没选时写“全部分支”。
@@ -3825,7 +3922,7 @@ struct StarredOverviewSheet: View {
         DialogFrame(title: "收藏一览", symbol: "star", width: 560) {
             VStack(alignment: .leading, spacing: 12) {
                 HStack(spacing: 8) {
-                    Text(query.trimmed.isEmpty && sender == .all && filterProjectID == nil && filterRoleID == nil && timeRange == .all && !attachmentsOnly
+                    Text(query.trimmed.isEmpty && sender == .all && filterProjectID == nil && filterRoleID == nil && timeRange == .all && !attachmentsOnly && filterModel == nil
                          ? "全部项目共 \(total) 条收藏，点一下跳到那条消息。"
                          : "筛出 \(shown) 条收藏，点一下跳到那条消息。")
                         .font(.system(size: 12))
@@ -4028,6 +4125,48 @@ struct StarredOverviewSheet: View {
                     .fixedSize()
                     .help("只看带了附件的收藏")
                     .accessibilityLabel("只看有附件的收藏")
+                    // 模型菜单：只看某个模型答的收藏，和项目、分支、
+                    // 时间、关键字、发送者叠加筛，导出导的也是筛
+                    // 出来的这几条；菜单里只列收藏里出现过的模型，
+                    // 没有带模型的收藏时不显示。
+                    if !starredModels.isEmpty {
+                        Menu {
+                            Button {
+                                filterModel = nil
+                            } label: {
+                                if filterModel == nil {
+                                    Label("全部模型", systemImage: "checkmark")
+                                } else {
+                                    Text("全部模型")
+                                }
+                            }
+                            ForEach(starredModels, id: \.name) { option in
+                                Button {
+                                    filterModel = option.name
+                                } label: {
+                                    if filterModel == option.name {
+                                        Label("\(option.name) · \(option.count) 条",
+                                              systemImage: "checkmark")
+                                    } else {
+                                        Text("\(option.name) · \(option.count) 条")
+                                    }
+                                }
+                            }
+                        } label: {
+                            HStack(spacing: 3) {
+                                Text(filterModel ?? "全部模型")
+                                    .lineLimit(1)
+                                Image(systemName: "chevron.up.chevron.down")
+                                    .font(.system(size: 9, weight: .medium))
+                            }
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(filterModel == nil ? RelayPalette.muted : RelayPalette.accent)
+                        }
+                        .menuStyle(.borderlessButton)
+                        .fixedSize()
+                        .help("只看某个模型答的收藏")
+                        .accessibilityLabel("收藏模型，当前\(filterModel ?? "全部模型")")
+                    }
                 }
                 if groups.isEmpty {
                     VStack(spacing: 7) {
@@ -4037,6 +4176,7 @@ struct StarredOverviewSheet: View {
                         Text(total == 0 ? "暂无收藏消息"
                              : !query.trimmed.isEmpty ? "没有匹配「\(query.trimmed)」的收藏"
                              : sender != .all ? "没有\(sender.title)的收藏"
+                             : filterModel != nil ? "没有\(filterModel ?? "")答的收藏"
                              : attachmentsOnly ? "没有带附件的收藏"
                              : timeRange != .all ? "这个时间范围内暂无符合筛选的收藏"
                              : filterRoleID != nil ? "这个分支暂无符合筛选的收藏"
@@ -4168,6 +4308,7 @@ struct StarredOverviewSheet: View {
             .onChange(of: sort) { _, _ in selectedIndex = 0 }
             .onChange(of: timeRange) { _, _ in selectedIndex = 0 }
             .onChange(of: attachmentsOnly) { _, _ in selectedIndex = 0 }
+            .onChange(of: filterModel) { _, _ in selectedIndex = 0 }
             // 键盘导航（待处理总览同款）：搜索框获焦时上下键在收藏之间
             // 移动，回车跳到当前行；没收藏时不拦截，免得挡住别的按键。
             .onKeyPress(phases: .down) { press in
