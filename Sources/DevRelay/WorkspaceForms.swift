@@ -1859,6 +1859,22 @@ struct AttachmentsSheet: View {
         filtered.isEmpty ? 0 : min(selectedIndex, filtered.count - 1)
     }
 
+    /// 是否有筛选动过默认：动过才给“清除筛选”入口，和待处理
+    /// 总览同一口径；文件名搜索有自己的清空按钮，不算在这里。
+    private var filtering: Bool {
+        BranchAttachments.hasActiveFilter(kind: kind, sender: sender,
+                                          sort: sort, range: range)
+    }
+
+    /// 一键清除筛选：四处筛选全回默认，文件名搜索不动；偏好
+    /// 跟着 onChange 存盘，下次打开也是全看。
+    private func clearFilters() {
+        kind = .all
+        sender = .all
+        sort = .messageOrder
+        range = .all
+    }
+
     var body: some View {
         DialogFrame(title: "附件 · \(role.name)", symbol: "paperclip", width: 520) {
             if entries.isEmpty {
@@ -1909,6 +1925,18 @@ struct AttachmentsSheet: View {
                             .font(.system(size: 11))
                             .foregroundStyle(RelayPalette.muted)
                         Spacer()
+                        // 一键清除筛选（Linear 清除筛选的思路，和待
+                        // 处理总览同一条线）：四处筛选都记进偏好，
+                        // 找完文件想回到全看时点一下全回默认；文件
+                        // 名搜索不动，它有自己的清空按钮。
+                        if filtering {
+                            Button("清除筛选") { clearFilters() }
+                                .buttonStyle(.plain)
+                                .font(.system(size: 11, weight: .medium))
+                                .foregroundStyle(RelayPalette.accent)
+                                .help("清除全部筛选和排序，文件名搜索不动")
+                                .accessibilityLabel("清除筛选")
+                        }
                         // 时间菜单：只看最近发的附件，和类型、发送者、
                         // 文件名叠加筛，复制清单和导出跟着走；口径和
                         // 全局搜索的时间范围一致，记下来下次接着用。
@@ -2522,6 +2550,41 @@ struct GlobalSearchSheet: View {
                                 attachmentsOnly: attachmentsOnly).save()
     }
 
+    /// 是否有筛选动过默认：动过才给“清除筛选”入口，和待处理
+    /// 总览同一口径；查询词有自己的清空按钮，不算在这里。
+    private var filtering: Bool {
+        GlobalSearch.hasActiveFilter(sort: sort, kind: kind, timeRange: timeRange,
+                                     options: options,
+                                     currentProjectOnly: currentProjectOnly,
+                                     speaker: speaker, starredOnly: starredOnly,
+                                     attachmentsOnly: attachmentsOnly,
+                                     model: filterModel,
+                                     cardNotedOnly: cardNotedOnly,
+                                     cardAttachmentsOnly: cardAttachmentsOnly,
+                                     cardUncheckedAcceptanceOnly: cardUncheckedAcceptanceOnly,
+                                     cancelledOnly: cancelledOnly,
+                                     attachmentKind: attachmentKind)
+    }
+
+    /// 一键清除筛选：十几处筛选全回默认，查询词不动；记进偏好
+    /// 的几处跟着 onChange 存盘，下次打开也是全看。
+    private func clearFilters() {
+        sort = .branchOrder
+        kind = .all
+        timeRange = .all
+        options = GlobalSearch.Options()
+        currentProjectOnly = false
+        speaker = .all
+        starredOnly = false
+        attachmentsOnly = false
+        filterModel = nil
+        cardNotedOnly = false
+        cardAttachmentsOnly = false
+        cardUncheckedAcceptanceOnly = false
+        cancelledOnly = false
+        attachmentKind = .all
+    }
+
     /// 实际搜的项目：只搜当前项目开着且有当前项目时就那一个，
     /// 否则全部项目，和以前一样。
     private var scopedProjects: [RelayProject] {
@@ -2789,6 +2852,19 @@ struct GlobalSearchSheet: View {
                         }
                         .buttonStyle(.plain)
                         .foregroundStyle(RelayPalette.muted)
+                    }
+                    // 一键清除筛选（Linear 清除筛选的思路，和待处理
+                    // 总览同一条线）：筛选叠了十几处、几处还记进
+                    // 偏好，搜完一轮想回到全看时点一下全回默认；
+                    // 查询词不动，它有自己的清空按钮。
+                    if filtering {
+                        Button("清除筛选") { clearFilters() }
+                            .buttonStyle(.plain)
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(RelayPalette.accent)
+                            .fixedSize()
+                            .help("清除全部筛选和排序，查询词不动")
+                            .accessibilityLabel("清除筛选")
                     }
                 }
                 .padding(.horizontal, 12)
@@ -3615,6 +3691,32 @@ struct PendingOverviewSheet: View {
                                attachmentsOnly: filterAttachmentsOnly)
     }
 
+    /// 是否有筛选动过默认：动过才给“清除筛选”入口，和交接面板
+    /// 同一口径；关键字有自己的清空按钮，不算在这里。
+    private var filtering: Bool {
+        PendingOverview.hasActiveFilter(overdueOnly: overdueOnly, kind: filterKind,
+                                        projectID: filterProjectID, sort: sort,
+                                        targetID: filterTargetID, sourceID: filterSourceID,
+                                        range: filterRange, notedOnly: filterNotedOnly,
+                                        uncheckedAcceptanceOnly: filterUncheckedAcceptanceOnly,
+                                        attachmentsOnly: filterAttachmentsOnly)
+    }
+
+    /// 一键清除筛选：十来处筛选全回默认，关键字不动；只看超期和
+    /// 排序的偏好跟着 onChange 存盘，下次打开也是全看。
+    private func clearFilters() {
+        overdueOnly = false
+        filterKind = nil
+        filterProjectID = nil
+        filterTargetID = nil
+        filterSourceID = nil
+        filterRange = .all
+        filterNotedOnly = false
+        filterUncheckedAcceptanceOnly = false
+        filterAttachmentsOnly = false
+        sort = .oldestFirst
+    }
+
     /// 有待确认卡的项目：项目菜单只列这些，选了没卡的项目只会
     /// 看到空态；每个项目几张待确认在菜单行里现算。
     private var pendingProjects: [RelayProject] {
@@ -3822,6 +3924,18 @@ struct PendingOverviewSheet: View {
                         .onChange(of: overdueOnly) { _, value in
                             PendingOverviewPreference.save(value)
                         }
+                    // 一键清除筛选（Linear 收件箱清除筛选的思路，和
+                    // 交接面板同一条线）：筛选叠了十来处，审完一轮
+                    // 想回到全看时点一下全回默认，不用一个一个点
+                    // 回去；关键字不动，它有自己的清空按钮。
+                    if filtering {
+                        Button("清除筛选") { clearFilters() }
+                            .buttonStyle(.plain)
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(RelayPalette.accent)
+                            .help("清除全部筛选和排序，关键字不动")
+                            .accessibilityLabel("清除筛选")
+                    }
                 }
                 HStack(spacing: 8) {
                   HStack(spacing: 6) {
@@ -4370,6 +4484,27 @@ struct StarredOverviewSheet: View {
     private var total: Int { StarredOverview.totalStarred(in: store.data.projects) }
     private var shown: Int { groups.reduce(0) { $0 + $1.count } }
 
+    /// 是否有筛选动过默认：动过才给“清除筛选”入口，和待处理
+    /// 总览同一口径；关键字有自己的清空按钮，不算在这里。
+    private var filtering: Bool {
+        StarredOverview.hasActiveFilter(sender: sender, projectID: filterProjectID,
+                                        sort: sort, roleID: filterRoleID,
+                                        range: timeRange, attachmentsOnly: attachmentsOnly,
+                                        model: filterModel, cancelledOnly: cancelledOnly)
+    }
+
+    /// 一键清除筛选：八处筛选全回默认，关键字不动。
+    private func clearFilters() {
+        sender = .all
+        filterProjectID = nil
+        filterRoleID = nil
+        sort = .newestFirst
+        timeRange = .all
+        attachmentsOnly = false
+        filterModel = nil
+        cancelledOnly = false
+    }
+
     var body: some View {
         DialogFrame(title: "收藏一览", symbol: "star", width: 560) {
             VStack(alignment: .leading, spacing: 12) {
@@ -4380,6 +4515,18 @@ struct StarredOverviewSheet: View {
                         .font(.system(size: 12))
                         .foregroundStyle(RelayPalette.muted)
                     Spacer()
+                    // 一键清除筛选（Linear 清除筛选的思路，和待处理
+                    // 总览同一条线）：筛选叠了八处，回看完一轮想回
+                    // 到全看时点一下全回默认；关键字不动，它有自己
+                    // 的清空按钮。
+                    if filtering {
+                        Button("清除筛选") { clearFilters() }
+                            .buttonStyle(.plain)
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(RelayPalette.accent)
+                            .help("清除全部筛选和排序，关键字不动")
+                            .accessibilityLabel("清除筛选")
+                    }
                     // 排序菜单：最新在上先看最近留的，最旧在上按时间
                     // 顺序从头回看；段内顺序、键盘导航和导出跟着走。
                     Menu {
