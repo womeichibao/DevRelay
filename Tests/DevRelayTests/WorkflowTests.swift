@@ -263,6 +263,11 @@ struct WorkflowTests {
         try tests.exportRolePendingShortcut()
         try tests.copyRoleHandoffRecordsShortcut()
         try tests.exportRoleHandoffRecordsShortcut()
+        try tests.reviewNextOverdueCardShortcut()
+        try tests.copyAllOverduePendingShortcut()
+        try tests.exportAllOverduePendingShortcut()
+        try tests.copyProjectOverduePendingShortcut()
+        try tests.exportProjectOverduePendingShortcut()
         try tests.copyDiagnosticsShortcut()
         try tests.exportDiagnosticsShortcut()
         try tests.copyRolePromptShortcut()
@@ -508,7 +513,7 @@ struct WorkflowTests {
         try tests.sidebarWidthClampsAndPersists()
         try tests.handoffPaneWidthClampsAndPersists()
         try tests.claudeSessionsCarryLastActive()
-        print("工作流、模型、项目设置、附件与 Markdown 2112 项检查通过。")
+        print("工作流、模型、项目设置、附件与 Markdown 2160 项检查通过。")
     }
 
     func routesApprovedTaskAndResult() async throws {
@@ -6832,6 +6837,224 @@ struct WorkflowTests {
             .hasPrefix("交接记录-"))
         try check(KeyboardShortcuts.all.contains { $0.id == "export-role-handoff-records" && $0.keys == "⌃⌘⇧C" })
         try check(KeyboardShortcuts.filter(query: "导出当前分支交接").contains { $0.id == "export-role-handoff-records" })
+    }
+
+    func reviewNextOverdueCardShortcut() throws {
+        // ⌃⌘I 审下一张超期待确认卡：没有卡、或只有刚
+        // 派的卡时没有落点、菜单项禁用；甲有一张放了
+        // 三天的、乙有一张放了两天的时，先审甲放最久
+        // 的那张并切到甲的开发，刚派的卡不混进来。快
+        // 捷键已登记，敲“超期待确认”能查到。
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let other = directory.appending(path: "other")
+        try FileManager.default.createDirectory(at: other, withIntermediateDirectories: true)
+        let store = RelayStore(dataURL: directory.appending(path: "local.json")) { _, _, _, _, _ in
+            AgentReply(text: "好的。")
+        }
+        try check(store.overdueCardTotal == 0)
+        try check(store.nextOverdueCardTarget == nil)
+        try check(!store.reviewNextOverdueCard())
+        store.addProject(name: "甲", directory: directory.path)
+        let projectA = try require(store.project)
+        let businessA = try require(projectA.business)
+        let developerA = try require(projectA.roles.first { $0.kind == .developer })
+        store.saveCard(RelayCard(source: businessA.id, target: developerA.id,
+                                 title: "甲刚派的", brief: "刚派还没超期"))
+        try check(store.overdueCardTotal == 0)
+        try check(store.nextOverdueCardTarget == nil)
+        let oldest = RelayCard(source: businessA.id, target: developerA.id,
+                               title: "甲放了三天的", brief: "被漏了最久",
+                               created: Date().addingTimeInterval(-3 * 86400))
+        store.saveCard(oldest)
+        store.addProject(name: "乙", directory: other.path)
+        let projectB = try require(store.project)
+        let businessB = try require(projectB.business)
+        let developerB = try require(projectB.roles.first { $0.kind == .developer })
+        store.saveCard(RelayCard(source: businessB.id, target: developerB.id,
+                                 title: "乙放了两天的", brief: "也被漏了",
+                                 created: Date().addingTimeInterval(-2 * 86400)))
+        try check(store.overdueCardTotal == 2)
+        try check(store.reviewNextOverdueCard())
+        try check(store.selectedProjectID == projectA.id)
+        try check(store.selectedRoleID == developerA.id)
+        try check(store.pendingCardJump == oldest.id)
+        try check(KeyboardShortcuts.all.contains { $0.id == "review-next-overdue-card" && $0.keys == "⌃⌘I" })
+        try check(KeyboardShortcuts.filter(query: "超期待确认").contains { $0.id == "review-next-overdue-card" })
+    }
+
+    func copyAllOverduePendingShortcut() throws {
+        // ⌃⌘M 复制全部超期待确认清单：没有卡、或只有
+        // 刚派的卡时没有可复制的、菜单项禁用；甲乙各
+        // 有一张放了两天的、甲还有一张刚派的时，两张
+        // 超期的都在、刚派的不混进来，和总览只看超期
+        // 后复制同一份 Markdown。快捷键已登记，敲“全
+        // 部超期待确认”能查到。
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let other = directory.appending(path: "other")
+        try FileManager.default.createDirectory(at: other, withIntermediateDirectories: true)
+        let store = RelayStore(dataURL: directory.appending(path: "local.json")) { _, _, _, _, _ in
+            AgentReply(text: "好的。")
+        }
+        try check(store.allOverduePendingMarkdown == nil)
+        store.addProject(name: "甲", directory: directory.path)
+        let projectA = try require(store.project)
+        let businessA = try require(projectA.business)
+        let developerA = try require(projectA.roles.first { $0.kind == .developer })
+        store.saveCard(RelayCard(source: businessA.id, target: developerA.id,
+                                 title: "甲刚派的", brief: "刚派还没超期"))
+        try check(store.allOverduePendingMarkdown == nil)
+        store.saveCard(RelayCard(source: businessA.id, target: developerA.id,
+                                 title: "甲放了两天的", brief: "被漏了",
+                                 created: Date().addingTimeInterval(-2 * 86400)))
+        store.addProject(name: "乙", directory: other.path)
+        let projectB = try require(store.project)
+        let businessB = try require(projectB.business)
+        let developerB = try require(projectB.roles.first { $0.kind == .developer })
+        store.saveCard(RelayCard(source: businessB.id, target: developerB.id,
+                                 title: "乙放了两天的", brief: "也被漏了",
+                                 created: Date().addingTimeInterval(-2 * 86400)))
+        try check(store.overdueCardTotal == 2)
+        let markdown = try require(store.allOverduePendingMarkdown)
+        try check(markdown.contains("甲放了两天的"))
+        try check(markdown.contains("乙放了两天的"))
+        try check(!markdown.contains("甲刚派的"))
+        try check(KeyboardShortcuts.all.contains { $0.id == "copy-all-overdue-pending" && $0.keys == "⌃⌘M" })
+        try check(KeyboardShortcuts.filter(query: "全部超期待确认").contains { $0.id == "copy-all-overdue-pending" })
+    }
+
+    func exportAllOverduePendingShortcut() throws {
+        // ⌃⌘⇧M 导出全部超期待确认清单为 Markdown 文
+        // 件：只有刚派的卡时没有可导的、菜单项禁用；
+        // 甲乙各有一张放了两天的时，导出的就是复制全
+        // 部超期待确认清单同一份 Markdown，两张都在、
+        // 刚派的不混进来，默认文件名带日期。快捷键已
+        // 登记，敲“导出全部超期待确认”能查到。
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let other = directory.appending(path: "other")
+        try FileManager.default.createDirectory(at: other, withIntermediateDirectories: true)
+        let store = RelayStore(dataURL: directory.appending(path: "local.json")) { _, _, _, _, _ in
+            AgentReply(text: "好的。")
+        }
+        store.addProject(name: "甲", directory: directory.path)
+        let projectA = try require(store.project)
+        let businessA = try require(projectA.business)
+        let developerA = try require(projectA.roles.first { $0.kind == .developer })
+        store.saveCard(RelayCard(source: businessA.id, target: developerA.id,
+                                 title: "甲刚派的", brief: "刚派还没超期"))
+        try check(store.allOverduePendingMarkdown == nil)
+        store.saveCard(RelayCard(source: businessA.id, target: developerA.id,
+                                 title: "甲放了两天的", brief: "被漏了",
+                                 created: Date().addingTimeInterval(-2 * 86400)))
+        store.addProject(name: "乙", directory: other.path)
+        let projectB = try require(store.project)
+        let businessB = try require(projectB.business)
+        let developerB = try require(projectB.roles.first { $0.kind == .developer })
+        store.saveCard(RelayCard(source: businessB.id, target: developerB.id,
+                                 title: "乙放了两天的", brief: "也被漏了",
+                                 created: Date().addingTimeInterval(-2 * 86400)))
+        try check(store.overdueCardTotal == 2)
+        let markdown = try require(store.allOverduePendingMarkdown)
+        try check(markdown.contains("甲放了两天的"))
+        try check(markdown.contains("乙放了两天的"))
+        try check(!markdown.contains("甲刚派的"))
+        try check(ConversationExport.filename(base: "超期待确认清单", fileExtension: "md")
+            .hasPrefix("超期待确认清单-"))
+        try check(KeyboardShortcuts.all.contains { $0.id == "export-all-overdue-pending" && $0.keys == "⌃⌘⇧M" })
+        try check(KeyboardShortcuts.filter(query: "导出全部超期待确认").contains { $0.id == "export-all-overdue-pending" })
+    }
+
+    func copyProjectOverduePendingShortcut() throws {
+        // ⌃⌘N 复制当前项目超期待确认清单：没建项目、
+        // 或本项目只有刚派的卡时没有可复制的、菜单项
+        // 禁用；甲乙各有一张放了两天的、甲还有一张刚
+        // 派的时，站在甲只抄甲超期的那张，乙的和刚派
+        // 的都不混进来。快捷键已登记，敲“当前项目超
+        // 期待确认”能查到。
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let other = directory.appending(path: "other")
+        try FileManager.default.createDirectory(at: other, withIntermediateDirectories: true)
+        let store = RelayStore(dataURL: directory.appending(path: "local.json")) { _, _, _, _, _ in
+            AgentReply(text: "好的。")
+        }
+        try check(store.currentProjectOverdueCount == 0)
+        try check(store.currentProjectOverdueMarkdown == nil)
+        store.addProject(name: "甲", directory: directory.path)
+        let projectA = try require(store.project)
+        let businessA = try require(projectA.business)
+        let developerA = try require(projectA.roles.first { $0.kind == .developer })
+        store.saveCard(RelayCard(source: businessA.id, target: developerA.id,
+                                 title: "甲刚派的", brief: "刚派还没超期"))
+        try check(store.currentProjectOverdueMarkdown == nil)
+        store.saveCard(RelayCard(source: businessA.id, target: developerA.id,
+                                 title: "甲放了两天的", brief: "被漏了",
+                                 created: Date().addingTimeInterval(-2 * 86400)))
+        store.addProject(name: "乙", directory: other.path)
+        let projectB = try require(store.project)
+        let businessB = try require(projectB.business)
+        let developerB = try require(projectB.roles.first { $0.kind == .developer })
+        store.saveCard(RelayCard(source: businessB.id, target: developerB.id,
+                                 title: "乙放了两天的", brief: "也被漏了",
+                                 created: Date().addingTimeInterval(-2 * 86400)))
+        // 当前在乙：只抄乙超期的那张；切回甲只抄甲的。
+        try check(store.currentProjectOverdueCount == 1)
+        let markdownB = try require(store.currentProjectOverdueMarkdown)
+        try check(markdownB.contains("乙放了两天的"))
+        try check(!markdownB.contains("甲放了两天的"))
+        store.selectProject(projectA.id)
+        try check(store.currentProjectOverdueCount == 1)
+        let markdownA = try require(store.currentProjectOverdueMarkdown)
+        try check(markdownA.contains("甲放了两天的"))
+        try check(!markdownA.contains("甲刚派的"))
+        try check(!markdownA.contains("乙放了两天的"))
+        try check(KeyboardShortcuts.all.contains { $0.id == "copy-project-overdue-pending" && $0.keys == "⌃⌘N" })
+        try check(KeyboardShortcuts.filter(query: "当前项目超期待确认").contains { $0.id == "copy-project-overdue-pending" })
+    }
+
+    func exportProjectOverduePendingShortcut() throws {
+        // ⌃⌘⇧N 导出当前项目超期待确认清单为 Markdown
+        // 文件：本项目只有刚派的卡时没有可导的、菜单
+        // 项禁用；甲乙各有一张放了两天的时，站在乙导
+        // 出的就是复制当前项目超期待确认清单同一份
+        // Markdown，只含乙超期的那张，默认文件名带日
+        // 期。快捷键已登记，敲“导出当前项目超期待确
+        // 认”能查到。
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let other = directory.appending(path: "other")
+        try FileManager.default.createDirectory(at: other, withIntermediateDirectories: true)
+        let store = RelayStore(dataURL: directory.appending(path: "local.json")) { _, _, _, _, _ in
+            AgentReply(text: "好的。")
+        }
+        store.addProject(name: "甲", directory: directory.path)
+        let projectA = try require(store.project)
+        let businessA = try require(projectA.business)
+        let developerA = try require(projectA.roles.first { $0.kind == .developer })
+        store.saveCard(RelayCard(source: businessA.id, target: developerA.id,
+                                 title: "甲刚派的", brief: "刚派还没超期"))
+        try check(store.currentProjectOverdueMarkdown == nil)
+        store.saveCard(RelayCard(source: businessA.id, target: developerA.id,
+                                 title: "甲放了两天的", brief: "被漏了",
+                                 created: Date().addingTimeInterval(-2 * 86400)))
+        store.addProject(name: "乙", directory: other.path)
+        let projectB = try require(store.project)
+        let businessB = try require(projectB.business)
+        let developerB = try require(projectB.roles.first { $0.kind == .developer })
+        store.saveCard(RelayCard(source: businessB.id, target: developerB.id,
+                                 title: "乙放了两天的", brief: "也被漏了",
+                                 created: Date().addingTimeInterval(-2 * 86400)))
+        try check(store.currentProjectOverdueCount == 1)
+        let markdown = try require(store.currentProjectOverdueMarkdown)
+        try check(markdown.contains("乙放了两天的"))
+        try check(!markdown.contains("甲放了两天的"))
+        try check(!markdown.contains("甲刚派的"))
+        try check(ConversationExport.filename(base: "超期待确认清单", fileExtension: "md")
+            .hasPrefix("超期待确认清单-"))
+        try check(KeyboardShortcuts.all.contains { $0.id == "export-project-overdue-pending" && $0.keys == "⌃⌘⇧N" })
+        try check(KeyboardShortcuts.filter(query: "导出当前项目超期待确认").contains { $0.id == "export-project-overdue-pending" })
     }
 
     func exportProjectAttachmentsShortcut() async throws {

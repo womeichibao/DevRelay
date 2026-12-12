@@ -1293,6 +1293,41 @@ final class RelayStore {
         return PendingOverview.markdown(groups: PendingOverview.groups(projects: data.projects))
     }
 
+    /// 全部项目的超期待确认清单 Markdown（Linear 逾
+    /// 期清单贴汇报的键盘思路）：周报里要写几张卡被
+    /// 漏了超过一天时 ⌃⌘M 直接进剪贴板，不用先开待
+    /// 处理总览只看超期再点复制；和总览只看超期后
+    /// 复制同一份 PendingOverview.markdown，全部项
+    /// 目都写。没有超期卡时为 nil，菜单项跟着禁用。
+    /// ⌘⌥⇧' 是全部待确认清单，这个键只抄超期的。
+    var allOverduePendingMarkdown: String? {
+        guard overdueCardTotal > 0 else { return nil }
+        return PendingOverview.markdown(
+            groups: PendingOverview.groups(projects: data.projects, overdueOnly: true))
+    }
+
+    /// 当前项目超期的待确认卡数：「文件」菜单里写出
+    /// 来，复制清单前知道会抄走几张；没选项目时是
+    /// 0。超期口径和卡片行警告色同一条线。
+    var currentProjectOverdueCount: Int {
+        guard let project else { return 0 }
+        return CardOverdue.overdue(cards: project.cards).count
+    }
+
+    /// 当前项目的超期待确认清单 Markdown（Linear 逾
+    /// 期清单按项目收窄的键盘思路）：只想把手头项目
+    /// 被漏的卡贴进周报时 ⌃⌘N 直接进剪贴板，不用先
+    /// 开待处理总览按项目筛完再只看超期复制；和总
+    /// 览同一份 PendingOverview.markdown，只取当前
+    /// 项目一段、只留超期的。没有超期卡时为 nil，
+    /// 菜单项跟着禁用。⌃⌘M 是全部项目清单，这个键
+    /// 是当前项目。
+    var currentProjectOverdueMarkdown: String? {
+        guard let project, currentProjectOverdueCount > 0 else { return nil }
+        return PendingOverview.markdown(
+            groups: PendingOverview.groups(projects: [project], overdueOnly: true))
+    }
+
     /// 全部项目的收藏总数：「文件」菜单里写出来，复制
     /// 清单前知道会抄走几条；已归档分支的收藏也算，
     /// 和收藏一览同一口径。
@@ -1539,6 +1574,46 @@ final class RelayStore {
     func reviewNextPendingCardInCurrentProject() -> Bool {
         guard let project, let target = currentProjectNextPendingCardTarget else { return false }
         select(projectID: project.id, roleID: target.roleID)
+        pendingCardJump = target.cardID
+        return true
+    }
+
+    /// 全部项目里超期的待确认卡总数：「前往」菜单里
+    /// 写出来，一眼知道几张卡被漏了超过一天，不用先
+    /// 打开待处理总览只看超期再数。超期口径和卡片
+    /// 行警告色同一条线（CardOverdue）。
+    var overdueCardTotal: Int {
+        data.projects.reduce(0) { $0 + CardOverdue.overdue(cards: $1.cards).count }
+    }
+
+    /// 下一张要审的超期待确认卡（Linear / Todoist 逾
+    /// 期任务巡视的思路）：全部项目里放最久的一张先
+    /// 审，刚派的卡不算超期、不混进来；没有超期卡
+    /// 时为 nil，菜单项禁用。
+    var nextOverdueCardTarget: (projectID: UUID, roleID: UUID, cardID: UUID)? {
+        var best: (projectID: UUID, roleID: UUID, cardID: UUID, created: Date)?
+        for project in data.projects {
+            for card in CardOverdue.overdue(cards: project.cards) {
+                if best == nil || card.created < best!.created {
+                    best = (project.id, card.target, card.id, card.created)
+                }
+            }
+        }
+        guard let best else { return nil }
+        return (best.projectID, best.roleID, best.cardID)
+    }
+
+    /// 审下一张超期待确认卡（⌃⌘I）：切到它所在的项
+    /// 目和接收分支，记下要打开的卡，工作台看到
+    /// pendingCardJump 就弹详情；审完关掉再按一次，
+    /// 接着审下一张放最久的超期卡，不用先开总览只
+    /// 看超期再点。⌘⇧P 是全部待确认最老的一张，多
+    /// 按一个 ⌃ 只审超期的；没有时什么都不做、返回
+    /// false。
+    @discardableResult
+    func reviewNextOverdueCard() -> Bool {
+        guard let target = nextOverdueCardTarget else { return false }
+        select(projectID: target.projectID, roleID: target.roleID)
         pendingCardJump = target.cardID
         return true
     }
