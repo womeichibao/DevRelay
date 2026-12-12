@@ -49,4 +49,13 @@ enum SendQueue {
               message.quoteID == nil, !message.text.trimmed.isEmpty else { return nil }
         return message.text
     }
+
+    /// 全部排队消息的文本：一行一条、按发送顺序，纯附件消息写“附件消息”
+    /// 占位，和排队条里每行显示的口径一致。排队条标题右键复制全部时用它，
+    /// 攒的几句口令想先贴到别处核对不用逐条抄；一条文本都没有时为空串，
+    /// 调用方不给复制入口。
+    static func text(of queue: [QueuedMessage]) -> String {
+        guard queue.contains(where: { !$0.text.isEmpty }) else { return "" }
+        return queue.map { $0.text.isEmpty ? "附件消息" : $0.text }.joined(separator: "\n")
+    }
 }

@@ -127,6 +127,7 @@ struct WorkflowTests {
         try tests.recentRolesRecordAndLoad()
         try tests.recentRolesRemoveSingleEntry()
         try tests.messageDaysGroupsByDayAndLabels()
+        try tests.messageDaysFullLabelAlwaysWritesYear()
         try tests.messageDaysJumpTargetsListDays()
         try tests.dayCollapseTogglesExceptToday()
         try tests.dayCollapseCollapseAllExcludesToday()
@@ -187,6 +188,7 @@ struct WorkflowTests {
         try tests.conversationExportCardSectionIncludesAcceptanceAndNote()
         try tests.sendQueueCapsAtFiveAndKeepsOrder()
         try tests.sendQueueMovedReorders()
+        try tests.sendQueueTextCopiesAllQueued()
         try await tests.queuedMessageSendsAfterCurrentTurnFinishes()
         try await tests.sentMessageKeepsQuoteID()
         try await tests.queuedMessageCanBeCancelledBeforeItSends()
@@ -360,7 +362,7 @@ struct WorkflowTests {
         try tests.sidebarWidthClampsAndPersists()
         try tests.handoffPaneWidthClampsAndPersists()
         try tests.claudeSessionsCarryLastActive()
-        print("工作流、模型、项目设置、附件与 Markdown 699 项检查通过。")
+        print("工作流、模型、项目设置、附件与 Markdown 705 项检查通过。")
     }
 
     func routesApprovedTaskAndResult() async throws {
@@ -3173,6 +3175,18 @@ struct WorkflowTests {
         try check(MessageDays.groups(for: []).isEmpty)
     }
 
+    func messageDaysFullLabelAlwaysWritesYear() throws {
+        // 分隔线右键复制的完整日期：今天、昨天、同年都写全年月日，
+        // 贴进汇报不用换算；和分隔线文案的今天/昨天口径分开。
+        let calendar = Calendar.current
+        let today = try require(calendar.date(from: DateComponents(year: 2026, month: 12, day: 11, hour: 14, minute: 32)))
+        let yesterday = try require(calendar.date(byAdding: .day, value: -1, to: today))
+        let lastYear = try require(calendar.date(from: DateComponents(year: 2025, month: 1, day: 2, hour: 9, minute: 5)))
+        try check(MessageDays.fullLabel(for: today) == "2026年12月11日")
+        try check(MessageDays.fullLabel(for: yesterday) == "2026年12月10日")
+        try check(MessageDays.fullLabel(for: lastYear) == "2025年1月2日")
+    }
+
     func dayCollapseTogglesExceptToday() throws {
         // 按天折叠：旧的天点一下折起来，再点展开；今天不能折叠，正在进行
         // 的对话不能藏起来；同一天折两次回到展开。
@@ -4484,6 +4498,17 @@ struct WorkflowTests {
                                        from: 1, by: -1)
         try check(promoted.map(\.text) == ["第三句", "第一句", "第二句"])
         try check(SendQueue.dequeue(from: promoted)?.0.text == "第三句")
+    }
+
+    func sendQueueTextCopiesAllQueued() throws {
+        // 排队条复制全部：一行一条、按发送顺序，纯附件消息写“附件消息”
+        // 占位；全是纯附件或队列为空时为空串，界面不给复制入口。
+        let queue = ["第一句", "", "第三句"].map {
+            QueuedMessage(text: $0, files: [], handoffTargets: [])
+        }
+        try check(SendQueue.text(of: queue) == "第一句\n附件消息\n第三句")
+        try check(SendQueue.text(of: [QueuedMessage(text: "", files: [], handoffTargets: [])]).isEmpty)
+        try check(SendQueue.text(of: []).isEmpty)
     }
 
     func queuedMessageSendsAfterCurrentTurnFinishes() async throws {

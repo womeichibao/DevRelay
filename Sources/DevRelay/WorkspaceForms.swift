@@ -2124,9 +2124,14 @@ struct AttachmentsSheet: View {
                     .accessibilityLabel("按发送者筛选附件")
                     HStack {
                         // 附件总计：筛出来的共几张、合计多大，清理大文件前先看一眼。
+                        // 右键复制总计（Finder 状态栏的思路，和附件清单复制同一条线）：
+                        // 汇报里写这个分支攒了多少附件、多大，右键直接抄不用逐项数。
                         Text(BranchAttachments.summary(entries: filtered))
                             .font(.system(size: 11))
                             .foregroundStyle(RelayPalette.muted)
+                            .contextMenu {
+                                Button("复制总计") { _ = copyMessageText(BranchAttachments.summary(entries: filtered)) }
+                            }
                         Spacer()
                         // 一键清除筛选（Linear 清除筛选的思路，和待
                         // 处理总览同一条线）：四处筛选都记进偏好，
@@ -4476,6 +4481,12 @@ struct PendingOverviewSheet: View {
                                             .foregroundStyle(RelayPalette.muted)
                                     }
                                     .padding(.horizontal, 4)
+                                    // 分组标题右键复制项目名（Linear 分组标题的思路，
+                                    // 和项目菜单复制项目名同一条线）：汇报里写哪个
+                                    // 项目积了几张卡，右键直接抄名字不用切过去。
+                                    .contextMenu {
+                                        Button("复制项目名") { _ = copyMessageText(group.project.name) }
+                                    }
                                     // 按接收分支分段：同一项目里好几个分支都有卡等着审时，
                                     // 混在一起分不清哪张是发给谁的，每段写“发给开发 · 2 张”。
                                     ForEach(PendingOverview.sections(for: group)) { section in
@@ -4484,6 +4495,11 @@ struct PendingOverviewSheet: View {
                                             .foregroundStyle(RelayPalette.muted)
                                             .padding(.horizontal, 4)
                                             .padding(.top, 2)
+                                            // 分段标题右键复制接收分支名（同上）：
+                                            // 这几张卡是发给谁的，右键直接抄进汇报。
+                                            .contextMenu {
+                                                Button("复制分支名") { _ = copyMessageText(section.targetName) }
+                                            }
                                         ForEach(section.cards) { card in
                                             Button {
                                                 store.jumpToCard(card.id, in: group.project.id, to: card.target)
@@ -5155,6 +5171,12 @@ struct StarredOverviewSheet: View {
                                             .foregroundStyle(RelayPalette.muted)
                                     }
                                     .padding(.horizontal, 4)
+                                    // 分组标题右键复制项目名（Linear 分组标题的思路，
+                                    // 和待处理总览同一条线）：这条收藏是哪个项目的，
+                                    // 汇报时右键直接抄名字不用跳过去。
+                                    .contextMenu {
+                                        Button("复制项目名") { _ = copyMessageText(group.project.name) }
+                                    }
                                     ForEach(group.sections) { section in
                                         Text(section.archived
                                              ? "\(section.roleName)（已归档） · \(section.entries.count) 条"
@@ -5163,6 +5185,11 @@ struct StarredOverviewSheet: View {
                                             .foregroundStyle(RelayPalette.muted)
                                             .padding(.horizontal, 4)
                                             .padding(.top, 2)
+                                            // 分段标题右键复制分支名（同上）：已归档
+                                            // 只抄分支名本身，不带“（已归档）”后缀。
+                                            .contextMenu {
+                                                Button("复制分支名") { _ = copyMessageText(section.roleName) }
+                                            }
                                         ForEach(section.entries) { entry in
                                             Button {
                                                 store.jumpToMessage(entry.message.id,
