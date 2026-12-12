@@ -3629,6 +3629,86 @@ final class RelayStore {
         return true
     }
 
+
+    /// 下一个主业务分支：「前往」菜单的禁用状态也看它，没有别的主业务分支时菜单项是灰的。
+    var nextBusinessRoleTarget: (projectID: UUID, roleID: UUID)? {
+        BusinessJump.nextBusiness(projects: data.projects,
+                      currentProjectID: selectedProjectID,
+                      currentRoleID: selectedRoleID)
+    }
+
+    /// 跳到下一个主业务分支（⌃⌥⌘;）：挨个落过去巡视，不用挨个项目翻侧边栏；跨项目先切项目、再切分支，和跳未读同一条路；没有时什么都不做、返回 false。
+    @discardableResult
+    func jumpToNextBusinessRole() -> Bool {
+        guard let target = nextBusinessRoleTarget else { return false }
+        select(projectID: target.projectID, roleID: target.roleID)
+        return true
+    }
+
+
+    /// 上一个主业务分支：「前往」菜单的禁用状态也看它，没有别的主业务分支时菜单项是灰的。
+    var previousBusinessRoleTarget: (projectID: UUID, roleID: UUID)? {
+        BusinessJump.previousBusiness(projects: data.projects,
+                      currentProjectID: selectedProjectID,
+                      currentRoleID: selectedRoleID)
+    }
+
+    /// 跳到上一个主业务分支（⌃⌥⌘⇧;）：挨个落过去巡视，不用挨个项目翻侧边栏；跨项目先切项目、再切分支，和跳未读同一条路；没有时什么都不做、返回 false。
+    @discardableResult
+    func jumpToPreviousBusinessRole() -> Bool {
+        guard let target = previousBusinessRoleTarget else { return false }
+        select(projectID: target.projectID, roleID: target.roleID)
+        return true
+    }
+
+
+    /// 下一个改 Bug 分支：「前往」菜单的禁用状态也看它，没有别的改 Bug 分支时菜单项是灰的。
+    var nextFixerRoleTarget: (projectID: UUID, roleID: UUID)? {
+        FixerJump.nextFixer(projects: data.projects,
+                      currentProjectID: selectedProjectID,
+                      currentRoleID: selectedRoleID)
+    }
+
+    /// 跳到下一个改 Bug 分支（⌃⌥⌘,）：挨个落过去巡视，不用挨个项目翻侧边栏；跨项目先切项目、再切分支，和跳未读同一条路；没有时什么都不做、返回 false。
+    @discardableResult
+    func jumpToNextFixerRole() -> Bool {
+        guard let target = nextFixerRoleTarget else { return false }
+        select(projectID: target.projectID, roleID: target.roleID)
+        return true
+    }
+
+
+    /// 上一个改 Bug 分支：「前往」菜单的禁用状态也看它，没有别的改 Bug 分支时菜单项是灰的。
+    var previousFixerRoleTarget: (projectID: UUID, roleID: UUID)? {
+        FixerJump.previousFixer(projects: data.projects,
+                      currentProjectID: selectedProjectID,
+                      currentRoleID: selectedRoleID)
+    }
+
+    /// 跳到上一个改 Bug 分支（⌃⌥⌘⇧,）：挨个落过去巡视，不用挨个项目翻侧边栏；跨项目先切项目、再切分支，和跳未读同一条路；没有时什么都不做、返回 false。
+    @discardableResult
+    func jumpToPreviousFixerRole() -> Bool {
+        guard let target = previousFixerRoleTarget else { return false }
+        select(projectID: target.projectID, roleID: target.roleID)
+        return true
+    }
+
+
+    /// 下一个 Claude 分支：「前往」菜单的禁用状态也看它，没有别的 Claude 分支时菜单项是灰的。
+    var nextClaudeRoleTarget: (projectID: UUID, roleID: UUID)? {
+        ClaudeJump.nextClaude(projects: data.projects,
+                      currentProjectID: selectedProjectID,
+                      currentRoleID: selectedRoleID)
+    }
+
+    /// 跳到下一个 Claude 分支（⌃⌥⌘.）：挨个落过去巡视，不用挨个项目翻侧边栏；跨项目先切项目、再切分支，和跳未读同一条路；没有时什么都不做、返回 false。
+    @discardableResult
+    func jumpToNextClaudeRole() -> Bool {
+        guard let target = nextClaudeRoleTarget else { return false }
+        select(projectID: target.projectID, roleID: target.roleID)
+        return true
+    }
+
     /// 正在看的分支新消息算已读：轮次里追加消息时，如果该分支正被看着，
     /// 已读数跟到当前消息数，免得切走再回来时把刚看过的消息算成未读。
     private func markReadIfSelected(_ roleID: UUID, in project: inout RelayProject) {
