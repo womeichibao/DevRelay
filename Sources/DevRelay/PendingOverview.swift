@@ -10,6 +10,20 @@ enum PendingOverview {
         var id: UUID { project.id }
     }
 
+    /// 总览排序（Linear 收件箱排序的思路）：默认最老优先，先审等
+    /// 最久的；刚派完一轮想先看新回传时切最新优先，不用翻到
+    /// 列表最下面。段内顺序跟着走，键盘导航和导出同一口径。
+    enum Sort: String, CaseIterable, Sendable {
+        case oldestFirst, newestFirst
+
+        var title: String {
+            switch self {
+            case .oldestFirst: "最老优先"
+            case .newestFirst: "最新优先"
+            }
+        }
+    }
+
     /// 各项目的待确认卡：只算待确认的，执行中、待核对、失败的卡还在原项目
     /// 的交接列表里跟进；项目按列表顺序，卡按最老优先；没有待确认的项目不成组。
     /// 只看超期时（Linear 收件箱只看逾期任务的思路）再筛掉放不到一天的卡，
@@ -21,10 +35,11 @@ enum PendingOverview {
     /// 子需求合并混在一起，只想先审回传时不用一张一张认；nil 不过滤。
     /// 项目（Linear 收件箱按项目过滤的思路）：项目一多，总览里
     /// 好几个项目的卡混在一起，只想先清一个项目的时按项目收窄；
-    /// nil 看全部项目，和以前一样。
+    /// nil 看全部项目，和以前一样。排序默认最老优先，切最新优先
+    /// 时段内卡倒过来，项目和接收分支段的顺序不变。
     static func groups(projects: [RelayProject], overdueOnly: Bool = false,
                        query: String = "", kind: CardKind? = nil,
-                       projectID: UUID? = nil,
+                       projectID: UUID? = nil, sort: Sort = .oldestFirst,
                        now: Date = Date()) -> [Group] {
         let query = query.trimmed
         return projects.filter { projectID == nil || $0.id == projectID }.compactMap { project in
@@ -32,7 +47,8 @@ enum PendingOverview {
                 .filter { !overdueOnly || CardOverdue.isOverdue($0, now: now) }
                 .filter { kind == nil || $0.kind == kind }
                 .filter { query.isEmpty || matches($0, in: project, query: query) }
-                .sorted { $0.created < $1.created }
+                .sorted { sort == .oldestFirst ? $0.created < $1.created
+                                               : $0.created > $1.created }
             return cards.isEmpty ? nil : Group(project: project, cards: cards)
         }
     }
@@ -52,8 +68,9 @@ enum PendingOverview {
     /// 一个项目里的待确认卡按接收分支分段（Linear 收件箱按负责人分组的
     /// 思路）：同一项目里好几个分支都有卡等着审时，混在一起分不清哪张
     /// 是发给谁的；分段后每段写“发给开发 · 2 张”，审哪个分支的卡直接
-    /// 找那一段。段按项目里分支的顺序排，段内卡按最老优先；接收分支
-    /// 已不在项目里时段名写“接收分支”，卡不丢。
+    /// 找那一段。段按项目里分支的顺序排，段内保持 groups 给的顺序
+    /// （最老优先或最新优先跟着总览排序走）；接收分支已不在项目里时
+    /// 段名写“接收分支”，卡不丢。
     struct Section: Identifiable {
         let targetID: UUID
         let targetName: String
@@ -65,7 +82,7 @@ enum PendingOverview {
         let roleOrder = group.project.roles.map(\.id)
         var ordered: [UUID] = []
         var byTarget: [UUID: [RelayCard]] = [:]
-        for card in group.cards.sorted(by: { $0.created < $1.created }) {
+        for card in group.cards {
             if byTarget[card.target] == nil { ordered.append(card.target) }
             byTarget[card.target, default: []].append(card)
         }
@@ -88,9 +105,9 @@ enum PendingOverview {
     }
 
     /// 键盘导航用的扁平卡列（Linear 收件箱键盘流的思路）：按屏幕上
-    /// 的顺序排——项目、接收分支段、段内最老优先，和总览列出来的一
-    /// 致，上下键走的顺序就是眼睛看到的顺序；段的顺序按分支排，
-    /// 不是卡的创建时间交错排。
+    /// 的顺序排——项目、接收分支段、段内按总览排序，和总览列出来
+    /// 的一致，上下键走的顺序就是眼睛看到的顺序；段的顺序按分支
+    /// 排，不是卡的创建时间交错排。
     static func flattened(groups: [Group]) -> [NavigationItem] {
         groups.flatMap { group in
             sections(for: group).flatMap { section in
@@ -104,16 +121,18 @@ enum PendingOverview {
     /// 或贴进周报，以前只能一张一张点开抄。按总览的分组写：项目一段、
     /// 接收分支一小节，卡带路由、放了多久（超期标出来）、口令、验收
     /// 清单（带勾选状态）和备注；筛了只看超期或关键字时导的就是筛
-    /// 出来的这几张，和屏幕上看到的一致。纯函数，方便测试。
-    static func markdown(groups: [Group], now: Date = Date()) -> String {
+    /// 出来的这几张，和屏幕上看到的一致，排序也跟着总览走，标题行
+    /// 写清按哪种排。纯函数，方便测试。
+    static func markdown(groups: [Group], sort: Sort = .oldestFirst,
+                         now: Date = Date()) -> String {
         let total = groups.reduce(0) { $0 + $1.cards.count }
         let overdue = groups.reduce(0) {
             $0 + $1.cards.count { CardOverdue.isOverdue($0, now: now) }
         }
         var lines = ["# 待处理总览", "",
                      overdue > 0
-                        ? "共 \(total) 张待确认交接，其中 \(overdue) 张已超期，按最老优先排。"
-                        : "共 \(total) 张待确认交接，按最老优先排。"]
+                        ? "共 \(total) 张待确认交接，其中 \(overdue) 张已超期，按\(sort.title)排。"
+                        : "共 \(total) 张待确认交接，按\(sort.title)排。"]
         for group in groups {
             lines.append("")
             lines.append("## \(group.project.name) · \(group.cards.count) 张")
@@ -148,20 +167,46 @@ enum PendingOverview {
     }
 }
 
-/// 待处理总览“只看超期”偏好（Linear 收件箱视图状态的思路）：第四十二轮
-/// 加了开关、第四十四轮交接面板筛选也记住了，唯独总览这个开关每次打开
-/// 都回全看；天天先审超期卡的人每回都要重新点。记进 UserDefaults，
-/// 和全局搜索、交接面板偏好同一条线；没存过或存的值读不懂时回全看。
+/// 待处理总览“只看超期”与排序偏好（Linear 收件箱视图状态的思路）：
+/// 第四十二轮加了开关、第四十四轮交接面板筛选也记住了，唯独总览这个
+/// 开关每次打开都回全看；天天先审超期卡的人每回都要重新点。记进
+/// UserDefaults，和全局搜索、交接面板偏好同一条线；没存过或存的值
+/// 读不懂时回全看。排序跟着同一份存（第二段），旧版本存的一段值
+/// 照读、排序回最老优先；改一项时另一项原样保留。
 enum PendingOverviewPreference {
     static let defaultsKey = "DevRelay.pendingOverviewOverdueOnly"
 
-    static func decode(_ raw: String?) -> Bool { raw == "overdueOnly" }
+    static func decode(_ raw: String?) -> Bool {
+        raw?.split(separator: "|").first == "overdueOnly"
+    }
+
+    static func decodeSort(_ raw: String?) -> PendingOverview.Sort {
+        let parts = raw?.split(separator: "|") ?? []
+        guard parts.count > 1 else { return .oldestFirst }
+        return PendingOverview.Sort(rawValue: String(parts[1])) ?? .oldestFirst
+    }
+
+    static func encode(overdueOnly: Bool, sort: PendingOverview.Sort) -> String {
+        "\(overdueOnly ? "overdueOnly" : "all")|\(sort.rawValue)"
+    }
 
     static func load() -> Bool {
         decode(UserDefaults.standard.string(forKey: defaultsKey))
     }
 
     static func save(_ overdueOnly: Bool) {
-        UserDefaults.standard.set(overdueOnly ? "overdueOnly" : "all", forKey: defaultsKey)
+        let sort = decodeSort(UserDefaults.standard.string(forKey: defaultsKey))
+        UserDefaults.standard.set(encode(overdueOnly: overdueOnly, sort: sort),
+                                  forKey: defaultsKey)
+    }
+
+    static func loadSort() -> PendingOverview.Sort {
+        decodeSort(UserDefaults.standard.string(forKey: defaultsKey))
+    }
+
+    static func save(sort: PendingOverview.Sort) {
+        let overdueOnly = decode(UserDefaults.standard.string(forKey: defaultsKey))
+        UserDefaults.standard.set(encode(overdueOnly: overdueOnly, sort: sort),
+                                  forKey: defaultsKey)
     }
 }

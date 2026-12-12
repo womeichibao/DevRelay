@@ -164,9 +164,12 @@ enum GlobalSearch {
         }
     }
 
-    /// 按项目里的分支顺序返回分支命中：名字、模型（含提供方名）或备注
-    /// 含查询词就算命中，不区分大小写；空查询返回空数组；已归档的分支
-    /// 不搜，归档就是不想再被翻出来。和侧边栏分支搜索同一条匹配口径。
+    /// 按项目里的分支顺序返回分支命中：名字、模型（含提供方名）、备注
+    /// 或项目名含查询词就算命中，不区分大小写；空查询返回空数组；
+    /// 已归档的分支不搜，归档就是不想再被翻出来。项目名也算（Linear
+    /// 命令面板按工作区找的思路）：只记得是哪个项目、忘了分支叫什么
+    /// 时敲项目名，那个项目的分支都列出来挑；侧边栏分支搜索只搜
+    /// 当前项目，项目名对它没意义，不跟着改。
     static func searchRoles(in project: RelayProject, query: String,
                             runningIDs: Set<UUID> = [], draftIDs: Set<UUID> = [],
                             options: Options = Options()) -> [RoleHit] {
@@ -176,7 +179,8 @@ enum GlobalSearch {
             let model = role.model.isEmpty ? role.provider.title : role.model
             guard matches(role.name, query: query, options: options)
                 || matches(model, query: query, options: options)
-                || matches(role.note, query: query, options: options) else { return nil }
+                || matches(role.note, query: query, options: options)
+                || matches(project.name, query: query, options: options) else { return nil }
             return RoleHit(roleID: role.id, roleName: role.name, model: model,
                            note: role.note, projectID: project.id, projectName: project.name,
                            pending: project.pendingCardCount(for: role.id),
