@@ -55,4 +55,21 @@ enum PromptTemplates {
     static func alreadySaved(body: String, in templates: [PromptTemplate]) -> Bool {
         templates.contains { $0.body.trimmed == body.trimmed }
     }
+
+    /// 复制一条模板（Raycast Snippets 复制的思路）：新模板和旧的只差
+    /// 几个字时，不用从头敲一遍；副本是全新 id，标题按复制分支同一条
+    /// 线加“副本”、重名再加数字，正文原样带过去，插在原模板后面。
+    static func duplicated(_ template: PromptTemplate,
+                           in templates: [PromptTemplate]) -> [PromptTemplate] {
+        let copy = PromptTemplate(
+            title: RoleNaming.copyName(for: template.title,
+                                       existing: templates.map(\.title)),
+            body: template.body)
+        guard let index = templates.firstIndex(where: { $0.id == template.id }) else {
+            return templates + [copy]
+        }
+        var next = templates
+        next.insert(copy, at: index + 1)
+        return next
+    }
 }
