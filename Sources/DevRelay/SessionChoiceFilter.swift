@@ -14,6 +14,21 @@ enum SessionChoiceFilter {
         }
     }
 
+    /// 按时间范围筛（Slack / GitHub 搜索时间筛选的思路，和全局
+    /// 搜索、收藏一览、附件一览、交接面板同一条线）：会话攒了
+    /// 几个月，只想绑这周动过的那个时按今天 / 最近 7 天 /
+    /// 最近 30 天收窄，按最后活动时间算，口径和全局搜索一致；
+    /// 拿不到时间的会话限了范围就筛掉（证明不了在范围内），
+    /// 全部时间原样全留。纯函数，方便测试。
+    static func filter(_ sessions: [SessionChoice], range: GlobalSearch.TimeRange,
+                       now: Date = Date()) -> [SessionChoice] {
+        guard range != .all else { return sessions }
+        return sessions.filter { session in
+            guard let lastActive = session.lastActive else { return false }
+            return range.contains(lastActive, now: now)
+        }
+    }
+
     /// 按最后活动时间排（VS Code 最近打开的思路）：最近动过的会话在上面，
     /// 标题相似的会话好几个时不用先翻旧的；拿不到时间的沉底，原有顺序不变。
     static func sortedByRecency(_ sessions: [SessionChoice]) -> [SessionChoice] {
