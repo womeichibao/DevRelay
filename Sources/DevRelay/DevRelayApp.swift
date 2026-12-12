@@ -1230,6 +1230,26 @@ struct DevRelayApp: App {
                 Button("上一个测试分支") { store.jumpToPreviousTesterRole() }
                     .keyboardShortcut("z", modifiers: [.command, .control, .option, .shift])
                     .disabled(store.previousTesterRoleTarget == nil)
+                // 下一个主业务分支（Linear 按角色巡视的思路，主业务是各项目的派单中枢）：⌃⌥⌘; 挨个落过去巡视；没有别的主业务分支时禁用。
+                Button("下一个主业务分支") { store.jumpToNextBusinessRole() }
+                    .keyboardShortcut(";", modifiers: [.command, .control, .option])
+                    .disabled(store.nextBusinessRoleTarget == nil)
+                // 上一个主业务分支（Linear 按角色巡视的思路）：⌃⌥⌘⇧; 挨个落过去巡视；没有别的主业务分支时禁用。
+                Button("上一个主业务分支") { store.jumpToPreviousBusinessRole() }
+                    .keyboardShortcut(";", modifiers: [.command, .control, .option, .shift])
+                    .disabled(store.previousBusinessRoleTarget == nil)
+                // 下一个改 Bug 分支（Linear 按角色巡视的思路，改 Bug 是五种角色里最后一个没巡视入口的）：⌃⌥⌘, 挨个落过去巡视；没有别的改 Bug 分支时禁用。
+                Button("下一个改 Bug 分支") { store.jumpToNextFixerRole() }
+                    .keyboardShortcut(",", modifiers: [.command, .control, .option])
+                    .disabled(store.nextFixerRoleTarget == nil)
+                // 上一个改 Bug 分支（Linear 按角色巡视的思路）：⌃⌥⌘⇧, 挨个落过去巡视；没有别的改 Bug 分支时禁用。
+                Button("上一个改 Bug 分支") { store.jumpToPreviousFixerRole() }
+                    .keyboardShortcut(",", modifiers: [.command, .control, .option, .shift])
+                    .disabled(store.previousFixerRoleTarget == nil)
+                // 下一个 Claude 分支（Slack 按来源巡视的思路，用 Claude 的分支散在几个项目里时挨个落过去确认会话与模型）：⌃⌥⌘. 挨个落过去巡视；没有别的 Claude 分支时禁用。
+                Button("下一个 Claude 分支") { store.jumpToNextClaudeRole() }
+                    .keyboardShortcut(".", modifiers: [.command, .control, .option])
+                    .disabled(store.nextClaudeRoleTarget == nil)
                 Divider()
                 // 后退 / 前进到看过的分支（浏览器 / VS Code 的思路）：
                 // 在几个项目、几个分支之间来回跳着看时 ⌘[ 直接退回

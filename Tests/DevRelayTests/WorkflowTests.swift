@@ -327,6 +327,11 @@ struct WorkflowTests {
         try tests.exportDiagnosticsShortcut()
         try tests.copyRolePromptShortcut()
         try tests.jumpPendingRoleShortcut()
+        try tests.jumpNextBusinessRoleShortcut()
+        try tests.jumpPreviousBusinessRoleShortcut()
+        try tests.jumpNextFixerRoleShortcut()
+        try tests.jumpPreviousFixerRoleShortcut()
+        try tests.jumpNextClaudeRoleShortcut()
         try await tests.jumpAwaitingRoleShortcut()
         try await tests.exportAllStarredShortcut()
         try tests.exportAllPendingShortcut()
@@ -568,7 +573,7 @@ struct WorkflowTests {
         try tests.sidebarWidthClampsAndPersists()
         try tests.handoffPaneWidthClampsAndPersists()
         try tests.claudeSessionsCarryLastActive()
-        print("工作流、模型、项目设置、附件与 Markdown 2765 项检查通过。")
+        print("工作流、模型、项目设置、附件与 Markdown 2823 项检查通过。")
     }
 
     func routesApprovedTaskAndResult() async throws {
@@ -9431,6 +9436,169 @@ struct WorkflowTests {
         try check(store.selectedRoleID == testerB.id)
         try check(KeyboardShortcuts.all.contains { $0.id == "prev-tester-role" && $0.keys == "⌃⌥⌘⇧Z" })
         try check(KeyboardShortcuts.filter(query: "上一个测试").contains { $0.id == "prev-tester-role" })
+    }
+
+    func jumpNextBusinessRoleShortcut() throws {
+        // ⌃⌥⌘; 跳下一个主业务分支：没建项目时没有落点、菜单项禁用；
+        // 两个项目各有一支主业务时，从乙的主业务下一个绕回甲的主业务，
+        // 再下一个回到乙的主业务。快捷键已登记，敲“下一个主业务”能查到。
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let other = directory.appending(path: "other")
+        try FileManager.default.createDirectory(at: other, withIntermediateDirectories: true)
+        let store = RelayStore(dataURL: directory.appending(path: "local.json")) { _, _, _, _, _ in
+            AgentReply(text: "好的。")
+        }
+        try check(store.nextBusinessRoleTarget == nil)
+        try check(!store.jumpToNextBusinessRole())
+        store.addProject(name: "甲", directory: directory.path)
+        let projectA = try require(store.project)
+        let businessA = try require(projectA.business)
+        store.addProject(name: "乙", directory: other.path)
+        let projectB = try require(store.project)
+        let businessB = try require(projectB.business)
+        try check(store.selectedRoleID == businessB.id)
+        try check(store.jumpToNextBusinessRole())
+        try check(store.selectedProjectID == projectA.id)
+        try check(store.selectedRoleID == businessA.id)
+        try check(store.jumpToNextBusinessRole())
+        try check(store.selectedProjectID == projectB.id)
+        try check(store.selectedRoleID == businessB.id)
+        try check(KeyboardShortcuts.all.contains { $0.id == "next-business-role" && $0.keys == "⌃⌥⌘;" })
+        try check(KeyboardShortcuts.filter(query: "下一个主业务").contains { $0.id == "next-business-role" })
+    }
+
+    func jumpPreviousBusinessRoleShortcut() throws {
+        // ⌃⌥⌘⇧; 跳上一个主业务分支：没建项目时没有落点、菜单项禁用；
+        // 两个项目各有一支主业务时，从乙的主业务上一个退回甲的主业务，
+        // 再上一个绕回乙的主业务。快捷键已登记，敲“上一个主业务”能查到。
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let other = directory.appending(path: "other")
+        try FileManager.default.createDirectory(at: other, withIntermediateDirectories: true)
+        let store = RelayStore(dataURL: directory.appending(path: "local.json")) { _, _, _, _, _ in
+            AgentReply(text: "好的。")
+        }
+        try check(store.previousBusinessRoleTarget == nil)
+        try check(!store.jumpToPreviousBusinessRole())
+        store.addProject(name: "甲", directory: directory.path)
+        let projectA = try require(store.project)
+        let businessA = try require(projectA.business)
+        store.addProject(name: "乙", directory: other.path)
+        let projectB = try require(store.project)
+        let businessB = try require(projectB.business)
+        try check(store.selectedRoleID == businessB.id)
+        try check(store.jumpToPreviousBusinessRole())
+        try check(store.selectedProjectID == projectA.id)
+        try check(store.selectedRoleID == businessA.id)
+        try check(store.jumpToPreviousBusinessRole())
+        try check(store.selectedProjectID == projectB.id)
+        try check(store.selectedRoleID == businessB.id)
+        try check(KeyboardShortcuts.all.contains { $0.id == "prev-business-role" && $0.keys == "⌃⌥⌘⇧;" })
+        try check(KeyboardShortcuts.filter(query: "上一个主业务").contains { $0.id == "prev-business-role" })
+    }
+
+    func jumpNextFixerRoleShortcut() throws {
+        // ⌃⌥⌘, 跳下一个改 Bug 分支：没有改 Bug 分支时没有落点、菜单项禁用；
+        // 两个项目各有一支改 Bug 时，从乙的主业务下一个先到乙的改 Bug，
+        // 再下一个绕回甲的改 Bug。快捷键已登记，敲“下一个改 Bug”能查到。
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let other = directory.appending(path: "other")
+        try FileManager.default.createDirectory(at: other, withIntermediateDirectories: true)
+        let store = RelayStore(dataURL: directory.appending(path: "local.json")) { _, _, _, _, _ in
+            AgentReply(text: "好的。")
+        }
+        try check(store.nextFixerRoleTarget == nil)
+        try check(!store.jumpToNextFixerRole())
+        store.addProject(name: "甲", directory: directory.path)
+        let projectA = try require(store.project)
+        store.addRole(kind: .fixer, name: "甲改 Bug")
+        let fixerA = try require(store.role)
+        try check(fixerA.kind == .fixer)
+        store.addProject(name: "乙", directory: other.path)
+        let projectB = try require(store.project)
+        let businessB = try require(projectB.business)
+        store.addRole(kind: .fixer, name: "乙改 Bug")
+        let fixerB = try require(store.role)
+        store.selectRole(businessB.id)
+        try check(store.selectedRoleID == businessB.id)
+        try check(store.jumpToNextFixerRole())
+        try check(store.selectedProjectID == projectB.id)
+        try check(store.selectedRoleID == fixerB.id)
+        try check(store.jumpToNextFixerRole())
+        try check(store.selectedProjectID == projectA.id)
+        try check(store.selectedRoleID == fixerA.id)
+        try check(KeyboardShortcuts.all.contains { $0.id == "next-fixer-role" && $0.keys == "⌃⌥⌘," })
+        try check(KeyboardShortcuts.filter(query: "下一个改 Bug").contains { $0.id == "next-fixer-role" })
+    }
+
+    func jumpPreviousFixerRoleShortcut() throws {
+        // ⌃⌥⌘⇧, 跳上一个改 Bug 分支：没有改 Bug 分支时没有落点、菜单项禁用；
+        // 两个项目各有一支改 Bug 时，从乙的改 Bug 上一个退回甲的改 Bug，
+        // 再上一个绕回乙的改 Bug。快捷键已登记，敲“上一个改 Bug”能查到。
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let other = directory.appending(path: "other")
+        try FileManager.default.createDirectory(at: other, withIntermediateDirectories: true)
+        let store = RelayStore(dataURL: directory.appending(path: "local.json")) { _, _, _, _, _ in
+            AgentReply(text: "好的。")
+        }
+        try check(store.previousFixerRoleTarget == nil)
+        try check(!store.jumpToPreviousFixerRole())
+        store.addProject(name: "甲", directory: directory.path)
+        let projectA = try require(store.project)
+        store.addRole(kind: .fixer, name: "甲改 Bug")
+        let fixerA = try require(store.role)
+        store.addProject(name: "乙", directory: other.path)
+        let projectB = try require(store.project)
+        store.addRole(kind: .fixer, name: "乙改 Bug")
+        let fixerB = try require(store.role)
+        try check(store.selectedRoleID == fixerB.id)
+        try check(store.jumpToPreviousFixerRole())
+        try check(store.selectedProjectID == projectA.id)
+        try check(store.selectedRoleID == fixerA.id)
+        try check(store.jumpToPreviousFixerRole())
+        try check(store.selectedProjectID == projectB.id)
+        try check(store.selectedRoleID == fixerB.id)
+        try check(KeyboardShortcuts.all.contains { $0.id == "prev-fixer-role" && $0.keys == "⌃⌥⌘⇧," })
+        try check(KeyboardShortcuts.filter(query: "上一个改 Bug").contains { $0.id == "prev-fixer-role" })
+    }
+
+    func jumpNextClaudeRoleShortcut() throws {
+        // ⌃⌥⌘. 跳下一个 Claude 分支：没有分支用 Claude 时没有落点、菜单项禁用；
+        // 两个项目的开发都切到 Claude 时，从乙的主业务下一个先到乙的开发，
+        // 再下一个绕回甲的开发。快捷键已登记，敲“下一个 Claude”能查到。
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let other = directory.appending(path: "other")
+        try FileManager.default.createDirectory(at: other, withIntermediateDirectories: true)
+        let store = RelayStore(dataURL: directory.appending(path: "local.json")) { _, _, _, _, _ in
+            AgentReply(text: "好的。")
+        }
+        try check(store.nextClaudeRoleTarget == nil)
+        try check(!store.jumpToNextClaudeRole())
+        store.addProject(name: "甲", directory: directory.path)
+        let projectA = try require(store.project)
+        var developerA = try require(projectA.roles.first { $0.kind == .developer })
+        developerA.provider = .claude
+        try check(store.saveRole(developerA))
+        store.addProject(name: "乙", directory: other.path)
+        let projectB = try require(store.project)
+        let businessB = try require(projectB.business)
+        var developerB = try require(projectB.roles.first { $0.kind == .developer })
+        developerB.provider = .claude
+        try check(store.saveRole(developerB))
+        store.selectRole(businessB.id)
+        try check(store.selectedRoleID == businessB.id)
+        try check(store.jumpToNextClaudeRole())
+        try check(store.selectedProjectID == projectB.id)
+        try check(store.selectedRoleID == developerB.id)
+        try check(store.jumpToNextClaudeRole())
+        try check(store.selectedProjectID == projectA.id)
+        try check(store.selectedRoleID == developerA.id)
+        try check(KeyboardShortcuts.all.contains { $0.id == "next-claude-role" && $0.keys == "⌃⌥⌘." })
+        try check(KeyboardShortcuts.filter(query: "下一个 Claude").contains { $0.id == "next-claude-role" })
     }
 
     func reviewProjectNextUncheckedAcceptanceCardShortcut() throws {
