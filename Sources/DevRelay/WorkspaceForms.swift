@@ -2954,8 +2954,7 @@ struct GlobalSearchSheet: View {
     private func open(_ item: GlobalSearch.NavigationItem) {
         switch item {
         case .role(let hit):
-            store.selectProject(hit.projectID)
-            store.selectRole(hit.roleID)
+            store.select(projectID: hit.projectID, roleID: hit.roleID)
             dismiss()
         case .card(let hit):
             store.jumpToCard(hit.card.id, in: hit.projectID, to: hit.targetID)

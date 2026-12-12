@@ -86,6 +86,12 @@ final class RelayStore {
     /// 各分支最近一次普通对话的口令（不含任务卡派单和 @提及交接）：用于“重新生成”，
     /// 只记内存，不进磁盘。派单/交接轮次不记，避免重新生成时重复派单或重复建卡。
     private var lastPrompt: [UUID: String] = [:]
+    /// 分支访问历史（浏览器 / VS Code 后退前进的思路）：⌘[ 退回
+    /// 刚才看的分支、⌘] 再前进回来，只记内存。后退/前进本身不
+    /// 记新的一步，靠 suppressVisitRecording 挡住 selectRole /
+    /// selectProject 里的记录。
+    private var visitHistory = VisitHistory()
+    private var suppressVisitRecording = false
     /// ⌘K 快速切换面板是否打开：由应用菜单的快捷键和侧边栏按钮共同控制。
     var showQuickSwitcher = false
     /// 新建项目表单是否打开：由应用“文件”菜单的 ⇧⌘N 控制，工作台看到就弹表单。
@@ -150,6 +156,10 @@ final class RelayStore {
     /// “对话”菜单的 ⌘⇧X 控制，对话视图看到次数变了就走现成的
     /// 导出保存面板，不用摸到对话头的导出菜单。
     var exportConversationRequest = 0
+    /// 引用最后一条 AI 回复的请求次数（只记内存）：由应用“对话”
+    /// 菜单的 ⌘⌥⇧Q 控制，对话视图看到次数变了就把最后一条回复
+    /// 按引用块插进输入框，和点回复旁的引用按钮同一条路。
+    var quoteLastReplyRequest = 0
     /// 全局搜索跳过去的那条消息：ConversationView 看到它就滚到那条消息，
     /// 滚完自己清掉；分支切换时先选分支再设它，免得旧对话里找不到。
     var jumpToMessageID: UUID? = nil
@@ -175,11 +185,43 @@ final class RelayStore {
     /// 全局搜索跨项目跳卡也走这里：两个面板同一时间只会开一张，两个开关一起
     /// 关掉没关系，免得从搜索面板跳过来时总览开关还留着。
     func jumpToCard(_ cardID: UUID, in projectID: UUID, to roleID: UUID) {
-        selectProject(projectID)
-        selectRole(roleID)
+        select(projectID: projectID, roleID: roleID)
         pendingCardJump = cardID
         showPendingOverview = false
         showGlobalSearch = false
+    }
+
+    /// 全部项目里等着审的待确认卡总数：「前往」菜单里写出来，
+    /// 一眼知道还积了几张，不用先打开待处理总览数。
+    var pendingCardTotal: Int {
+        data.projects.reduce(0) { $0 + $1.cards.count { $0.status == .pending } }
+    }
+
+    /// 下一张要审的待确认卡（Linear 审队列的思路）：全部项目里
+    /// 最老的一张先审，积压最久的最容易超期被漏掉，和待处理
+    /// 总览最老优先同一口径；没有待确认卡时为 nil，菜单项禁用。
+    var nextPendingCardTarget: (projectID: UUID, roleID: UUID, cardID: UUID)? {
+        var best: (projectID: UUID, roleID: UUID, cardID: UUID, created: Date)?
+        for project in data.projects {
+            for card in project.cards where card.status == .pending {
+                if best == nil || card.created < best!.created {
+                    best = (project.id, card.target, card.id, card.created)
+                }
+            }
+        }
+        guard let best else { return nil }
+        return (best.projectID, best.roleID, best.cardID)
+    }
+
+    /// 审下一张待确认卡（⌘⇧P）：切到它所在的项目和接收分支，
+    /// 记下要打开的卡，工作台看到 pendingCardJump 就弹详情；
+    /// 审完关掉再按一次，接着审下一张最老的，不用先开总览再点。
+    @discardableResult
+    func reviewNextPendingCard() -> Bool {
+        guard let target = nextPendingCardTarget else { return false }
+        select(projectID: target.projectID, roleID: target.roleID)
+        pendingCardJump = target.cardID
+        return true
     }
 
     /// 轮次代次：每次 startTurn 和轮次结束时各加一；流式进度只接受当前代次的更新，
@@ -221,6 +263,8 @@ final class RelayStore {
             // 重启后回到上次看的分支：上次看的分支被删了就回主业务。
             selectedRoleID = project?.lastRole.flatMap { project?.role($0) }?.id
                 ?? project?.business?.id
+            // 访问历史从重启后落的这个分支算起：切走之后 ⌘[ 能退回来。
+            recordVisit()
         } catch {
             storageBlocked = true
             let backupExists = FileManager.default.fileExists(atPath: url.appendingPathExtension("bak").path)
@@ -347,6 +391,7 @@ final class RelayStore {
                 next.projects[projectIndex].roles[roleIndex].messages.count
         }
         apply(next)
+        recordVisit()
     }
 
     /// 上一个/下一个项目的下标（Xcode 切换标签页的思路）：项目按列表顺序
@@ -422,6 +467,57 @@ final class RelayStore {
             current.lastRole = id
             current.roles.replaceByID(next)
         }
+        recordVisit()
+    }
+
+    /// 跨项目切到某个分支：先切项目、再切分支，访问历史只记
+    /// 最后落的这个分支，不把切项目时顺带落的那个分支也记一格，
+    /// 免得 ⌘[ 退到一个只是路过的分支上。
+    func select(projectID: UUID, roleID: UUID) {
+        let wasSuppressed = suppressVisitRecording
+        suppressVisitRecording = true
+        selectProject(projectID)
+        suppressVisitRecording = wasSuppressed
+        selectRole(roleID)
+    }
+
+    /// 记一次访问：后退/前进本身不记（suppressVisitRecording
+    /// 挡着），没选中项目或分支时也不记。
+    private func recordVisit() {
+        guard !suppressVisitRecording,
+              let projectID = selectedProjectID, let roleID = selectedRoleID else { return }
+        visitHistory.record(VisitEntry(projectID: projectID, roleID: roleID))
+    }
+
+    /// 访问历史里这一格还在不在：项目或分支删了就跳不过去。
+    private func visitIsValid(_ entry: VisitEntry) -> Bool {
+        data.projects.first { $0.id == entry.projectID }?.role(entry.roleID) != nil
+    }
+
+    /// 能不能后退到上一个看过的分支：「前往」菜单的禁用状态
+    /// 看它，没有可退的时菜单项是灰的。
+    var canGoBack: Bool { visitHistory.canGoBack(valid: visitIsValid) }
+
+    /// 能不能前进到后退前看的分支：同后退。
+    var canGoForward: Bool { visitHistory.canGoForward(valid: visitIsValid) }
+
+    /// 后退到上一个看过的分支（浏览器 / VS Code 后退的思路）：
+    /// 在几个分支之间来回跳着看时 ⌘[ 直接退回去，不用重新翻
+    /// 侧边栏；跨项目同样先切项目、再切分支，未读分隔线照常画。
+    func goBack() {
+        guard let entry = visitHistory.goBack(valid: visitIsValid) else { return }
+        suppressVisitRecording = true
+        select(projectID: entry.projectID, roleID: entry.roleID)
+        suppressVisitRecording = false
+    }
+
+    /// 前进到后退前看的分支（浏览器 / VS Code 前进的思路）：
+    /// ⌘] 再跳回来，后退之后去新分支则前进作废。
+    func goForward() {
+        guard let entry = visitHistory.goForward(valid: visitIsValid) else { return }
+        suppressVisitRecording = true
+        select(projectID: entry.projectID, roleID: entry.roleID)
+        suppressVisitRecording = false
     }
 
     /// 点开分支前记下未读位置：第一条未读的 id 交给对话视图（已有的
@@ -585,8 +681,7 @@ final class RelayStore {
 
     /// 全局搜索跨项目跳到某条消息：先切项目、再切分支，再把消息 id 交给对话视图去滚。
     func jumpToMessage(_ messageID: UUID, in roleID: UUID, to projectID: UUID) {
-        selectProject(projectID)
-        selectRole(roleID)
+        select(projectID: projectID, roleID: roleID)
         jumpToMessageID = messageID
     }
 
@@ -603,10 +698,7 @@ final class RelayStore {
     /// 和全局搜索跨项目跳消息同一条路；点开分支时未读分隔线照常画。
     func jumpToNextUnread() {
         guard let target = nextUnreadTarget else { return }
-        if target.projectID != selectedProjectID {
-            selectProject(target.projectID)
-        }
-        selectRole(target.roleID)
+        select(projectID: target.projectID, roleID: target.roleID)
     }
 
     /// 上一个有未读的分支（Slack 上一个未读频道的思路）：「前往」
@@ -621,10 +713,7 @@ final class RelayStore {
     /// 退回去，不用绕一整圈；跨项目同样先切项目、再切分支。
     func jumpToPreviousUnread() {
         guard let target = previousUnreadTarget else { return }
-        if target.projectID != selectedProjectID {
-            selectProject(target.projectID)
-        }
-        selectRole(target.roleID)
+        select(projectID: target.projectID, roleID: target.roleID)
     }
 
     /// 正在看的分支新消息算已读：轮次里追加消息时，如果该分支正被看着，
@@ -650,6 +739,7 @@ final class RelayStore {
         guard apply(next) else { return }
         selectedProjectID = project.id
         selectedRoleID = project.business?.id
+        recordVisit()
     }
 
     func saveProject(_ id: UUID, name: String, directory: String, note: String = "") -> Bool {
@@ -1410,8 +1500,35 @@ final class RelayStore {
     /// 不算回复，空回复跳过，中止留下的半截也算最后一条。
     /// 还没有回复时为 nil，「对话」菜单项跟着禁用。
     var lastAssistantReplyText: String? {
+        lastAssistantReply?.text
+    }
+
+    /// 当前分支最后一条 AI 回复：复制、收藏、引用最后一条都
+    /// 从这里取，口径一致（交接消息不算、空回复跳过）。
+    var lastAssistantReply: RelayMessage? {
         role?.messages.last {
             !$0.isUser && $0.handoffCardIDs == nil && !$0.text.trimmed.isEmpty
+        }
+    }
+
+    /// 收藏 / 取消收藏最后一条 AI 回复（Slack 星标消息的键盘
+    /// 入口）：方案答完想星标留着时 ⌘⌥⇧S 直接切换，不用滚到
+    /// 那条回复上找星标按钮；还没有回复时什么都不做。
+    @discardableResult
+    func toggleStarLastReply() -> Bool {
+        guard let roleID = selectedRoleID, let reply = lastAssistantReply else { return false }
+        toggleStarred(messageID: reply.id, for: roleID)
+        return true
+    }
+
+    /// 当前分支最后一条自己发的口令原文（Telegram 复制自己消息
+    /// 的键盘入口）：刚下的口令想原样贴到别的分支或文档里时，
+    /// ⌘⌥⇧C 直接进剪贴板，不用滚上去找那条消息右键复制；
+    /// 交接消息不算口令，空口令跳过。还没发过时为 nil，
+    /// 「对话」菜单项跟着禁用。
+    var lastOwnPromptText: String? {
+        role?.messages.last {
+            $0.isUser && $0.handoffCardIDs == nil && !$0.text.trimmed.isEmpty
         }?.text
     }
 
