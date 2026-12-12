@@ -2145,6 +2145,16 @@ private struct ConversationView: View {
             }
         case .clearDraftAttachments:
             if !sendingAttachments { store.clearAttachments(for: role.id) }
+        case .clearDraft:
+            if !sendingAttachments {
+                // 清空草稿文本：引用条和已发口令回忆下标
+                // 一起清掉，免得引用 id 还跟着下一句走；
+                // 焦点交回输入框接着敲。草稿附件不动。
+                prompt = ""
+                quotedMessageID = nil
+                historyIndex = nil
+                focusRequest += 1
+            }
         case .refreshSession:
             if !refreshing, !store.isRunning(role.id) { historyReload += 1 }
         case nil:
