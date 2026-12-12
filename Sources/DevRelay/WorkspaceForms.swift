@@ -2667,58 +2667,14 @@ struct GlobalSearchSheet: View {
 
     var body: some View {
         DialogFrame(title: "全局搜索", symbol: "magnifyingglass", width: 560) {
-            searchContent
-            .padding(24)
-            .onChange(of: query) { _, _ in selectedIndex = 0 }
-            // 筛选一变就存盘：关掉面板再打开还是这个口径；选中下标同时
-            // 回到第一行，旧下标别指到不存在的行。
-            .onChange(of: sort) { _, _ in selectedIndex = 0; savePreferences() }
-            .onChange(of: kind) { _, _ in selectedIndex = 0; savePreferences() }
-            .onChange(of: timeRange) { _, _ in selectedIndex = 0; savePreferences() }
-            .onChange(of: options) { _, _ in selectedIndex = 0; savePreferences() }
-            .onChange(of: currentProjectOnly) { _, _ in selectedIndex = 0; savePreferences() }
-            .onChange(of: speaker) { _, _ in selectedIndex = 0; savePreferences() }
+            searchPanel
             .onChange(of: starredOnly) { _, _ in selectedIndex = 0; savePreferences() }
             .onChange(of: attachmentsOnly) { _, _ in selectedIndex = 0; savePreferences() }
             .onChange(of: filterModel) { _, _ in selectedIndex = 0 }
             .onChange(of: cardNotedOnly) { _, _ in selectedIndex = 0 }
             .onChange(of: cardAttachmentsOnly) { _, _ in selectedIndex = 0 }
             .onChange(of: attachmentKind) { _, _ in selectedIndex = 0 }
-            // 键盘导航（⌘K 快速切换同款）：搜索框获焦时上下键在结果之间
-            // 移动，回车打开当前行；没结果时不拦截，免得挡住别的按键。
-            // 还没敲字、列着最近搜索时同一套键在最近搜索之间移动，
-            // 回车把选中的词填进搜索框。
-            .onKeyPress(phases: .down) { press in
-                if navigationItems.isEmpty {
-                    guard isRecentsMode else { return .ignored }
-                    switch press.key {
-                    case .downArrow:
-                        selectedIndex = ConversationSearch.nextIndex(current: safeRecentIndex, count: recents.count)
-                        return .handled
-                    case .upArrow:
-                        selectedIndex = ConversationSearch.previousIndex(current: safeRecentIndex, count: recents.count)
-                        return .handled
-                    case .return:
-                        query = recents[safeRecentIndex]
-                        return .handled
-                    default:
-                        return .ignored
-                    }
-                }
-                switch press.key {
-                case .downArrow:
-                    selectedIndex = ConversationSearch.nextIndex(current: safeSelectedIndex, count: navigationItems.count)
-                    return .handled
-                case .upArrow:
-                    selectedIndex = ConversationSearch.previousIndex(current: safeSelectedIndex, count: navigationItems.count)
-                    return .handled
-                case .return:
-                    open(navigationItems[safeSelectedIndex])
-                    return .handled
-                default:
-                    return .ignored
-                }
-            }
+            .onKeyPress(phases: .down) { press in handleSearchKeyPress(press) }
         } actions: {
             // 复制结果（和导出同一份 Markdown）：搜到的相关消息、
             // 卡片整份贴进复盘只要剪贴板，不用先存文件再打开抄；
@@ -2744,6 +2700,58 @@ struct GlobalSearchSheet: View {
                 .relayAction(prominent: true)
                 .keyboardShortcut(.cancelAction)
         }
+    }
+
+    /// 全局搜索面板前半段修饰链：和 body 里的后半段分开写，
+    /// 一整条链太长编译器类型检查会超时（第六十八轮 CI 红过）。
+    private var searchPanel: some View {
+        searchContent
+            .padding(24)
+            .onChange(of: query) { _, _ in selectedIndex = 0 }
+            // 筛选一变就存盘：关掉面板再打开还是这个口径；选中下标同时
+            // 回到第一行，旧下标别指到不存在的行。
+            .onChange(of: sort) { _, _ in selectedIndex = 0; savePreferences() }
+            .onChange(of: kind) { _, _ in selectedIndex = 0; savePreferences() }
+            .onChange(of: timeRange) { _, _ in selectedIndex = 0; savePreferences() }
+            .onChange(of: options) { _, _ in selectedIndex = 0; savePreferences() }
+            .onChange(of: currentProjectOnly) { _, _ in selectedIndex = 0; savePreferences() }
+            .onChange(of: speaker) { _, _ in selectedIndex = 0; savePreferences() }
+    }
+
+    /// 键盘导航（⌘K 快速切换同款）：搜索框获焦时上下键在结果之间
+    /// 移动，回车打开当前行；没结果时不拦截，免得挡住别的按键。
+    /// 还没敲字、列着最近搜索时同一套键在最近搜索之间移动，
+    /// 回车把选中的词填进搜索框。
+    private func handleSearchKeyPress(_ press: KeyPress) -> KeyPress.Result {
+            if navigationItems.isEmpty {
+                guard isRecentsMode else { return .ignored }
+                switch press.key {
+                case .downArrow:
+                    selectedIndex = ConversationSearch.nextIndex(current: safeRecentIndex, count: recents.count)
+                    return .handled
+                case .upArrow:
+                    selectedIndex = ConversationSearch.previousIndex(current: safeRecentIndex, count: recents.count)
+                    return .handled
+                case .return:
+                    query = recents[safeRecentIndex]
+                    return .handled
+                default:
+                    return .ignored
+                }
+            }
+            switch press.key {
+            case .downArrow:
+                selectedIndex = ConversationSearch.nextIndex(current: safeSelectedIndex, count: navigationItems.count)
+                return .handled
+            case .upArrow:
+                selectedIndex = ConversationSearch.previousIndex(current: safeSelectedIndex, count: navigationItems.count)
+                return .handled
+            case .return:
+                open(navigationItems[safeSelectedIndex])
+                return .handled
+            default:
+                return .ignored
+            }
     }
 
     /// 全局搜索面板主体：从 body 里抽出来单独成一个表达式，
