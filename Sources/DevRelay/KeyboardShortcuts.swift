@@ -157,6 +157,12 @@ enum KeyboardShortcuts {
         KeyboardShortcutItem(id: "copy-handoff-records", keys: "⌘⌥⇧[", action: "复制当前项目交接记录"),
         KeyboardShortcutItem(id: "copy-diagnostics", keys: "⌘⌥⇧\\", action: "复制全部诊断日志"),
         KeyboardShortcutItem(id: "copy-role-prompt", keys: "⌘⌥⇧`", action: "复制当前分支角色提示词"),
+        KeyboardShortcutItem(id: "next-pending-role", keys: "⌘⌥⇧→", action: "跳到下一个有待确认卡的分支"),
+        KeyboardShortcutItem(id: "prev-pending-role", keys: "⌘⌥⇧←", action: "跳到上一个有待确认卡的分支"),
+        KeyboardShortcutItem(id: "export-all-starred", keys: "⌘⇧`", action: "导出全部收藏为 Markdown 文件"),
+        KeyboardShortcutItem(id: "export-all-pending", keys: "⌘⌥⇧0", action: "导出全部项目待确认清单为 Markdown 文件"),
+        KeyboardShortcutItem(id: "copy-all-templates", keys: "⌘⌥⇧.", action: "复制全部口令模板清单"),
+        KeyboardShortcutItem(id: "copy-shortcuts", keys: "⌘⌥⇧/", action: "复制快捷键一览"),
     ]
 
     /// 按按键或动作筛（Raycast 命令面板的搜索思路）：快捷键攒到二十多条，

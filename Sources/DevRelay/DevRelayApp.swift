@@ -186,6 +186,17 @@ struct DevRelayApp: App {
                 }
                 .keyboardShortcut("'", modifiers: [.command, .option, .shift])
                 .disabled(store.allPendingMarkdown == nil)
+                // 导出全部项目待确认清单为 Markdown 文件
+                // （GitHub 清单导出归档的键盘思路）：积压清
+                // 单要存档或发给别人时 ⌘⌥⇧0 直接弹保存面
+                // 板整份导走，不用先开待处理总览再点导出；
+                // 菜单里写清几张，没有待确认卡时禁用。
+                // ⌘⌥⇧' 是复制清单，⌘⌥⇧0 是导出成文件。
+                Button(store.pendingCardTotal > 0
+                       ? "导出全部项目待确认清单为 Markdown 文件（\(store.pendingCardTotal) 张）…"
+                       : "导出全部项目待确认清单为 Markdown 文件…") { exportAllPending() }
+                .keyboardShortcut("0", modifiers: [.command, .option, .shift])
+                .disabled(store.allPendingMarkdown == nil)
                 // 复制全部收藏清单（Slack Saved Items 导出
                 // 的键盘思路）：星标攒的是要点，整份贴进复
                 // 盘时 ⌘⇧; 直接进剪贴板，不用先开收藏一览
@@ -199,6 +210,17 @@ struct DevRelayApp: App {
                     }
                 }
                 .keyboardShortcut(";", modifiers: [.command, .shift])
+                .disabled(store.allStarredMarkdown == nil)
+                // 导出全部收藏为 Markdown 文件（Slack Saved
+                // Items 导出的键盘思路）：星标要点要存档或
+                // 发给别人时 ⌘⇧` 直接弹保存面板整份导走，
+                // 不用先开收藏一览再点导出；菜单里写清几
+                // 条，没有收藏时禁用。⌘⇧; 是复制清单，⌘⇧`
+                // 是导出成文件。
+                Button(store.starredTotalCount > 0
+                       ? "导出全部收藏为 Markdown 文件（\(store.starredTotalCount) 条）…"
+                       : "导出全部收藏为 Markdown 文件…") { exportAllStarred() }
+                .keyboardShortcut("`", modifiers: [.command, .shift])
                 .disabled(store.allStarredMarkdown == nil)
                 // 删除当前项目（Linear 删除项目的键盘入口）：
                 // 项目做完了 ⌘⌥⌫ 直接弹确认框写清分支、消息、
@@ -300,6 +322,21 @@ struct DevRelayApp: App {
                 Button("上一个有草稿的分支") { store.jumpToPreviousDraft() }
                     .keyboardShortcut(",", modifiers: [.command, .shift])
                     .disabled(store.previousDraftTarget == nil)
+                // 下一个有待确认卡的分支（Linear 审队列按分
+                // 支走的思路）：待确认卡散在几个项目时，先落
+                // 到有卡等着审的分支上看上下文，再决定审哪
+                // 张，不用在待处理总览里翻；没有别的分支有
+                // 卡时禁用。⌘⌥→ 是下一个项目，多按一个 ⇧
+                // 是下一个有待确认卡的分支。
+                Button("下一个有待确认卡的分支") { store.jumpToNextPendingRole() }
+                    .keyboardShortcut(.rightArrow, modifiers: [.command, .option, .shift])
+                    .disabled(store.nextPendingRoleTarget == nil)
+                // 上一个有待确认卡的分支：⌘⌥⇧→ 跳过头了
+                // ⌘⌥⇧← 直接退回去，不用绕一整圈；没有别的
+                // 分支有卡时同样禁用。
+                Button("上一个有待确认卡的分支") { store.jumpToPreviousPendingRole() }
+                    .keyboardShortcut(.leftArrow, modifiers: [.command, .option, .shift])
+                    .disabled(store.previousPendingRoleTarget == nil)
                 Divider()
                 // 后退 / 前进到看过的分支（浏览器 / VS Code 的思路）：
                 // 在几个项目、几个分支之间来回跳着看时 ⌘[ 直接退回
@@ -574,6 +611,21 @@ struct DevRelayApp: App {
                 Button("管理口令模板…") { store.showTemplates = true }
                     .keyboardShortcut("l", modifiers: [.command, .shift])
                     .disabled(store.selectedRoleID == nil)
+                // 复制全部口令模板清单（Raycast Snippets
+                // 复制清单的键盘思路）：模板整份贴进文档或
+                // 发给同事看时 ⌘⌥⇧. 直接进剪贴板，不用先
+                // 开模板管理一条一条抄；菜单里写清几条，
+                // 一条模板都没有时禁用。⌘⇧L 是管理模板，
+                // ⌘⌥⇧. 是整份抄走。
+                Button(store.templateCount > 0
+                       ? "复制全部口令模板清单（\(store.templateCount) 条）"
+                       : "复制全部口令模板清单") {
+                    if let text = store.allTemplatesMarkdown {
+                        _ = copyMessageText(text)
+                    }
+                }
+                .keyboardShortcut(".", modifiers: [.command, .option, .shift])
+                .disabled(store.allTemplatesMarkdown == nil)
                 // 复制最后一条 AI 回复（ChatGPT 复制回复的键盘入口）：
                 // 方案答完想整段贴进文档时 ⌘⇧C 直接进剪贴板，不用
                 // 滚到那条回复上找悬停按钮；还没有回复时禁用。
@@ -1168,6 +1220,15 @@ struct DevRelayApp: App {
                 // ⌘⇧D：查键和查日志都是键盘流的事，不用先点开菜单。
                 Button("快捷键一览…") { store.showShortcuts = true }
                     .keyboardShortcut("/", modifiers: .command)
+                // 复制快捷键一览（Raycast 命令面板复制清单
+                // 的键盘思路）：快捷键攒了一百多条，整份贴
+                // 进笔记或发给同事时 ⌘⌥⇧/ 直接进剪贴板，
+                // 不用先开一览再点复制；菜单里写清几条。
+                // ⌘/ 是打开一览，多按 ⌥⇧ 是整份抄走。
+                Button("复制快捷键一览（\(store.shortcutCount) 条）") {
+                    _ = copyMessageText(store.shortcutsText)
+                }
+                .keyboardShortcut("/", modifiers: [.command, .option, .shift])
                 Button("诊断日志…") { store.showDiagnostics = true }
                     .keyboardShortcut("d", modifiers: [.command, .shift])
                 // 复制全部诊断日志（Xcode 控制台复制日志的
@@ -1186,6 +1247,39 @@ struct DevRelayApp: App {
                 .keyboardShortcut("\\", modifiers: [.command, .option, .shift])
                 .disabled(store.diagnosticsText == nil)
             }
+        }
+    }
+
+    /// 导出全部收藏为 Markdown 文件：和收藏一览“导出
+    /// 为 Markdown”同一份内容，只是导全部项目的，不带
+    /// 一览里的筛选；默认文件名和一览导出同一口径。
+    private func exportAllStarred() {
+        guard let text = store.allStarredMarkdown else { return }
+        exportMarkdown(text, base: "收藏一览")
+    }
+
+    /// 导出全部项目待确认清单为 Markdown 文件：和待处
+    /// 理总览“导出为 Markdown”同一份内容，只是导全部
+    /// 项目的，不带总览里的筛选。
+    private func exportAllPending() {
+        guard let text = store.allPendingMarkdown else { return }
+        exportMarkdown(text, base: "待确认清单")
+    }
+
+    /// 把一份 Markdown 文本弹保存面板写成文件：全部收
+    /// 藏、全部待确认清单这类整份导出共用，默认文件名
+    /// 带日期，和对话导出同一口径；写失败走错误提示。
+    private func exportMarkdown(_ text: String, base: String) {
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = ConversationExport.filename(
+            base: base, fileExtension: "md")
+        panel.allowedContentTypes = [UTType(filenameExtension: "md") ?? .plainText]
+        panel.canCreateDirectories = true
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            try text.write(to: url, atomically: true, encoding: .utf8)
+        } catch {
+            store.errorMessage = "导出失败：\(error.localizedDescription)"
         }
     }
 
