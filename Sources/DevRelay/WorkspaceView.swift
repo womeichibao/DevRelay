@@ -1857,6 +1857,11 @@ private struct ConversationView: View {
                     .onChange(of: store.scrollConversationBottomRequest) { _, _ in
                         proxy.scrollTo("end-of-conversation", anchor: .bottom)
                     }
+                    // ⌘⇧X 导出当前对话为 Markdown：走现成的导出保存
+                    // 面板，和对话头导出菜单同一份内容。
+                    .onChange(of: store.exportConversationRequest) { _, _ in
+                        exportConversation(format: .markdown)
+                    }
                     .onChange(of: outer.size.height) { _, height in viewportHeight = height }
                     .onPreferenceChange(ScrollEndKey.self) { maxY in
                         isNearBottom = ConversationScroll.isNearBottom(
