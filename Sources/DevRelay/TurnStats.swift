@@ -114,4 +114,21 @@ enum TurnLog {
         if cancelled > 0 { parts.append("已中止 \(cancelled)") }
         return parts.joined(separator: " · ")
     }
+
+    /// 一条最近轮次记录的单行文案（GitHub Actions 运行行复制的思路，
+    /// 和诊断日志单行复制同一条线）：分支设置里右键复制这一轮时，
+    /// 开始时刻、用时、模型、结果一行带走，失败原因跟在后面；没记
+    /// 模型或原因的旧记录不写那一段，不编造。
+    static func line(_ record: TurnRecord) -> String {
+        var parts = [RelayTime.fullString(from: record.started),
+                     "用时 \(RelayTime.durationString(seconds: Int(record.duration)))"]
+        if let model = record.model, !model.trimmed.isEmpty {
+            parts.append(model.trimmed)
+        }
+        parts.append(record.outcome.title)
+        if let error = record.error, !error.trimmed.isEmpty {
+            parts.append(error.trimmed)
+        }
+        return parts.joined(separator: " · ")
+    }
 }

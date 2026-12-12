@@ -322,6 +322,7 @@ struct WorkflowTests {
         try tests.sidebarTogglePersistsInUserDefaults()
         try tests.turnLogKeepsOnlyRecentTen()
         try tests.turnLogSummaryCountsOutcomes()
+        try tests.turnLogLineCopiesOneRecord()
         try tests.turnAttentionNudgesOnlyOnNewCompletion()
         try tests.turnNotificationFindsFinishedRoles()
         try tests.turnNotificationTargetRoundTripsThroughPendingTarget()
@@ -356,7 +357,7 @@ struct WorkflowTests {
         try tests.sidebarWidthClampsAndPersists()
         try tests.handoffPaneWidthClampsAndPersists()
         try tests.claudeSessionsCarryLastActive()
-        print("工作流、模型、项目设置、附件与 Markdown 687 项检查通过。")
+        print("工作流、模型、项目设置、附件与 Markdown 690 项检查通过。")
     }
 
     func routesApprovedTaskAndResult() async throws {
@@ -8679,6 +8680,22 @@ struct WorkflowTests {
                                        record(.failed), record(.cancelled)])
             == "最近 4 轮 · 成功 1 · 失败 2 · 已中止 1")
         try check(TurnLog.summary(of: [record(.failed)]) == "最近 1 轮 · 失败 1")
+    }
+
+    func turnLogLineCopiesOneRecord() throws {
+        // 最近轮次单行文案：开始时刻、用时、模型、结果一行带走，
+        // 失败原因跟在后面；没记模型或原因的旧记录不写那一段。
+        let started = Date(timeIntervalSince1970: 0)
+        let stamp = RelayTime.fullString(from: started)
+        let full = TurnRecord(started: started, duration: 65, outcome: .failed,
+                              error: " 模拟失败。 ", model: " gpt-5 ")
+        try check(TurnLog.line(full)
+            == "\(stamp) · 用时 1 分 05 秒 · gpt-5 · 失败 · 模拟失败。")
+        let bare = TurnRecord(started: started, duration: 3, outcome: .success)
+        try check(TurnLog.line(bare) == "\(stamp) · 用时 3 秒 · 成功")
+        let blank = TurnRecord(started: started, duration: 3, outcome: .cancelled,
+                               error: "  ", model: " ")
+        try check(TurnLog.line(blank) == "\(stamp) · 用时 3 秒 · 已中止")
     }
 
     func recentTurnsRecordSuccessAndFailure() async throws {

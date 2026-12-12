@@ -438,6 +438,14 @@ struct RoleSettingsSheet: View {
                                             .lineLimit(2)
                                     }
                                 }
+                                // 右键复制这一条（GitHub Actions 运行行复制的思路，和
+                                // 诊断日志单行复制同一条线）：这一轮什么时候跑的、
+                                // 用了多久、谁答的、成没成，贴进汇报不用逐项敲。
+                                .contextMenu {
+                                    Button("复制这一条") {
+                                        _ = copyMessageText(TurnLog.line(record))
+                                    }
+                                }
                             }
                         }
                     }
@@ -2197,6 +2205,12 @@ struct AttachmentsSheet: View {
             // 右键直接抄，不用对着名字一个字一个字敲；原文件
             // 不在了名字也照样能抄。
             Button("复制文件名") { _ = copyMessageText(entry.attachment.name) }
+            // 复制发送时刻（Slack 复制消息时间的思路，和消息行右键
+            // 同一条线）：这份附件是哪天随消息发的，右键直接抄完整
+            // 时刻进汇报；旧数据没记消息时间的就不给这一项。
+            if let created = entry.messageCreated {
+                Button("复制发送时刻") { _ = copyMessageText(RelayTime.fullString(from: created)) }
+            }
             if let messageID = BranchAttachments.messageID(of: entry, in: messages) {
                 Button("定位到消息") {
                     store.jumpToMessage(messageID, in: role.id)
@@ -3181,6 +3195,12 @@ struct GlobalSearchSheet: View {
                                             ? RelayPalette.accentWash
                                             : RelayPalette.paper.opacity(0.75),
                                             in: RoundedRectangle(cornerRadius: 10))
+                                // 右键复制搜索词（Raycast 历史记录复制的思路）：
+                                // 这个词想贴到别处搜或写进汇报时右键直接抄，
+                                // 不用先填进搜索框再全选复制。
+                                .contextMenu {
+                                    Button("复制搜索词") { _ = copyMessageText(term) }
+                                }
                             }
                             Text("↑↓ 移动 · 回车 填入 · Esc 关闭")
                                 .font(.system(size: 11))
@@ -3508,6 +3528,14 @@ struct GlobalSearchSheet: View {
                                     // 的思路，和交接面板卡片行同一条线）：
                                     // 搜到这张卡想列进汇报时右键直接抄。
                                     Button("复制标题") { _ = copyMessageText(hit.card.title) }
+                                    // 复制创建时间（Slack 复制消息时间的思路，和交接
+                                    // 面板卡片行同一条线）：搜到这张卡想写派卡时刻
+                                    // 时右键直接抄完整时刻。
+                                    Button("复制创建时间") { _ = copyMessageText(RelayTime.fullString(from: hit.card.created)) }
+                                    // 复制备注：没写备注不给这一项，和交接面板同一条线。
+                                    if !hit.card.note.trimmed.isEmpty {
+                                        Button("复制备注") { _ = copyMessageText(hit.card.note.trimmed) }
+                                    }
                                     if let project = store.data.projects.first(where: { $0.id == hit.projectID }) {
                                         Button("复制口令") {
                                             _ = copyMessageText(RelayProtocol.delivery(
@@ -3599,6 +3627,12 @@ struct GlobalSearchSheet: View {
                                     Button("复制发送时刻") {
                                         _ = copyMessageText(RelayTime.fullString(from: hit.message.created))
                                     }
+                                    // 复制模型名（VS Code 复制模型标识的思路，和对话里
+                                    // AI 回复右键同一条线）：搜到这句想写清是谁答的
+                                    // 时右键直接抄，没记模型的不给这一项。
+                                    if let model = ConversationExport.modelLabel(for: hit.message) {
+                                        Button("复制模型名") { _ = copyMessageText(model) }
+                                    }
                                     Button(hit.message.starred ? "取消收藏" : "收藏消息") {
                                         store.toggleStarred(messageID: hit.message.id,
                                                             for: hit.roleID,
@@ -3667,6 +3701,12 @@ struct GlobalSearchSheet: View {
                                     // 里要引用这个文件名时右键直接抄；原
                                     // 文件不在了名字也照样能抄。
                                     Button("复制文件名") { _ = copyMessageText(hit.attachment.name) }
+                                    // 复制发送时刻（Slack 复制消息时间的思路，和附件
+                                    // 一览同一条线）：搜到的这份附件是哪天随消息发
+                                    // 的，右键直接抄完整时刻进汇报。
+                                    Button("复制发送时刻") {
+                                        _ = copyMessageText(RelayTime.fullString(from: hit.messageCreated))
+                                    }
                                     if let url = store.attachmentURL(hit.attachment) {
                                         // 复制图片：和附件一览同款，搜到截图直接进剪贴板。
                                         if hit.attachment.isImage, let image = NSImage(contentsOf: url) {
@@ -4344,6 +4384,14 @@ struct PendingOverviewSheet: View {
                                                 // 的思路，和交接面板卡片行同一条线）：
                                                 // 总览里列这张卡时右键直接抄标题。
                                                 Button("复制标题") { _ = copyMessageText(card.title) }
+                                                // 复制创建时间（Slack 复制消息时间的思路，和交接
+                                                // 面板卡片行同一条线）：行里只显示相对时间，
+                                                // 汇报里写派卡时刻时右键直接抄完整时刻。
+                                                Button("复制创建时间") { _ = copyMessageText(RelayTime.fullString(from: card.created)) }
+                                                // 复制备注：没写备注不给这一项，和交接面板同一条线。
+                                                if !card.note.trimmed.isEmpty {
+                                                    Button("复制备注") { _ = copyMessageText(card.note.trimmed) }
+                                                }
                                                 Button("复制口令") {
                                                     _ = copyMessageText(RelayProtocol.delivery(
                                                         card, project: group.project,
@@ -5008,6 +5056,12 @@ struct StarredOverviewSheet: View {
                                                 // 直接抄完整时刻进汇报。
                                                 Button("复制发送时刻") {
                                                     _ = copyMessageText(RelayTime.fullString(from: entry.message.created))
+                                                }
+                                                // 复制模型名（VS Code 复制模型标识的思路，和对话里
+                                                // AI 回复右键同一条线）：收藏的这句是谁答的，
+                                                // 右键直接抄进汇报，没记模型的不给这一项。
+                                                if let model = ConversationExport.modelLabel(for: entry.message) {
+                                                    Button("复制模型名") { _ = copyMessageText(model) }
                                                 }
                                                 Button("复制消息") {
                                                     // 复制显示口径的正文（和全局搜索消息行同一条
