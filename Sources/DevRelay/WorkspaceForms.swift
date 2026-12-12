@@ -753,14 +753,26 @@ private struct SessionPickerSheet: View {
                                            description: Text("这里只列出当前项目工作目录下的会话。"))
                 } else {
                     HStack(spacing: 8) {
-                        TextField("按标题、目录或会话 id 搜索…", text: $searchText)
-                            .textFieldStyle(.plain)
-                            .font(.system(size: 13))
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 8)
-                            .background(RelayPalette.pane, in: Capsule())
-                            .overlay { Capsule().strokeBorder(RelayPalette.line).allowsHitTesting(false) }
-                            .onChange(of: searchText) { _, _ in selected = nil }
+                        HStack(spacing: 5) {
+                            TextField("按标题、目录或会话 id 搜索…", text: $searchText)
+                                .textFieldStyle(.plain)
+                                .font(.system(size: 13))
+                                .onChange(of: searchText) { _, _ in selected = nil }
+                            // 搜索框清空：和全局搜索、诊断日志同一条线，
+                            // 搜完想换个词不用按住删除键一个个删。
+                            if !searchText.isEmpty {
+                                Button { searchText = "" } label: {
+                                    Label("清空搜索", systemImage: "xmark.circle.fill").labelStyle(.iconOnly)
+                                }
+                                .buttonStyle(.plain)
+                                .foregroundStyle(RelayPalette.muted)
+                                .help("清空搜索")
+                            }
+                        }
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 8)
+                        .background(RelayPalette.pane, in: Capsule())
+                        .overlay { Capsule().strokeBorder(RelayPalette.line).allowsHitTesting(false) }
                         // 时间范围菜单：只看今天、最近 7 天或最近
                         // 30 天动过的会话，和搜索叠加筛；拿不到
                         // 时间的会话限了范围就不列。
@@ -790,6 +802,21 @@ private struct SessionPickerSheet: View {
                         .fixedSize()
                         .help("只看某个时间范围内动过的会话")
                         .accessibilityLabel("会话时间范围，当前\(timeRange.title)")
+                        // 一键清除筛选（Linear 清除筛选的思路，和待处理
+                        // 总览、全局搜索、⌘K 同一条线）：时间范围限着时
+                        // 点一下回全部时间，搜索词不动；选中的行一并清掉，
+                        // 免得选中的会话不在列表里按钮还亮着。
+                        if SessionChoiceFilter.hasActiveFilter(range: timeRange) {
+                            Button("清除筛选") {
+                                timeRange = .all
+                                selected = nil
+                            }
+                            .buttonStyle(.plain)
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(RelayPalette.accent)
+                            .help("清除时间范围筛选，搜索词不动")
+                            .accessibilityLabel("清除筛选")
+                        }
                     }
                     if filteredSessions.isEmpty {
                         Text(searchText.trimmed.isEmpty && timeRange != .all ? "这个时间范围内没有会话" : "没有匹配「\(searchText)」的会话")
@@ -2143,6 +2170,11 @@ struct AttachmentsSheet: View {
         // 定位到消息：附件是为哪句话发的，看一眼上下文才知道这文件是干嘛的，
         // 不用关掉一览、回对话里自己翻。
         .contextMenu {
+            // 复制文件名（Finder 复制名称的思路，和已发附件条、
+            // 全局搜索附件行同一条线）：口令里要引用这个文件名时
+            // 右键直接抄，不用对着名字一个字一个字敲；原文件
+            // 不在了名字也照样能抄。
+            Button("复制文件名") { _ = copyMessageText(entry.attachment.name) }
             if let messageID = BranchAttachments.messageID(of: entry, in: messages) {
                 Button("定位到消息") {
                     store.jumpToMessage(messageID, in: role.id)
@@ -2387,6 +2419,17 @@ struct DiagnosticsSheet: View {
                         .padding(.vertical, 5)
                         .background(RelayPalette.pane, in: Capsule())
                         Spacer()
+                        // 一键清除筛选（Linear 清除筛选的思路，和待处理
+                        // 总览、全局搜索、⌘K 同一条线）：按来源筛着时
+                        // 点一下回全部，关键字不动。
+                        if AdapterDiagnostics.hasActiveFilter(source: sourceFilter) {
+                            Button("清除筛选") { sourceFilter = nil }
+                                .buttonStyle(.plain)
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(RelayPalette.accent)
+                                .help("清除来源筛选，关键字不动")
+                                .accessibilityLabel("清除筛选")
+                        }
                         Text("\(filteredEntries.count) 条")
                             .font(.system(size: 11, weight: .medium))
                             .foregroundStyle(RelayPalette.muted)
@@ -3345,6 +3388,18 @@ struct GlobalSearchSheet: View {
                                 .buttonStyle(.plain)
                                 .id(GlobalSearch.NavigationItem.role(hit).id)
                                 .accessibilityLabel("打开\(hit.roleName)")
+                                // 右键复制分支名（Finder / VS Code 复制
+                                // 名称的思路，和侧边栏、⌘K 分支行右键
+                                // 同一条线）：搜到分支、只想抄名字去写
+                                // 文档时，不用先点开再右键侧边栏；有
+                                // 备注时连备注也能一起抄。消息、卡片、
+                                // 附件行早有右键，分支行这轮补齐。
+                                .contextMenu {
+                                    Button("复制分支名") { _ = copyMessageText(hit.roleName) }
+                                    if !hit.note.trimmed.isEmpty {
+                                        Button("复制分支备注") { _ = copyMessageText(hit.note.trimmed) }
+                                    }
+                                }
                             }
                             ForEach(cardHits) { hit in
                                 Button { open(.card(hit)) } label: {
@@ -3558,6 +3613,11 @@ struct GlobalSearchSheet: View {
                                 // 在结果上右键直接定位到磁盘上的原文件；复制文件后
                                 // 直接粘到 Finder 或别处，不用先跳过去再找。
                                 .contextMenu {
+                                    // 复制文件名（Finder 复制名称的思路，和
+                                    // 已发附件条、附件一览同一条线）：口令
+                                    // 里要引用这个文件名时右键直接抄；原
+                                    // 文件不在了名字也照样能抄。
+                                    Button("复制文件名") { _ = copyMessageText(hit.attachment.name) }
                                     if let url = store.attachmentURL(hit.attachment) {
                                         // 复制图片：和附件一览同款，搜到截图直接进剪贴板。
                                         if hit.attachment.isImage, let image = NSImage(contentsOf: url) {
