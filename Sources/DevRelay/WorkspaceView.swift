@@ -363,15 +363,19 @@ struct WorkspaceView: View {
             sheet = .models
         }
         // ⌘⌥, 当前分支设置 / ⌘⌥⇧, 当前项目设置 / ⌘⌥⇧X
-        // 导出整个项目 / ⌘⌥/ 选择会话：菜单在 App 层，表单
-        // 和保存面板在工作台层，请求次数变了就弹对应的
-        // 表单或走现成的导出，和侧边栏右键、项目菜单同一
-        // 张表、同一份内容。四项共用一个 onChange 按下标
-        // 分发，不拉长 body 修饰链。
+        // 导出整个项目 / ⌘⌥/ 选择会话 / ⌘⌥= 重置面板宽度 /
+        // ⌘⌥` 导出当前分支配置：菜单在 App 层，表单、
+        // 保存面板和面板宽度状态在工作台层，请求次数变了
+        // 就弹对应的表单、走现成的导出或把宽度设回默认，
+        // 和侧边栏右键、项目菜单同一张表、同一份内容。
+        // 六项共用一个 onChange 按下标分发，不拉长 body
+        // 修饰链。
         .onChange(of: [store.showRoleSettingsRequest,
                        store.showProjectSettingsRequest,
                        store.exportProjectRequest,
-                       store.showSessionPickerRequest]) { old, new in
+                       store.showSessionPickerRequest,
+                       store.resetPaneWidthsRequest,
+                       store.exportRoleConfigRequest]) { old, new in
             if new[0] != old[0] {
                 if let role = store.role { sheet = .settings(role) }
             } else if new[1] != old[1] {
@@ -380,6 +384,11 @@ struct WorkspaceView: View {
                 if let project = store.project { exportProject(project) }
             } else if new[3] != old[3] {
                 if let role = store.role { sheet = .sessions(role) }
+            } else if new[4] != old[4] {
+                sidebarWidth = SidebarWidth.default
+                handoffPaneWidth = HandoffPaneWidth.default
+            } else if new[5] != old[5] {
+                if let role = store.role { exportRoleConfig(role) }
             }
         }
         // 全局搜索跳到交接卡：搜索面板关掉后，再把卡片详情页弹出来；
@@ -851,6 +860,22 @@ struct WorkspaceView: View {
         guard panel.runModal() == .OK, let url = panel.url else { return }
         do {
             try payload.write(to: url, options: .atomic)
+        } catch {
+            store.errorMessage = "导出失败：\(error.localizedDescription)"
+        }
+    }
+
+    /// ⌘⌥` 导出当前分支配置：保存面板写配置文本，和分支
+    /// 设置里的“导出配置…”同一份 RoleConfigText、同一个
+    /// 默认文件名；写失败走工作台错误提示。
+    private func exportRoleConfig(_ role: RelayRole) {
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = RoleConfigText.filename(for: role)
+        panel.allowedContentTypes = [.plainText]
+        panel.canCreateDirectories = true
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            try RoleConfigText.summary(for: role).write(to: url, atomically: true, encoding: .utf8)
         } catch {
             store.errorMessage = "导出失败：\(error.localizedDescription)"
         }
