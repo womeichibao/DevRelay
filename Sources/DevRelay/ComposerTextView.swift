@@ -15,6 +15,10 @@ struct ComposerTextView: NSViewRepresentable {
     let onDragTarget: (Bool) -> Void
     /// 内容高度变化时回调：输入框随内容在 56 到 180 之间长高，父视图据此改高度。
     var onHeight: ((CGFloat) -> Void)? = nil
+    /// 回车是否发送（Slack / Telegram 的发送键设置思路）：默认回车发送；
+    /// 关掉后回车只换行，⌘+回车照样发送。提及/斜杠建议打开时回车
+    /// 先选建议，两种模式都一样。
+    var enterSends: Bool = true
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
@@ -205,7 +209,10 @@ struct ComposerTextView: NSViewRepresentable {
             if commandSelector == #selector(NSResponder.insertNewline(_:)) {
                 // 回车发送；提及建议打开时回车先选提及。Ctrl+回车和
                 // Shift+回车换行，不走这里（keyDown 里直接插换行）。
+                // 关掉回车发送时回车只换行：建议没接住就返回 false，
+                // 交给 NSTextView 自己插换行，发送走 ⌘+回车。
                 if parent.onCommand(commandSelector) { return true }
+                guard parent.enterSends else { return false }
                 parent.onSubmit()
                 return true
             }

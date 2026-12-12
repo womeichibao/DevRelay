@@ -1428,6 +1428,18 @@ struct CardReviewSheet: View {
                 .relayAction()
                 .help("打开接收分支的对话")
             }
+            // 复制为新卡（Linear 复制议题的思路）：同类任务反复派时不用让
+            // AI 重新生成，副本是新的待确认卡，跳过去改几个字就能审；
+            // 只给任务卡，回传/子需求卡绑着原任务关联，复制会串账。
+            if card.kind == .task {
+                Button("复制为新卡") {
+                    if let newID = store.duplicateCard(cardID, in: project.id) {
+                        advance?(newID)
+                    }
+                }
+                .relayAction()
+                .help("复制一张同样的待确认卡，口令、验收、备注和附件照搬")
+            }
             if card.status == .pending {
                 Button("撤销卡片", role: .destructive) { confirmation = .cancel }
                     .relayAction()
@@ -2581,6 +2593,29 @@ struct GlobalSearchSheet: View {
                                 .buttonStyle(.plain)
                                 .id(GlobalSearch.NavigationItem.card(hit).id)
                                 .accessibilityLabel("打开\(hit.card.title)")
+                                // 右键快捷处理（Linear 列表里直接处理的思路）：搜到
+                                // 待确认卡时不用点开详情就能确认或撤销，和交接
+                                // 面板、待处理总览的卡片行同一条线；按卡所在的
+                                // 项目处理，搜到别的项目的卡也生效。确认仍由
+                                // 用户亲手点，审核后才发送不变。
+                                .contextMenu {
+                                    if hit.card.status == .pending {
+                                        Button("确认发送") { store.confirmCard(hit.card.id, in: hit.projectID) }
+                                            .disabled(store.isRunning(hit.card.target))
+                                        Button("撤销") { store.cancelCard(hit.card.id, in: hit.projectID) }
+                                    } else if hit.card.status == .failed || hit.card.status == .uncertain {
+                                        Button("撤销") { store.cancelCard(hit.card.id, in: hit.projectID) }
+                                    } else if hit.card.status == .cancelled {
+                                        Button("恢复为待确认") { store.restoreCard(hit.card.id, in: hit.projectID) }
+                                    }
+                                    if let project = store.data.projects.first(where: { $0.id == hit.projectID }) {
+                                        Button("复制口令") {
+                                            _ = copyMessageText(RelayProtocol.delivery(
+                                                hit.card, project: project,
+                                                nickname: hit.targetName))
+                                        }
+                                    }
+                                }
                             }
                             ForEach(hits) { hit in
                                 Button { open(.message(hit)) } label: {
@@ -2915,10 +2950,12 @@ struct PendingOverviewSheet: View {
                                             .accessibilityLabel("打开\(card.title)")
                                             // 右键快捷处理：同交接面板的卡片行，待确认卡在总览
                                             // 里也能直接确认或撤销，不用先跳过去再点开详情。
+                                            // 按卡所在的项目处理：总览汇了全部项目，只查当前
+                                            // 项目的话别的项目的卡点了没反应。
                                             .contextMenu {
-                                                Button("确认发送") { store.confirmCard(card.id) }
+                                                Button("确认发送") { store.confirmCard(card.id, in: group.project.id) }
                                                     .disabled(store.isRunning(card.target))
-                                                Button("撤销") { store.cancelCard(card.id) }
+                                                Button("撤销") { store.cancelCard(card.id, in: group.project.id) }
                                                 Button("复制口令") {
                                                     _ = copyMessageText(RelayProtocol.delivery(
                                                         card, project: group.project,
@@ -2930,6 +2967,119 @@ struct PendingOverviewSheet: View {
                             }
                         }
                     }
+                    }
+                    .frame(maxHeight: 380)
+                }
+            }
+            .padding(24)
+        } actions: {
+            Button("关闭", role: .cancel) { dismiss() }
+                .relayAction(prominent: true)
+                .keyboardShortcut(.cancelAction)
+        }
+    }
+}
+
+/// 收藏一览（Slack Saved Items 的思路）：星标的消息散在各个项目各个
+/// 分支里，以前只能进每个分支开“只看收藏”一条条翻；一览按项目、分支
+/// 分段列出全部收藏，点一下切到那个项目、跳到那条消息。
+struct StarredOverviewSheet: View {
+    let store: RelayStore
+    @Environment(\.dismiss) private var dismiss
+
+    private var groups: [StarredOverview.Group] {
+        StarredOverview.groups(projects: store.data.projects)
+    }
+
+    var body: some View {
+        DialogFrame(title: "收藏一览", symbol: "star", width: 560) {
+            VStack(alignment: .leading, spacing: 12) {
+                Text("全部项目共 \(StarredOverview.totalStarred(in: store.data.projects)) 条收藏，点一下跳到那条消息。")
+                    .font(.system(size: 12))
+                    .foregroundStyle(RelayPalette.muted)
+                if groups.isEmpty {
+                    VStack(spacing: 7) {
+                        Image(systemName: "star")
+                            .font(.system(size: 22, weight: .light))
+                            .accessibilityHidden(true)
+                        Text("暂无收藏消息")
+                            .font(.system(size: 12, weight: .medium))
+                        Text("在对话里点消息旁的星标，留下的要点会出现在这里。")
+                            .font(.system(size: 11))
+                    }
+                    .foregroundStyle(RelayPalette.muted)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 36)
+                } else {
+                    ScrollView {
+                        LazyVStack(alignment: .leading, spacing: 16) {
+                            ForEach(groups) { group in
+                                VStack(alignment: .leading, spacing: 8) {
+                                    HStack(spacing: 6) {
+                                        Text(group.project.name)
+                                            .font(.system(size: 12, weight: .semibold))
+                                            .foregroundStyle(RelayPalette.muted)
+                                        Text("\(group.count) 条")
+                                            .font(.system(size: 11, weight: .medium))
+                                            .foregroundStyle(RelayPalette.muted)
+                                    }
+                                    .padding(.horizontal, 4)
+                                    ForEach(group.sections) { section in
+                                        Text(section.archived
+                                             ? "\(section.roleName)（已归档） · \(section.entries.count) 条"
+                                             : "\(section.roleName) · \(section.entries.count) 条")
+                                            .font(.system(size: 11, weight: .semibold))
+                                            .foregroundStyle(RelayPalette.muted)
+                                            .padding(.horizontal, 4)
+                                            .padding(.top, 2)
+                                        ForEach(section.entries) { entry in
+                                            Button {
+                                                store.jumpToMessage(entry.message.id,
+                                                                    in: entry.roleID,
+                                                                    to: entry.projectID)
+                                                dismiss()
+                                            } label: {
+                                                VStack(alignment: .leading, spacing: 3) {
+                                                    HStack(spacing: 6) {
+                                                        Image(systemName: "star.fill")
+                                                            .font(.system(size: 9, weight: .semibold))
+                                                            .foregroundStyle(RelayPalette.accent)
+                                                            .accessibilityHidden(true)
+                                                        Text(entry.message.isUser ? "我的消息" : "AI 回复")
+                                                            .font(.system(size: 11, weight: .semibold))
+                                                            .foregroundStyle(RelayPalette.accent)
+                                                        // 回答模型：和全局搜索消息行同一条线，
+                                                        // 跳过去之前先看这句是谁答的。
+                                                        if let model = ConversationExport.modelLabel(for: entry.message) {
+                                                            Text(model)
+                                                                .font(.system(size: 11))
+                                                                .foregroundStyle(RelayPalette.muted)
+                                                                .lineLimit(1)
+                                                        }
+                                                        Spacer(minLength: 4)
+                                                        Text(RelayTime.agoString(from: entry.message.created))
+                                                            .font(.system(size: 11))
+                                                            .foregroundStyle(RelayPalette.muted)
+                                                    }
+                                                    Text(GlobalSearch.snippet(for: entry.message))
+                                                        .font(.system(size: 12))
+                                                        .foregroundStyle(RelayPalette.ink)
+                                                        .lineLimit(2)
+                                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                                }
+                                                .padding(.horizontal, 12)
+                                                .padding(.vertical, 9)
+                                                .frame(maxWidth: .infinity, alignment: .leading)
+                                                .background(RelayPalette.paper.opacity(0.75),
+                                                            in: RoundedRectangle(cornerRadius: 10))
+                                            }
+                                            .buttonStyle(.plain)
+                                            .accessibilityLabel("跳到\(entry.roleName)的收藏消息")
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
                     .frame(maxHeight: 380)
                 }

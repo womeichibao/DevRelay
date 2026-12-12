@@ -38,6 +38,8 @@ struct DevRelayApp: App {
                     .keyboardShortcut("f", modifiers: [.command, .shift])
                 Button("待处理总览…") { store.showPendingOverview = true }
                     .keyboardShortcut("t", modifiers: [.command, .shift])
+                Button("收藏一览…") { store.showStarredOverview = true }
+                    .keyboardShortcut("s", modifiers: [.command, .shift])
                 Divider()
                 Button("上一个项目") { store.selectAdjacentProject(step: -1) }
                     .keyboardShortcut(.leftArrow, modifiers: [.command, .option])
@@ -70,6 +72,11 @@ struct DevRelayApp: App {
                 // 轮次完成时发系统通知（Slack / Mail 的后台通知思路）：Dock 跳一下
                 // 容易错过，横幅写着哪个分支跑完了、成功还是失败；默认开着，关掉后
                 // 连 Dock 提醒也不受影响，只是不再发横幅。
+                // 发送键偏好（Slack / Telegram 的发送键设置思路）：默认回车
+                // 发送，关掉后回车只换行、⌘+回车发送，写长口令怕误发时用。
+                Toggle("回车发送消息", isOn: Binding(
+                    get: { store.enterSends },
+                    set: { store.setEnterSends($0) }))
                 Toggle("轮次完成时发系统通知", isOn: $turnNotificationsEnabled)
                     .onChange(of: turnNotificationsEnabled) { _, value in
                         TurnNotificationPreference.save(value)

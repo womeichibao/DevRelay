@@ -23,7 +23,7 @@ swiftc -swift-version 6 -parse-as-library \
   Sources/DevRelay/ConversationStarters.swift Sources/DevRelay/RoleSearch.swift Sources/DevRelay/MessageCopy.swift Sources/DevRelay/RecentProjects.swift \
   Sources/DevRelay/MessageQueue.swift Sources/DevRelay/GlobalSearch.swift Sources/DevRelay/GlobalSearchPreferences.swift Sources/DevRelay/HandoffPanePreferences.swift Sources/DevRelay/CardLinks.swift \
   Sources/DevRelay/ModelCycle.swift Sources/DevRelay/TurnStats.swift Sources/DevRelay/ModelAvailability.swift \
-  Sources/DevRelay/PendingOverview.swift Sources/DevRelay/DataBackup.swift \
+  Sources/DevRelay/PendingOverview.swift Sources/DevRelay/StarredOverview.swift Sources/DevRelay/DataBackup.swift \
   Sources/DevRelay/UnreadJump.swift Sources/DevRelay/RoleNaming.swift \
   Sources/DevRelay/AttachmentSize.swift Sources/DevRelay/GitBranch.swift \
   Sources/DevRelay/AttachmentExport.swift Sources/DevRelay/ConversationPDF.swift Sources/DevRelay/RoleConfigText.swift \
