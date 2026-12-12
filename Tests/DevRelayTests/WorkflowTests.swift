@@ -168,6 +168,11 @@ struct WorkflowTests {
         try tests.clearDraftAttachmentsShortcut()
         try await tests.clearQueueShortcut()
         try tests.refreshSessionShortcut()
+        try tests.openProjectTerminalShortcut()
+        try tests.copyProjectNameShortcut()
+        try tests.copyGitBranchShortcut()
+        try await tests.copyProjectMarkdownShortcut()
+        try tests.cycleAppearanceShortcut()
         try tests.messageDaysJumpTargetsListDays()
         try tests.dayCollapseTogglesExceptToday()
         try tests.dayCollapseCollapseAllExcludesToday()
@@ -403,7 +408,7 @@ struct WorkflowTests {
         try tests.sidebarWidthClampsAndPersists()
         try tests.handoffPaneWidthClampsAndPersists()
         try tests.claudeSessionsCarryLastActive()
-        print("工作流、模型、项目设置、附件与 Markdown 1025 项检查通过。")
+        print("工作流、模型、项目设置、附件与 Markdown 1057 项检查通过。")
     }
 
     func routesApprovedTaskAndResult() async throws {
@@ -4115,6 +4120,109 @@ struct WorkflowTests {
         try check(store.composerRequest.counter == 1)
         try check(KeyboardShortcuts.all.contains { $0.id == "refresh-session" && $0.keys == "⌘⌥R" })
         try check(KeyboardShortcuts.filter(query: "刷新").contains { $0.id == "refresh-session" })
+    }
+
+    func openProjectTerminalShortcut() throws {
+        // ⌘⌥T 在终端中打开当前项目目录：没建项目时没有
+        // 可打开的、菜单项禁用；建好后能打开，给出的
+        // 就是项目目录，和 Finder 打开同一口径。快捷键
+        // 已登记，敲“终端”能查到。
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = RelayStore(dataURL: directory.appending(path: "local.json")) { _, _, _, _, _ in
+            AgentReply(text: "好的。")
+        }
+        try check(!store.canOpenProjectInTerminal)
+        try check(store.currentProjectDirectoryURL == nil)
+        store.addProject(name: "示例", directory: directory.path)
+        try check(store.canOpenProjectInTerminal)
+        try check(store.currentProjectDirectoryURL?.path == directory.path)
+        try check(KeyboardShortcuts.all.contains { $0.id == "open-project-terminal" && $0.keys == "⌘⌥T" })
+        try check(KeyboardShortcuts.filter(query: "终端").contains { $0.id == "open-project-terminal" })
+    }
+
+    func copyProjectNameShortcut() throws {
+        // ⌘⌥N 复制当前项目名：没建项目时没有可复制的、
+        // 菜单项禁用；建好后给出的就是项目名，切到另
+        // 一个项目给出的跟着换。快捷键已登记，敲“项目名”
+        // 能查到。
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = RelayStore(dataURL: directory.appending(path: "local.json")) { _, _, _, _, _ in
+            AgentReply(text: "好的。")
+        }
+        try check(store.currentProjectName == nil)
+        store.addProject(name: "示例项目", directory: directory.path)
+        try check(store.currentProjectName == "示例项目")
+        let other = directory.appending(path: "other")
+        try FileManager.default.createDirectory(at: other, withIntermediateDirectories: true)
+        store.addProject(name: "另一个项目", directory: other.path)
+        try check(store.currentProjectName == "另一个项目")
+        try check(KeyboardShortcuts.all.contains { $0.id == "copy-project-name" && $0.keys == "⌘⌥N" })
+        try check(KeyboardShortcuts.filter(query: "项目名").contains { $0.id == "copy-project-name" })
+    }
+
+    func copyGitBranchShortcut() throws {
+        // ⌘⌥G 复制当前项目 Git 分支名：没建项目、或项目
+        // 目录不是 Git 仓库时没有可复制的、菜单项禁用；
+        // 目录里有 .git/HEAD 后给出的就是当前分支名，
+        // 外部切了分支（HEAD 改了）给出的跟着换。快捷键
+        // 已登记，敲“分支名”能查到。
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = RelayStore(dataURL: directory.appending(path: "local.json")) { _, _, _, _, _ in
+            AgentReply(text: "好的。")
+        }
+        try check(store.currentProjectGitBranch == nil)
+        store.addProject(name: "示例", directory: directory.path)
+        try check(store.currentProjectGitBranch == nil)
+        let gitDirectory = directory.appending(path: ".git")
+        try FileManager.default.createDirectory(at: gitDirectory, withIntermediateDirectories: true)
+        let head = gitDirectory.appending(path: "HEAD")
+        try "ref: refs/heads/ux/usability-88\n".write(to: head, atomically: true, encoding: .utf8)
+        try check(store.currentProjectGitBranch == "ux/usability-88")
+        try "ref: refs/heads/main\n".write(to: head, atomically: true, encoding: .utf8)
+        try check(store.currentProjectGitBranch == "main")
+        try check(KeyboardShortcuts.all.contains { $0.id == "copy-git-branch" && $0.keys == "⌘⌥G" })
+        try check(KeyboardShortcuts.filter(query: "分支名").contains { $0.id == "copy-git-branch" })
+    }
+
+    func copyProjectMarkdownShortcut() async throws {
+        // ⌘⌥W 复制整个项目为 Markdown：没建项目时没有
+        // 可复制的、菜单项禁用；建好后给出的就是导出
+        // 整个项目同一份内容，项目名、工作目录、分支
+        // 和对话都在里面。快捷键已登记，敲“整个项目”
+        // 能查到。
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = RelayStore(dataURL: directory.appending(path: "local.json")) { _, _, _, _, _ in
+            AgentReply(text: "方案已定。")
+        }
+        try check(store.currentProjectMarkdown() == nil)
+        store.addProject(name: "示例项目", directory: directory.path)
+        try check(store.send("核对退款规则"))
+        try await waitForTurns(store)
+        let markdown = try require(store.currentProjectMarkdown())
+        try check(markdown.contains("# 示例项目"))
+        try check(markdown.contains("工作目录：\(directory.path)"))
+        try check(markdown.contains("核对退款规则"))
+        try check(markdown.contains("方案已定。"))
+        try check(KeyboardShortcuts.all.contains { $0.id == "copy-project-markdown" && $0.keys == "⌘⌥W" })
+        try check(KeyboardShortcuts.filter(query: "整个项目").contains { $0.id == "copy-project-markdown" })
+    }
+
+    func cycleAppearanceShortcut() throws {
+        // ⌘⌥D 循环切换外观：跟随系统 → 浅色 → 深色 →
+        // 回到跟随系统，顺序和“显示”菜单三档一致，
+        // 连按三下回到原档。快捷键已登记，敲“外观”
+        // 能查到。
+        try check(AppearancePreference.system.next == .light)
+        try check(AppearancePreference.light.next == .dark)
+        try check(AppearancePreference.dark.next == .system)
+        try check(AppearancePreference.system.next.next.next == .system)
+        try check(AppearancePreference.allCases.map(\.next.title) == ["浅色", "深色", "跟随系统"])
+        try check(KeyboardShortcuts.all.contains { $0.id == "cycle-appearance" && $0.keys == "⌘⌥D" })
+        try check(KeyboardShortcuts.filter(query: "外观").contains { $0.id == "cycle-appearance" })
     }
 
     func dayCollapseTogglesExceptToday() throws {
