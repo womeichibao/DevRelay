@@ -302,6 +302,17 @@ struct DevRelayApp: App {
                     .onChange(of: turnNotificationsEnabled) { _, value in
                         TurnNotificationPreference.save(value)
                     }
+                // 切换轮次完成通知（Slack 通知开关的键盘入口）：
+                // 开着会议、切出去干别的时 ⌘⇧I 直接关掉横幅，
+                // 忙完再按打开，不用开“显示”菜单找开关；菜单
+                // 里写当前是开是关。⌘⌥I 是交接面板，多按一个
+                // ⇧ 是通知。
+                Button(turnNotificationsEnabled
+                       ? "切换轮次通知（当前：开）"
+                       : "切换轮次通知（当前：关）") {
+                    turnNotificationsEnabled = TurnNotificationPreference.toggle()
+                }
+                .keyboardShortcut("i", modifiers: [.command, .shift])
                 // 只在失败时发（Slack 只提醒要紧事的思路）：成功轮次多时
                 // 横幅一条接一条，真正要人处理的是失败；通知总开关关着
                 // 时这一项禁用，免得以为开了就有横幅。
@@ -310,6 +321,18 @@ struct DevRelayApp: App {
                         TurnNotificationPreference.saveFailureOnly(value)
                     }
                     .disabled(!turnNotificationsEnabled)
+                // 切换只在失败时发通知（Slack 只提醒要紧事的
+                // 键盘入口）：成功轮次多时 ⌘⇧Q 切到只报失败，
+                // 想盯着每轮结果时再按切回来，不用开“显示”
+                // 菜单找开关；菜单里写当前是哪一档，通知总
+                // 开关关着时禁用，和上面的开关同一口径。
+                Button(turnNotificationsFailureOnly
+                       ? "切换失败通知（当前：只在失败时发）"
+                       : "切换失败通知（当前：成功失败都发）") {
+                    turnNotificationsFailureOnly = TurnNotificationPreference.toggleFailureOnly()
+                }
+                .keyboardShortcut("q", modifiers: [.command, .shift])
+                .disabled(!turnNotificationsEnabled)
             }
             CommandMenu("对话") {
                 // 新建对话分支（Raycast / Linear 的键盘建分支）：不用摸到侧边栏
@@ -480,6 +503,24 @@ struct DevRelayApp: App {
                 Button("导出对话为 PDF…") { store.requestExportConversationPDF() }
                     .keyboardShortcut("y", modifiers: [.command, .option, .shift])
                     .disabled(store.selectedRoleID == nil)
+                // 导出当前对话为 HTML（Notion / ChatGPT 导出
+                // 网页版的键盘入口）：整份对话要发给没装
+                // DevRelay 的人、浏览器双击就能看时 ⌘⇧W
+                // 直接弹保存面板，不用摸到对话头的导出菜单
+                // 再选格式；没选分支时禁用。⌘⇧X 是导出
+                // Markdown，⌘⇧W 是网页版 HTML。
+                Button("导出对话为 HTML…") { store.requestExportConversationHTML() }
+                    .keyboardShortcut("w", modifiers: [.command, .shift])
+                    .disabled(store.selectedRoleID == nil)
+                // 导出当前对话为纯文本（Slack / Telegram 导出
+                // 聊天记录的键盘入口）：整份对话要贴进工单、
+                // 邮件这类不认 Markdown 的地方时 ⌘⇧V 直接
+                // 弹保存面板，不用摸到对话头的导出菜单再选
+                // 格式；没选分支时禁用。⌘⇧X 是导出
+                // Markdown，⌘⇧V 是去掉标记的纯文本。
+                Button("导出对话为纯文本…") { store.requestExportConversationPlainText() }
+                    .keyboardShortcut("v", modifiers: [.command, .shift])
+                    .disabled(store.selectedRoleID == nil)
                 // 导出全部交接记录（Linear / GitHub 导出的
                 // 键盘入口）：汇报或归档时 ⌘⇧O 直接弹保存
                 // 面板，不用先打开交接面板再点导出菜单，
@@ -620,6 +661,17 @@ struct DevRelayApp: App {
                        : "清空当前对话…") { store.requestClearCurrentConversation() }
                     .keyboardShortcut("z", modifiers: [.command, .option, .shift])
                     .disabled(!store.canClearCurrentConversation)
+                // 删除当前分支（Slack / Linear 删除频道的键盘
+                // 入口）：子需求讨论完、临时分支用完了 ⌘⇧⌫
+                // 直接弹确认框（写清条数），不用回侧边栏右键
+                // 找、也不用先进分支设置；菜单里写清几条，
+                // 主业务、正在执行或有交接发送中时禁用。
+                // 确认后才删，不直接删。
+                Button(store.canDeleteCurrentRole
+                       ? "删除当前分支（\(store.role?.messages.count ?? 0) 条）…"
+                       : "删除当前分支…") { store.requestDeleteCurrentRole() }
+                    .keyboardShortcut(.delete, modifiers: [.command, .shift])
+                    .disabled(!store.canDeleteCurrentRole)
                 // 复制当前分支名（Finder / VS Code 复制名称的键盘
                 // 思路）：写文档、汇报里提这个分支时 ⌘⌥B 直接进
                 // 剪贴板，不用回侧边栏右键找；没选分支时禁用。

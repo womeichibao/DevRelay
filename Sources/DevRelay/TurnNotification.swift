@@ -18,6 +18,17 @@ enum TurnNotificationPreference {
         UserDefaults.standard.set(enabled, forKey: defaultsKey)
     }
 
+    /// 切换轮次完成通知（Slack 通知开关的键盘入口）：开着
+    /// 会议、切出去干别的时 ⌘⇧I 直接关掉横幅，忙完再按
+    /// 打开，不用开“显示”菜单找开关；切换后存盘，返回
+    /// 新档位给菜单标题用。
+    @discardableResult
+    static func toggle() -> Bool {
+        let next = !load()
+        save(next)
+        return next
+    }
+
     /// 只在失败时发通知（Slack 只提醒要紧事的思路）：成功轮次多时
     /// 横幅一条接一条，真正要人处理的是失败；没存过时默认成功失败
     /// 都发，和以前一样。
@@ -27,6 +38,17 @@ enum TurnNotificationPreference {
 
     static func saveFailureOnly(_ failureOnly: Bool) {
         UserDefaults.standard.set(failureOnly, forKey: failureOnlyKey)
+    }
+
+    /// 切换只在失败时发通知（Slack 只提醒要紧事的键盘
+    /// 入口）：成功轮次多时 ⌘⇧Q 切到只报失败，想盯着
+    /// 每轮结果时再按切回成功失败都发，不用开“显示”
+    /// 菜单找开关；切换后存盘，返回新档位给菜单标题用。
+    @discardableResult
+    static func toggleFailureOnly() -> Bool {
+        let next = !loadFailureOnly()
+        saveFailureOnly(next)
+        return next
     }
 }
 

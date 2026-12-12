@@ -117,6 +117,11 @@ enum KeyboardShortcuts {
         KeyboardShortcutItem(id: "copy-current-draft", keys: "⌘⌥⇧G", action: "复制当前分支草稿"),
         KeyboardShortcutItem(id: "export-handoff-records", keys: "⌘⇧O", action: "导出全部交接记录"),
         KeyboardShortcutItem(id: "clear-current-conversation", keys: "⌘⌥⇧Z", action: "清空当前对话"),
+        KeyboardShortcutItem(id: "toggle-turn-notifications", keys: "⌘⇧I", action: "切换轮次完成通知"),
+        KeyboardShortcutItem(id: "toggle-failure-only-notifications", keys: "⌘⇧Q", action: "切换只在失败时发通知"),
+        KeyboardShortcutItem(id: "export-conversation-html", keys: "⌘⇧W", action: "导出当前对话为 HTML"),
+        KeyboardShortcutItem(id: "export-conversation-plain-text", keys: "⌘⇧V", action: "导出当前对话为纯文本"),
+        KeyboardShortcutItem(id: "delete-current-role", keys: "⌘⇧⌫", action: "删除当前分支"),
     ]
 
     /// 按按键或动作筛（Raycast 命令面板的搜索思路）：快捷键攒到二十多条，
