@@ -473,6 +473,21 @@ struct DevRelayApp: App {
                 Button("上一个有收藏消息的分支") { store.jumpToPreviousStarredRole() }
                     .keyboardShortcut("j", modifiers: [.command, .control, .shift])
                     .disabled(store.previousStarredRoleTarget == nil)
+                // 下一个有附件的分支（Slack 文件浏览按来源
+                // 巡视的思路）：截图和日志散在几个项目时，
+                // ⌃⌘E 挨个落到有附件的分支上连上下文一
+                // 起看，不用逐支开附件一览；没有别的分支
+                // 有附件时禁用。⌘⇧E 是下一条带附件的消
+                // 息，多按一个 ⌃ 是下一个有附件的分支。
+                Button("下一个有附件的分支") { store.jumpToNextAttachmentRole() }
+                    .keyboardShortcut("e", modifiers: [.command, .control])
+                    .disabled(store.nextAttachmentRoleTarget == nil)
+                // 上一个有附件的分支：⌃⌘E 跳过头了
+                // ⌃⌘⇧E 直接退回去，不用绕一整圈；没有别
+                // 的分支有附件时同样禁用。
+                Button("上一个有附件的分支") { store.jumpToPreviousAttachmentRole() }
+                    .keyboardShortcut("e", modifiers: [.command, .control, .shift])
+                    .disabled(store.previousAttachmentRoleTarget == nil)
                 Divider()
                 // 后退 / 前进到看过的分支（浏览器 / VS Code 的思路）：
                 // 在几个项目、几个分支之间来回跳着看时 ⌘[ 直接退回
@@ -1287,6 +1302,20 @@ struct DevRelayApp: App {
                 }
                 .keyboardShortcut("=", modifiers: [.command, .option, .shift])
                 .disabled(store.currentRoleTurnStatsText == nil)
+                // 复制当前项目轮次耗时（GitHub Actions 运
+                // 行耗时按项目汇总的键盘思路）：汇报里写
+                // 这个项目各支跑了几轮、平均多久时 ⌃⌘W
+                // 直接进剪贴板，一支一行，不用逐支切过
+                // 去进分支设置右键复制；一支都没跑完过
+                // 一轮时禁用。⌘⌥⇧= 是当前分支，这个键
+                // 是整个项目；W 记耗时（Wait）。
+                Button("复制当前项目轮次耗时") {
+                    if let text = store.currentProjectTurnStatsText {
+                        _ = copyMessageText(text)
+                    }
+                }
+                .keyboardShortcut("w", modifiers: [.command, .control])
+                .disabled(store.currentProjectTurnStatsText == nil)
                 // 复制全部最近轮次记录（GitHub Actions 运行
                 // 列表复制的键盘思路）：这一支最近稳不稳要
                 // 整份贴进汇报时 ⌘⌥⇧- 直接进剪贴板，不用
@@ -1331,6 +1360,49 @@ struct DevRelayApp: App {
                 }
                 .keyboardShortcut("r", modifiers: [.command, .control])
                 .disabled(store.currentProjectRecentTurnsText == nil)
+                // 导出当前项目最近轮次记录为 Markdown 文
+                // 件（GitHub Actions 运行列表按项目导出归
+                // 档的键盘思路）：这个项目各支最近稳不稳
+                // 整份存档或发给别人时 ⌃⌘⇧R 直接弹保存
+                // 面板导走，一支一段，不用先复制再粘到文
+                // 档里；菜单里写清几条，一条记录都没有时
+                // 禁用。⌃⌘R 是复制记录，多按一个 ⇧ 是导
+                // 出成文件。
+                Button(store.currentProjectRecentTurnCount > 0
+                       ? "导出当前项目最近轮次记录为 Markdown 文件（\(store.currentProjectRecentTurnCount) 条）…"
+                       : "导出当前项目最近轮次记录为 Markdown 文件…") { exportProjectRecentTurns() }
+                .keyboardShortcut("r", modifiers: [.command, .control, .shift])
+                .disabled(store.currentProjectRecentTurnsText == nil)
+                // 复制全部项目最近轮次记录（GitHub
+                // Actions 运行列表跨仓库汇总的键盘思
+                // 路）：周报里一口气写几个项目各支最近
+                // 稳不稳时 ⌃⌘L 直接进剪贴板，一个项目
+                // 一段，不用逐个切项目复制；菜单里写清
+                // 几条，一条记录都没有时禁用。⌃⌘R 是当
+                // 前项目，这个键是全部项目；L 记记录
+                // （Log）。
+                Button(store.allProjectsRecentTurnCount > 0
+                       ? "复制全部项目最近轮次记录（\(store.allProjectsRecentTurnCount) 条）"
+                       : "复制全部项目最近轮次记录") {
+                    if let text = store.allProjectsRecentTurnsText {
+                        _ = copyMessageText(text)
+                    }
+                }
+                .keyboardShortcut("l", modifiers: [.command, .control])
+                .disabled(store.allProjectsRecentTurnsText == nil)
+                // 导出全部项目最近轮次记录为 Markdown 文
+                // 件（GitHub Actions 运行列表跨仓库导出归
+                // 档的键盘思路）：几个项目各支最近稳不稳
+                // 整份存档或发给别人时 ⌃⌘⇧L 直接弹保存
+                // 面板导走，一个项目一段，不用先复制再粘
+                // 到文档里；菜单里写清几条，一条记录都没
+                // 有时禁用。⌃⌘L 是复制记录，多按一个 ⇧
+                // 是导出成文件。
+                Button(store.allProjectsRecentTurnCount > 0
+                       ? "导出全部项目最近轮次记录为 Markdown 文件（\(store.allProjectsRecentTurnCount) 条）…"
+                       : "导出全部项目最近轮次记录为 Markdown 文件…") { exportAllRecentTurns() }
+                .keyboardShortcut("l", modifiers: [.command, .control, .shift])
+                .disabled(store.allProjectsRecentTurnsText == nil)
                 // 复制当前分支附件清单（Slack 文件浏览复制
                 // 清单的键盘思路）：汇报里列这一支发过哪些
                 // 文件时 ⌘⇧\ 直接进剪贴板，不用先开附件一
@@ -1597,6 +1669,24 @@ struct DevRelayApp: App {
     /// 新在上，默认文件名带日期，和对话导出同一口径。
     private func exportRecentTurns() {
         guard let text = store.currentRoleRecentTurnsText else { return }
+        exportMarkdown(text, base: "最近轮次")
+    }
+
+    /// 导出当前项目最近轮次记录为 Markdown 文件：和
+    /// 复制当前项目最近轮次记录同一份文本，一支一
+    /// 段、只含有一条记录以上的支，默认文件名带日
+    /// 期，和对话导出同一口径。
+    private func exportProjectRecentTurns() {
+        guard let text = store.currentProjectRecentTurnsText else { return }
+        exportMarkdown(text, base: "最近轮次")
+    }
+
+    /// 导出全部项目最近轮次记录为 Markdown 文件：和
+    /// 复制全部项目最近轮次记录同一份文本，一个项目
+    /// 一段、只含有一条记录以上的支和项目，默认文件
+    /// 名带日期，和对话导出同一口径。
+    private func exportAllRecentTurns() {
+        guard let text = store.allProjectsRecentTurnsText else { return }
         exportMarkdown(text, base: "最近轮次")
     }
 
