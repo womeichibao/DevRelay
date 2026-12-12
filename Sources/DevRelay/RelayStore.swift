@@ -1003,6 +1003,33 @@ final class RelayStore {
         guard !entries.isEmpty else { return nil }
         return BranchAttachments.markdown(entries: entries, roleName: role.name)
     }
+    /// 当前项目全部支的附件总数：「对话」菜单里写出
+    /// 来，复制清单前知道会抄走几个；没选项目时是 0。
+    var currentProjectAttachmentCount: Int {
+        guard let project else { return 0 }
+        return project.roles.reduce(0) {
+            $0 + BranchAttachments.collect(from: $1.messages).count
+        }
+    }
+
+    /// 当前项目附件清单 Markdown（Slack 文件浏览按项
+    /// 目收窄的键盘思路）：汇报里列这个项目各支发过
+    /// 哪些文件时 ⌃⌘A 直接进剪贴板，一支一段，不用
+    /// 逐支切过去开附件一览复制；每段和当前分支同一
+    /// 份 BranchAttachments.markdown，只含有附件的
+    /// 支。一个附件都没有时为 nil，菜单项跟着禁用。
+    /// ⌘⇧\ 是当前分支，这个键是整个项目；A 记附件
+    /// （Attachment）。
+    var currentProjectAttachmentsMarkdown: String? {
+        guard let project else { return nil }
+        let sections = project.roles.compactMap { role -> String? in
+            let entries = BranchAttachments.collect(from: role.messages)
+            guard !entries.isEmpty else { return nil }
+            return BranchAttachments.markdown(entries: entries, roleName: role.name)
+        }
+        guard !sections.isEmpty else { return nil }
+        return sections.joined(separator: "\n")
+    }
     /// 当前项目的概览一行（Linear / GitHub 统计行的键盘
     /// 思路）：汇报里写这个项目攒了几个分支、多少条
     /// 消息、几张卡还等着审时 ⌘⇧Z 直接进剪贴板，不用
@@ -1187,6 +1214,32 @@ final class RelayStore {
         let cards = project.awaitingCards() + project.historyCards()
         return CardExport.markdown(projectName: project.name, cards: cards,
                                    roleName: { project.role($0)?.name })
+    }
+
+    /// 全部项目的交接卡总数：「对话」菜单里写出来，
+    /// 复制全部项目交接记录前知道会抄走几张。
+    var allProjectsHandoffCount: Int {
+        data.projects.reduce(0) { $0 + $1.cards.count }
+    }
+
+    /// 全部项目交接记录 Markdown（Linear / GitHub 导
+    /// 出的键盘思路）：周报里一口气写几个项目各自派
+    /// 过什么、回传到哪一步时 ⌃⌘H 直接进剪贴板，一
+    /// 个项目一段，不用逐个切项目复制；每段和当前项
+    /// 目同一份 CardExport.markdown，待处理最老优先
+    /// 在前、记录最新优先在后，只含有一张卡以上的
+    /// 项目。一张卡都没有时为 nil，菜单项跟着禁用。
+    /// ⌘⌥⇧[ 是当前项目，这个键是全部项目；H 记交接
+    /// （Handoff）。
+    var allProjectsHandoffMarkdown: String? {
+        let sections = data.projects.compactMap { project -> String? in
+            guard !project.cards.isEmpty else { return nil }
+            let cards = project.awaitingCards() + project.historyCards()
+            return CardExport.markdown(projectName: project.name, cards: cards,
+                                       roleName: { project.role($0)?.name })
+        }
+        guard !sections.isEmpty else { return nil }
+        return sections.joined(separator: "\n")
     }
 
     /// 诊断日志条数：「帮助」菜单里写出来，复制前知
