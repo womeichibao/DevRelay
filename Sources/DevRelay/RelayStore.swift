@@ -171,6 +171,31 @@ final class RelayStore {
         showHandoffPane.toggle()
         HandoffPaneVisibility.save(showHandoffPane)
     }
+    /// 交接面板现在看的是不是“记录”页（Linear 页签切换的
+    /// 键盘入口）：状态放在 store 里，菜单快捷键 ⌘⌥H 能直接
+    /// 切，面板里的分段选择也绑同一份；只记内存，重启回到
+    /// “待处理”。切项目不重置，和面板原来 @State 的行为一样。
+    var showHandoffHistory = false
+
+    /// 当前项目能不能切换交接面板页签：没选项目时面板不在，
+    /// 菜单项跟着禁用。
+    var canToggleHandoffTab: Bool { project != nil }
+
+    /// 切换交接面板待处理 / 记录（Linear 页签切换的键盘
+    /// 入口）：审完待处理想翻记录、或在记录页想回待处理时
+    /// ⌘⌥H 直接切，不用摸到面板顶部的分段选择；面板藏着
+    /// 时先把它打开再切，按下去看得见切到哪页。没选项目
+    /// 时什么都不做、返回 false。
+    @discardableResult
+    func toggleHandoffTab() -> Bool {
+        guard canToggleHandoffTab else { return false }
+        if !showHandoffPane {
+            showHandoffPane = true
+            HandoffPaneVisibility.save(true)
+        }
+        showHandoffHistory.toggle()
+        return true
+    }
     /// 左侧边栏是否显示（VS Code / Slack 的侧边栏开关思路）：14 英寸屏幕上
     /// 对话区窄了就把侧边栏也藏起来，只留对话和交接面板；切项目、切分支
     /// 走 ⌘K、⌘⌥←/→ 或待处理总览。偏好存在 UserDefaults，重启后还在。
@@ -518,6 +543,32 @@ final class RelayStore {
     var currentRoleSessionID: String? {
         guard let sessionID = role?.sessionID?.trimmed, !sessionID.isEmpty else { return nil }
         return sessionID
+    }
+    /// 能不能导出数据备份（Time Machine / Notion 导出工作区的
+    /// 键盘入口）：换电脑、重装前 ⌘⌥E 直接弹保存面板导一份
+    /// JSON，不用先开“文件”菜单找；一个项目都没有时导出来
+    /// 是空的，菜单项跟着禁用。从备份恢复不设这个限制，
+    /// 没数据时正是要恢复的时候。
+    var canExportBackup: Bool { !data.projects.isEmpty }
+    /// 当前项目的备注（Notion 复制页面说明的键盘思路）：
+    /// 备注里写着这个项目是干嘛的，贴进汇报或交接文档
+    /// 时 ⌘⌥P 直接进剪贴板，不用开项目菜单点“复制项目
+    /// 备注”、也不用先进项目设置对着文本框选；没选项目
+    /// 或没写备注时为 nil，菜单项跟着禁用。复制的是去掉
+    /// 首尾空白的备注，和项目菜单右键同一口径。
+    var currentProjectNote: String? {
+        guard let note = project?.note.trimmed, !note.isEmpty else { return nil }
+        return note
+    }
+    /// 当前分支的备注（Notion 复制页面说明的键盘思路）：
+    /// 备注里写着这个分支负责什么，贴进汇报或交接文档
+    /// 时 ⌘⌥A 直接进剪贴板，不用回侧边栏右键点“复制
+    /// 分支备注”、也不用先进分支设置对着文本框选；没选
+    /// 分支或没写备注时为 nil，菜单项跟着禁用。复制的
+    /// 是去掉首尾空白的备注，和侧边栏右键同一口径。
+    var currentRoleNote: String? {
+        guard let note = role?.note.trimmed, !note.isEmpty else { return nil }
+        return note
     }
     /// 全局搜索跳过去的那条消息：ConversationView 看到它就滚到那条消息，
     /// 滚完自己清掉；分支切换时先选分支再设它，免得旧对话里找不到。
