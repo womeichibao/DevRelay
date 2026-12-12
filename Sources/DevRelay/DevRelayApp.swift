@@ -13,6 +13,7 @@ struct DevRelayApp: App {
     // 轮次完成时发系统通知（Slack / Mail 的后台通知思路）：默认开着，
     // 偏好存在 UserDefaults，重启后还在。
     @State private var turnNotificationsEnabled = TurnNotificationPreference.load()
+    @State private var turnNotificationsFailureOnly = TurnNotificationPreference.loadFailureOnly()
 
     var body: some Scene {
         Window("DevRelay", id: "workspace") {
@@ -81,6 +82,14 @@ struct DevRelayApp: App {
                     .onChange(of: turnNotificationsEnabled) { _, value in
                         TurnNotificationPreference.save(value)
                     }
+                // 只在失败时发（Slack 只提醒要紧事的思路）：成功轮次多时
+                // 横幅一条接一条，真正要人处理的是失败；通知总开关关着
+                // 时这一项禁用，免得以为开了就有横幅。
+                Toggle("只在失败时发通知", isOn: $turnNotificationsFailureOnly)
+                    .onChange(of: turnNotificationsFailureOnly) { _, value in
+                        TurnNotificationPreference.saveFailureOnly(value)
+                    }
+                    .disabled(!turnNotificationsEnabled)
             }
             CommandMenu("对话") {
                 // 新建对话分支（Raycast / Linear 的键盘建分支）：不用摸到侧边栏
