@@ -58,6 +58,10 @@ enum PendingOverview {
     /// 的思路，和交接面板只看验收未完成同一条线）：验收还没
     /// 勾完的卡跨项目先挑出来对着验收审，没写验收的不算、
     /// 全勾完的不算；默认关着，和以前一样。
+    /// 只看有附件（Slack 搜索按内容类型筛的思路，和交接面板、
+    /// 全局搜索卡片只看有附件同一条线）：卡是跟着截图或文件
+    /// 一起派的时，跨项目先挑带了附件的几张对着原图审；附件
+    /// 为空数组不算带了，默认关着，和以前一样。
     static func groups(projects: [RelayProject], overdueOnly: Bool = false,
                        query: String = "", kind: CardKind? = nil,
                        projectID: UUID? = nil, sort: Sort = .oldestFirst,
@@ -65,6 +69,7 @@ enum PendingOverview {
                        range: GlobalSearch.TimeRange = .all,
                        notedOnly: Bool = false,
                        uncheckedAcceptanceOnly: Bool = false,
+                       attachmentsOnly: Bool = false,
                        now: Date = Date()) -> [Group] {
         let query = query.trimmed
         let scoped = projects.filter { projectID == nil || $0.id == projectID }
@@ -80,6 +85,9 @@ enum PendingOverview {
                 !uncheckedAcceptanceOnly
                     || AcceptanceChecklist.hasUnchecked(acceptance: $0.acceptance,
                                                         checked: Set($0.checkedAcceptance))
+            }
+            cards = cards.filter {
+                !attachmentsOnly || !($0.attachments?.isEmpty ?? true)
             }
             cards = cards.filter { query.isEmpty || matches($0, in: project, query: query) }
             cards.sort { sort == .oldestFirst ? $0.created < $1.created
