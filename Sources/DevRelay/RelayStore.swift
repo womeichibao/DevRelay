@@ -420,6 +420,52 @@ final class RelayStore {
         deleteCurrentProjectRequest += 1
         return true
     }
+    /// 当前项目已完成的交接卡张数（Linear 清理已完成议题的
+    /// 键盘入口）：已回传和已撤销的卡攒多了记录越来越长，
+    /// 菜单里写清几张，一张都没有时清理项禁用，不用打开
+    /// 交接面板翻到记录页数。和面板“清理已完成”同一口径。
+    var finishedCardCount: Int {
+        project?.cards.filter { [.returned, .cancelled].contains($0.status) }.count ?? 0
+    }
+    /// 清理已完成交接卡的请求次数（只记内存）：由应用“对话”
+    /// 菜单的 ⌘⌥Z 控制，工作台看到次数变了就弹确认框
+    /// （写清张数），确认后才清，不直接删。
+    var clearFinishedCardsRequest = 0
+
+    /// 请求清理当前项目已完成的交接卡（Linear 清理已完成
+    /// 议题的键盘入口）：记录攒长了 ⌘⌥Z 直接弹确认框，
+    /// 不用打开交接面板、切到记录页再点“清理已完成”；
+    /// 一张已完成的都没有时什么都不做、返回 false。
+    /// ⌘⌥⇧Z 是清空当前对话，少按一个 ⇧ 是清理已完成卡。
+    @discardableResult
+    func requestClearFinishedCards() -> Bool {
+        guard finishedCardCount > 0 else { return false }
+        clearFinishedCardsRequest += 1
+        return true
+    }
+    /// 当前分支能不能清空轮次记录：没选分支、或耗时统计
+    /// 和最近轮次记录都已经是空的时菜单项禁用，和分支
+    /// 设置里“清空轮次记录”同一口径。
+    var canClearCurrentTurnHistory: Bool {
+        guard let role else { return false }
+        return role.turnStats != nil || !role.recentTurns.isEmpty
+    }
+    /// 清空当前分支轮次记录的请求次数（只记内存）：由应用
+    /// “对话”菜单的 ⌘⇧0 控制，工作台看到次数变了就弹
+    /// 确认框，确认后才清，不直接删。
+    var clearCurrentTurnHistoryRequest = 0
+
+    /// 请求清空当前分支轮次记录（Linear 清空统计的键盘
+    /// 入口）：换了模型、换了做法想从干净基线重新算时
+    /// ⌘⇧0 直接弹确认框，不用先进分支设置找“清空轮次
+    /// 记录”；已经是空的时什么都不做、返回 false。
+    /// 0 是清零，⌘⌥0 是回主业务，多按一个 ⇧ 是清记录。
+    @discardableResult
+    func requestClearCurrentTurnHistory() -> Bool {
+        guard canClearCurrentTurnHistory else { return false }
+        clearCurrentTurnHistoryRequest += 1
+        return true
+    }
     /// 引用最后一条 AI 回复的请求次数（只记内存）：由应用“对话”
     /// 菜单的 ⌘⌥⇧Q 控制，对话视图看到次数变了就把最后一条回复
     /// 按引用块插进输入框，和点回复旁的引用按钮同一条路。
@@ -613,6 +659,44 @@ final class RelayStore {
         composerRequest = ComposerRequest(
             counter: composerRequest.counter + 1, action: .refreshSession)
         return true
+    }
+    /// 当前分支能不能打开会话选择器：Codex / Claude 分支
+    /// 才有已有会话可绑，自配模型没有原生会话；已归档或
+    /// 正在执行时不给换，保存分支本来就拦正在执行的。
+    var canOpenSessionPicker: Bool {
+        guard let role, role.provider != .compatible, !role.archived else { return false }
+        return !isRunning(role.id)
+    }
+    /// 打开会话选择器的请求次数（只记内存）：由应用“对话”
+    /// 菜单的 ⌘⌥/ 控制，工作台看到次数变了就弹当前分支
+    /// 的会话选择器，和分支设置里“选择会话…”同一张表。
+    var showSessionPickerRequest = 0
+
+    /// 请求打开当前分支的会话选择器（VS Code 切换会话的
+    /// 键盘入口）：在终端里新开的 Codex / Claude 会话想
+    /// 接到这一支上时 ⌘⌥/ 直接弹选择器，不用先进分支
+    /// 设置再点“选择会话…”；不能打开时什么都不做、返回
+    /// false。⌘/ 是快捷键一览，多按一个 ⌥ 是选会话。
+    @discardableResult
+    func requestSessionPicker() -> Bool {
+        guard canOpenSessionPicker else { return false }
+        showSessionPickerRequest += 1
+        return true
+    }
+
+    /// 把一个分支绑到已有会话上（传 nil 是解除绑定）：会话
+    /// 选择器里选完直接落盘，不用再回分支设置点“保存”；
+    /// 走 saveRole 同一条路，会话已被别的分支绑了、正在
+    /// 执行等情况照常拦下并报错。绑的还是原来那个会话时
+    /// 什么都不做、返回 false。
+    @discardableResult
+    func bindSession(_ sessionID: String?, for roleID: UUID) -> Bool {
+        guard var role = project?.role(roleID) else { return false }
+        let next = sessionID?.trimmed
+        let normalized = (next?.isEmpty == false) ? next : nil
+        guard role.sessionID != normalized else { return false }
+        role.sessionID = normalized
+        return saveRole(role)
     }
     /// 打开当前分支设置的请求次数（只记内存）：由应用“对话”
     /// 菜单的 ⌘⌥, 控制，工作台看到次数变了就弹当前分支的
@@ -1754,6 +1838,51 @@ final class RelayStore {
         _ = update(project.id) { $0.roles = next }
     }
 
+    /// 一个分支能不能上移 / 下移一位：侧边栏右键和「对话」
+    /// 菜单的禁用状态看它——已经在同组最前 / 最后、已归档
+    /// 或不在当前项目时是灰的，和拖拽只改组内顺序同一口径。
+    func canMoveRole(_ id: UUID, offset: Int) -> Bool {
+        let visible = switchableRoles
+        return RoleOrdering.moved(roles: visible, id: id, offset: offset).map(\.id) != visible.map(\.id)
+    }
+
+    /// 把一个分支上移 / 下移一位（Linear / Slack 侧边栏排序
+    /// 的思路）：顺序决定侧边栏列法、⌘⌥↑/↓ 上下切换和
+    /// ⌘⌥1–⌘⌥9 序号的走法，天天用的分支挪到前面去，不用
+    /// 每次拖拽。只改同组内的相对顺序，不改置顶状态，写回
+    /// 口径和拖拽 moveRole 一致；挪不动时不写盘、返回 false。
+    @discardableResult
+    func moveRole(_ id: UUID, offset: Int) -> Bool {
+        guard let project else { return false }
+        let visible = switchableRoles
+        let reordered = RoleOrdering.moved(roles: visible, id: id, offset: offset)
+        guard reordered.map(\.id) != visible.map(\.id) else { return false }
+        let pinned = reordered.filter(\.pinned)
+        let unpinned = reordered.filter { !$0.pinned }
+        let archived = project.roles.filter(\.archived)
+        let byID = Dictionary(uniqueKeysWithValues: project.roles.map { ($0.id, $0) })
+        let next = (pinned + unpinned + archived).compactMap { byID[$0.id] }
+        return update(project.id) { $0.roles = next }
+    }
+
+    /// 当前分支能不能上移 / 下移一位：「对话」菜单的禁用
+    /// 状态看它，没选分支时是灰的。
+    func canMoveCurrentRole(offset: Int) -> Bool {
+        guard let role else { return false }
+        return canMoveRole(role.id, offset: offset)
+    }
+
+    /// 当前分支上移 / 下移一位（Linear / Slack 侧边栏排序的
+    /// 键盘入口）：⌘⇧↑ / ⌘⇧↓ 直接挪，不用拖拽、也不用回
+    /// 侧边栏右键；已经在同组最前 / 最后时什么都不做、
+    /// 返回 false。⌘⌥↑/↓ 是上下切分支，多按一个 ⇧ 是
+    /// 把当前分支本身挪一位；⌘⌥⇧↑/↓ 是挪当前项目。
+    @discardableResult
+    func moveCurrentRole(offset: Int) -> Bool {
+        guard let role else { return false }
+        return moveRole(role.id, offset: offset)
+    }
+
     /// 收藏 / 取消收藏一条消息：好回复留着以后找，配合对话头的“只看收藏”筛出来。
     func toggleStarred(messageID: UUID, for roleID: UUID) {
         guard let project else { return }
@@ -2158,6 +2287,17 @@ final class RelayStore {
     /// 出来，清之前知道会清掉几条；没选分支时是 0。
     var currentQueuedCount: Int {
         role.map { queuedCount(for: $0.id) } ?? 0
+    }
+
+    /// 当前分支全部排队消息的文本（Slack 复制待发队列的
+    /// 键盘入口）：一行一条、按发送顺序，和排队条右键
+    /// “复制全部排队消息”同一份文本；没选分支、没排队
+    /// 或排的全是纯附件（没有文本可抄）时是 nil，菜单项
+    /// 跟着禁用。想留一份到别处、或清队列前先备份时用。
+    var currentQueuedText: String? {
+        guard let role, let queued = queuedMessages[role.id], !queued.isEmpty else { return nil }
+        let text = SendQueue.text(of: queued)
+        return text.isEmpty ? nil : text
     }
 
     /// 当前分支有没有可清空的排队消息：一条都没有时

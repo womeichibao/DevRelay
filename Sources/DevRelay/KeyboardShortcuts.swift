@@ -127,6 +127,12 @@ enum KeyboardShortcuts {
         KeyboardShortcutItem(id: "delete-current-project", keys: "⌘⌥⌫", action: "删除当前项目"),
         KeyboardShortcutItem(id: "save-current-draft-template", keys: "⌘⇧G", action: "把当前草稿存为常用口令"),
         KeyboardShortcutItem(id: "mark-all-projects-read", keys: "⌘⇧Y", action: "全部项目全部标为已读"),
+        KeyboardShortcutItem(id: "move-role-up", keys: "⌘⇧↑", action: "当前分支上移一位"),
+        KeyboardShortcutItem(id: "move-role-down", keys: "⌘⇧↓", action: "当前分支下移一位"),
+        KeyboardShortcutItem(id: "clear-finished-cards", keys: "⌘⌥Z", action: "清理当前项目已完成的交接卡"),
+        KeyboardShortcutItem(id: "clear-turn-history", keys: "⌘⇧0", action: "清空当前分支轮次记录"),
+        KeyboardShortcutItem(id: "session-picker", keys: "⌘⌥/", action: "选择当前分支已有会话"),
+        KeyboardShortcutItem(id: "copy-queued", keys: "⌘⌥;", action: "复制全部排队消息"),
     ]
 
     /// 按按键或动作筛（Raycast 命令面板的搜索思路）：快捷键攒到二十多条，

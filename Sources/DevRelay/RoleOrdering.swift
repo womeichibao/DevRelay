@@ -25,4 +25,20 @@ enum RoleOrdering {
         next.insert(dragged, at: insertAt)
         return next
     }
+
+    /// 把一个分支上移或下移一位（Linear / Slack 侧边栏排序的
+    /// 键盘思路）：拖拽排顺序在侧边栏藏着或分支多时不好拖，
+    /// 键盘挪一位更稳。只在同组内挪——置顶组和非置顶组各自
+    /// 排，挪到组边界就停，不会因为挪一下就置顶或取消置顶；
+    /// 挪出范围、分支不在列表里或 offset 为 0 时原样返回，
+    /// 调用方拿新旧顺序比一下就知道要不要写盘。
+    static func moved(roles: [RelayRole], id: UUID, offset: Int) -> [RelayRole] {
+        guard offset != 0,
+              let from = roles.firstIndex(where: { $0.id == id }) else { return roles }
+        let to = from + offset
+        guard roles.indices.contains(to), roles[to].pinned == roles[from].pinned else { return roles }
+        var next = roles
+        next.swapAt(from, to)
+        return next
+    }
 }

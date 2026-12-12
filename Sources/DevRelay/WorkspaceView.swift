@@ -8,6 +8,7 @@ private enum WorkspaceSheet: Identifiable {
     case role
     case models
     case settings(RelayRole)
+    case sessions(RelayRole)
     case draft(RelayCard)
     case review(UUID)
 
@@ -18,6 +19,7 @@ private enum WorkspaceSheet: Identifiable {
         case .role: "role"
         case .models: "models"
         case .settings(let role): "settings-\(role.id)"
+        case .sessions(let role): "sessions-\(role.id)"
         case .draft(let card): "draft-\(card.id)"
         case .review(let id): "review-\(id)"
         }
@@ -38,6 +40,12 @@ struct WorkspaceView: View {
     // 删除项目前的二次确认（⌘⌥⌫）：和删分支共用一张确认框，
     // 标题、按钮和文案按删的是哪个走。
     @State private var confirmDeleteProject: UUID?
+    // 清理已完成交接卡前的二次确认（⌘⌥Z）：和删分支、删项目
+    // 共用一张确认框，标题、按钮和文案按要做的是哪个走。
+    @State private var confirmClearFinishedProject: UUID?
+    // 清空当前分支轮次记录前的二次确认（⌘⇧0）：和删分支、
+    // 删项目、清理已完成共用一张确认框。
+    @State private var confirmClearTurnsRole: UUID?
     // 复制工作目录路径后的“已复制”提示：两秒后恢复，避免一直停在已复制上。
     @State private var copiedDirectory = false
     // 当前项目目录的 Git 分支：切项目或改目录时重新读 .git/HEAD，不是仓库就不显示。
@@ -141,29 +149,57 @@ struct WorkspaceView: View {
                                 finishedIDs: TurnNotification.finishedIDs(old: old, new: new),
                                 outcome: .failed, errors: new)
         }
-        // ⌘⇧⌫ 删除当前分支 / ⌘⌥⌫ 删除当前项目：菜单经
-        // store 发请求，这里把当前分支或项目记下来弹确认
-        // 框，和侧边栏右键、项目设置里同一张确认框文案；
-        // 确认框挂在工作台层，侧边栏藏着时也能弹。两项
-        // 共用一个 onChange 和一张确认框，不拉长修饰链。
-        // 确认后才删，不直接删。
+        // ⌘⇧⌫ 删除当前分支 / ⌘⌥⌫ 删除当前项目 / ⌘⌥Z 清理
+        // 已完成交接卡 / ⌘⇧0 清空轮次记录：菜单经 store 发
+        // 请求，这里把当前分支或项目记下来弹确认框，和侧边
+        // 栏右键、项目设置、交接面板记录页、分支设置同一张
+        // 确认框文案；确认框挂在工作台层，侧边栏和交接面
+        // 板藏着时也能弹。四项共用一个
+        // onChange 和一张确认框，不拉长修饰链。确认后才
+        // 删 / 清，不直接动手。
         .onChange(of: [store.deleteCurrentRoleRequest,
-                       store.deleteCurrentProjectRequest]) { old, new in
+                       store.deleteCurrentProjectRequest,
+                       store.clearFinishedCardsRequest,
+                       store.clearCurrentTurnHistoryRequest]) { old, new in
             if new[0] != old[0] {
                 if let role = store.role { confirmDeleteRole = role.id }
             } else if new[1] != old[1] {
                 confirmDeleteProject = store.project?.id
+            } else if new[2] != old[2] {
+                confirmClearFinishedProject = store.project?.id
+            } else if new[3] != old[3] {
+                confirmClearTurnsRole = store.role?.id
             }
         }
         .confirmationDialog(
-            confirmDeleteProject != nil
+            confirmClearTurnsRole != nil
+                ? LocalizedStringKey("清空轮次耗时统计和最近轮次记录？")
+                : confirmClearFinishedProject != nil
+                ? LocalizedStringKey("清理已完成的交接卡？")
+                : confirmDeleteProject != nil
                 ? LocalizedStringKey("删除这个项目？")
                 : LocalizedStringKey("删除这个对话分支？"),
             isPresented: Binding(
-                get: { confirmDeleteRole != nil || confirmDeleteProject != nil },
-                set: { if !$0 { confirmDeleteRole = nil; confirmDeleteProject = nil } }
+                get: { confirmDeleteRole != nil || confirmDeleteProject != nil
+                    || confirmClearFinishedProject != nil || confirmClearTurnsRole != nil },
+                set: { if !$0 {
+                    confirmDeleteRole = nil
+                    confirmDeleteProject = nil
+                    confirmClearFinishedProject = nil
+                    confirmClearTurnsRole = nil
+                } }
             )) {
-            if confirmDeleteProject != nil {
+            if let id = confirmClearTurnsRole {
+                Button("清空记录", role: .destructive) {
+                    store.clearTurnHistory(for: id)
+                    confirmClearTurnsRole = nil
+                }
+            } else if let id = confirmClearFinishedProject {
+                Button("清理 \(store.finishedCardCount) 张", role: .destructive) {
+                    _ = store.clearFinishedCards(in: id)
+                    confirmClearFinishedProject = nil
+                }
+            } else if confirmDeleteProject != nil {
                 Button("删除项目", role: .destructive) {
                     if let id = confirmDeleteProject { _ = store.deleteProject(id) }
                     confirmDeleteProject = nil
@@ -177,9 +213,16 @@ struct WorkspaceView: View {
             Button("取消", role: .cancel) {
                 confirmDeleteRole = nil
                 confirmDeleteProject = nil
+                confirmClearFinishedProject = nil
+                confirmClearTurnsRole = nil
             }
         } message: {
-            if let id = confirmDeleteProject,
+            if let id = confirmClearTurnsRole,
+               let role = store.project?.role(id) {
+                Text("会清空「\(role.name)」的轮次耗时统计和最近 10 轮的记录，之后跑的新轮次照常记。")
+            } else if confirmClearFinishedProject != nil {
+                Text("会删掉本项目 \(store.finishedCardCount) 张已回传和已撤销的交接卡，待处理和等待回传的不动。删了不能恢复，想留记录先导出全部交接记录。")
+            } else if let id = confirmDeleteProject,
                let project = store.data.projects.first(where: { $0.id == id }) {
                 Text(ProjectDelete.message(for: project))
             } else if let id = confirmDeleteRole, let role = store.project?.role(id) {
@@ -241,6 +284,14 @@ struct WorkspaceView: View {
             case .settings(let role):
                 if let project = store.project {
                     RoleSettingsSheet(store: store, project: project, role: role)
+                }
+            case .sessions(let role):
+                // ⌘⌥/ 直接选会话：选完直接落盘，不用再回分支
+                // 设置点“保存”；解除绑定同理。会话已被别的
+                // 分支绑了时 saveRole 会拦下并弹错。
+                SessionPickerSheet(store: store, role: role,
+                                   onUnbind: { _ = store.bindSession(nil, for: role.id) }) { choice in
+                    _ = store.bindSession(choice.id, for: role.id)
                 }
             case .draft(let card):
                 if let project = store.project {
@@ -311,23 +362,25 @@ struct WorkspaceView: View {
             store.showModels = false
             sheet = .models
         }
-        // ⌘⌥, 打开当前分支设置：菜单在 App 层，表单在工作台层，
-        // 请求次数变了就弹当前分支的设置表单，和侧边栏右键
-        // “分支设置…”同一张。
-        .onChange(of: store.showRoleSettingsRequest) { _, _ in
-            if let role = store.role { sheet = .settings(role) }
-        }
-        // ⌘⌥⇧, 打开当前项目设置：同当前分支设置，菜单在
-        // App 层、表单在工作台层，请求次数变了就弹当前
-        // 项目的设置表单，和项目菜单“项目设置…”同一张。
-        .onChange(of: store.showProjectSettingsRequest) { _, _ in
-            if let project = store.project { sheet = .projectSettings(project) }
-        }
-        // ⌘⌥⇧X 导出整个项目为 Markdown：同项目设置，菜单
-        // 在 App 层、保存面板在工作台层，请求次数变了就走
-        // 现成的导出，和项目菜单同一份内容。
-        .onChange(of: store.exportProjectRequest) { _, _ in
-            if let project = store.project { exportProject(project) }
+        // ⌘⌥, 当前分支设置 / ⌘⌥⇧, 当前项目设置 / ⌘⌥⇧X
+        // 导出整个项目 / ⌘⌥/ 选择会话：菜单在 App 层，表单
+        // 和保存面板在工作台层，请求次数变了就弹对应的
+        // 表单或走现成的导出，和侧边栏右键、项目菜单同一
+        // 张表、同一份内容。四项共用一个 onChange 按下标
+        // 分发，不拉长 body 修饰链。
+        .onChange(of: [store.showRoleSettingsRequest,
+                       store.showProjectSettingsRequest,
+                       store.exportProjectRequest,
+                       store.showSessionPickerRequest]) { old, new in
+            if new[0] != old[0] {
+                if let role = store.role { sheet = .settings(role) }
+            } else if new[1] != old[1] {
+                if let project = store.project { sheet = .projectSettings(project) }
+            } else if new[2] != old[2] {
+                if let project = store.project { exportProject(project) }
+            } else if new[3] != old[3] {
+                if let role = store.role { sheet = .sessions(role) }
+            }
         }
         // 全局搜索跳到交接卡：搜索面板关掉后，再把卡片详情页弹出来；
         // 面板还开着时直接弹会被 SwiftUI 拦掉，所以等它关掉再弹。
@@ -1072,6 +1125,15 @@ struct WorkspaceView: View {
             // 右键直接打开那一支的设置页，和对话头入口同一张表。
             Button("分支设置…") { sheet = .settings(role) }
             Button(role.pinned ? "取消置顶" : "置顶分支") { store.togglePin(role.id) }
+            // 上移 / 下移一位（Linear / Slack 侧边栏排序的思路）：
+            // 拖拽在分支多时不好拖，右键挪一位更稳；只在同组内
+            // 挪，已经在同组最前 / 最后时对应项禁用。
+            if !role.archived {
+                Button("分支上移") { store.moveRole(role.id, offset: -1) }
+                    .disabled(!store.canMoveRole(role.id, offset: -1))
+                Button("分支下移") { store.moveRole(role.id, offset: 1) }
+                    .disabled(!store.canMoveRole(role.id, offset: 1))
+            }
             // 标为已读（Slack 右键标为已读的思路）：只清这一个分支的未读
             // 角标，不用点进去再退出来；没未读时不给这一项。
             if role.unreadCount > 0 {
