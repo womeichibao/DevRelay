@@ -336,6 +336,14 @@ struct WorkspaceView: View {
                             // 复制项目名（Finder / VS Code 复制名称的思路）：
                             // 写周报、建同名目录时不用对着菜单一个字一个字敲。
                             Button("复制项目名") { _ = copyMessageText(project.name) }
+                            // 复制项目备注（Notion 复制页面说明的思路，
+                            // 和复制项目名同一条线）：备注里写着这个
+                            // 项目是干嘛的，贴进周报或交接文档不用
+                            // 先进项目设置对着文本框选；没写备注时
+                            // 不给这一项。
+                            if !project.note.trimmed.isEmpty {
+                                Button("复制项目备注") { _ = copyMessageText(project.note.trimmed) }
+                            }
                             // 导出整个项目（Notion 的导出整个工作区思路）：全部支的对话
                             // 写进一个 Markdown 文件，归档留底或发给别人看，不用一个
                             // 分支一个分支导；数据备份是 JSON、只给恢复用。
@@ -1016,6 +1024,13 @@ struct WorkspaceView: View {
             // 复制分支名（Finder / VS Code 复制名称的思路）：写文档、
             // 汇报里提这个分支时不用对着侧边栏一个字一个字敲。
             Button("复制分支名") { _ = copyMessageText(role.name) }
+            // 复制分支备注（Notion 复制页面说明的思路，和复制
+            // 分支名同一条线）：备注里写着这个分支负责什么，
+            // 贴进汇报或交接文档不用先进分支设置对着文本框
+            // 选；没写备注时不给这一项。
+            if !role.note.trimmed.isEmpty {
+                Button("复制分支备注") { _ = copyMessageText(role.note.trimmed) }
+            }
             // 复制会话 ID（VS Code 复制会话标识的思路）：去终端里按
             // ID 恢复 Codex / Claude 会话时，分支设置里能复制，侧边栏
             // 右键也能直接复制，不用先进设置页；没绑会话时不给。
@@ -1212,6 +1227,9 @@ private struct ConversationView: View {
     // 对话内搜索选项：区分大小写 / 全词匹配，默认都关着，和以前的行为一致。
     @State private var searchCaseSensitive = false
     @State private var searchWholeWord = false
+    // 对话内搜索只看有附件：记得某句话是跟着截图或文件一起
+    // 发的时，只在带了附件的消息里找，默认关着。
+    @State private var searchAttachmentsOnly = false
     // 跳转目标高亮：全局搜索、未读分隔线、按日期跳转、附件定位跳过来时，
     // 只滚到那条消息还不够，长对话里一眼找不到它；⌘F 的当前匹配有淡色底，
     // 跳过来的目标也一样给三秒淡色底，找得到再消失。
@@ -1265,7 +1283,8 @@ private struct ConversationView: View {
     private var searchMatches: [RelayMessage] {
         ConversationSearch.matches(in: displayedMessages, query: searchText, text: searchableMessageText,
                                    options: ConversationSearch.Options(caseSensitive: searchCaseSensitive,
-                                                                       wholeWord: searchWholeWord))
+                                                                       wholeWord: searchWholeWord,
+                                                                       attachmentsOnly: searchAttachmentsOnly))
     }
 
     /// 对话内搜索用的正文：正文加附件名；复制和引用仍用 messageText，
@@ -1895,6 +1914,25 @@ private struct ConversationView: View {
                 .buttonStyle(.plain)
                 .help("全词匹配：只找独立成词的命中")
                 .accessibilityLabel("全词匹配")
+                // 只看有附件（Slack 搜索按内容类型筛的思路，和
+                // 全局搜索、收藏一览只看有附件同一条线）：记得
+                // 某句话是跟着截图或文件一起发的时，只在带了
+                // 附件的消息里找，匹配计数跟着走。
+                Button { searchAttachmentsOnly.toggle() } label: {
+                    HStack(spacing: 3) {
+                        Image(systemName: "paperclip")
+                            .font(.system(size: 9, weight: .semibold))
+                        Text("附件")
+                    }
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(searchAttachmentsOnly ? RelayPalette.paper : RelayPalette.muted)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 3)
+                    .background(searchAttachmentsOnly ? RelayPalette.ink : Color.clear, in: Capsule())
+                }
+                .buttonStyle(.plain)
+                .help("只在带了附件的消息里找")
+                .accessibilityLabel("只看有附件的消息")
                 Button { jumpToMatch(proxy: proxy, direction: -1) } label: {
                     Label("上一个匹配", systemImage: "chevron.up").labelStyle(.iconOnly)
                 }
@@ -1926,6 +1964,7 @@ private struct ConversationView: View {
         // 切搜索选项后匹配变了，从第一条重数，和改搜索词是同一条路。
         .onChange(of: searchCaseSensitive) { _, _ in matchIndex = 0 }
         .onChange(of: searchWholeWord) { _, _ in matchIndex = 0 }
+        .onChange(of: searchAttachmentsOnly) { _, _ in matchIndex = 0 }
     }
 
     private func jumpToMatch(proxy: ScrollViewProxy, direction: Int) {
@@ -3405,6 +3444,10 @@ private struct HandoffPane: View {
     // 什么先不确认、要等谁，审卡前先把留过话的几张挑出来看；
     // 和接收/来源一样是本项目的临时口径，不记进偏好。
     @State private var filterNotedOnly = false
+    // 只看有附件（Slack 搜索按内容类型筛的思路，和全局搜索、
+    // 收藏一览只看有附件同一条线）：口令跟着截图或文件一起
+    // 派的卡，审之前先挑出来对着图看；临时口径，不记进偏好。
+    @State private var filterAttachmentsOnly = false
     @State private var filterQuery = ""
     // 交接卡分组（Linear 的分组视图）：待处理卡多时按接收分支或按状态分段列出，
     // 找某个分支或某类状态的卡不用在整列里扫；分组在筛选之后做，只分筛出来的卡。
@@ -3431,6 +3474,7 @@ private struct HandoffPane: View {
     private var filtering: Bool {
         filterStatus != .all || filterTarget != nil || filterSource != nil
             || filterKind != nil || filterRange != .all || filterNotedOnly
+            || filterAttachmentsOnly
             || !filterQuery.trimmed.isEmpty
     }
 
@@ -3441,7 +3485,9 @@ private struct HandoffPane: View {
                            status: filterStatus, target: filterTarget,
                            source: filterSource, kind: filterKind,
                            query: filterQuery, range: filterRange,
-                           notedOnly: filterNotedOnly, sortOrder: sortOrder,
+                           notedOnly: filterNotedOnly,
+                           attachmentsOnly: filterAttachmentsOnly,
+                           sortOrder: sortOrder,
                            roleName: { project.role($0)?.name })
     }
 
@@ -3783,6 +3829,7 @@ private struct HandoffPane: View {
                         filterKind = nil
                         filterRange = .all
                         filterNotedOnly = false
+                        filterAttachmentsOnly = false
                         filterQuery = ""
                         grouping = .none
                         sortOrder = .oldestFirst
@@ -3895,6 +3942,27 @@ private struct HandoffPane: View {
                 .fixedSize()
                 .help("只看写了备注的交接卡")
                 .accessibilityLabel("只看有备注的交接卡")
+                // 只看有附件药丸：口令跟着截图或文件一起派的卡，
+                // 审之前先挑出来对着图看，和状态、类型、时间、
+                // 备注、关键字叠加筛，导出跟着走；开关状态写在
+                // 药丸上，忘了开过也看得出来。
+                Button { filterAttachmentsOnly.toggle() } label: {
+                    HStack(spacing: 3) {
+                        Image(systemName: "paperclip")
+                            .font(.system(size: 9, weight: .semibold))
+                        Text("只看有附件")
+                    }
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(filterAttachmentsOnly ? RelayPalette.paper : RelayPalette.muted)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background(filterAttachmentsOnly ? RelayPalette.ink : Color.clear, in: Capsule())
+                    .overlay { Capsule().strokeBorder(RelayPalette.line).allowsHitTesting(false) }
+                }
+                .buttonStyle(.plain)
+                .fixedSize()
+                .help("只看带了附件的交接卡")
+                .accessibilityLabel("只看有附件的交接卡")
             }
         }
     }
