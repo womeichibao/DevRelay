@@ -247,6 +247,11 @@ enum KeyboardShortcuts {
         KeyboardShortcutItem(id: "next-branch-note-role", keys: "⌃⌥⌘R", action: "下一个有分支备注的分支"),
         KeyboardShortcutItem(id: "prev-branch-note-role", keys: "⌃⌥⌘⇧R", action: "上一个有分支备注的分支"),
         KeyboardShortcutItem(id: "next-cancelled-role", keys: "⌃⌥⌘S", action: "下一个有已中止消息的分支"),
+        KeyboardShortcutItem(id: "prev-cancelled-role", keys: "⌃⌥⌘⇧S", action: "上一个有已中止消息的分支"),
+        KeyboardShortcutItem(id: "next-bound-session-role", keys: "⌃⌥⌘T", action: "下一个已绑会话的分支"),
+        KeyboardShortcutItem(id: "prev-bound-session-role", keys: "⌃⌥⌘⇧T", action: "上一个已绑会话的分支"),
+        KeyboardShortcutItem(id: "next-queued-role", keys: "⌃⌥⌘U", action: "下一个有排队消息的分支"),
+        KeyboardShortcutItem(id: "prev-queued-role", keys: "⌃⌥⌘⇧U", action: "上一个有排队消息的分支"),
     ]
 
     /// 按按键或动作筛（Raycast 命令面板的搜索思路）：快捷键攒到二十多条，
