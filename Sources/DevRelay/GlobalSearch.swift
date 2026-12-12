@@ -457,6 +457,16 @@ enum GlobalSearch {
         return hits.filter { $0.message.model?.trimmed == model }
     }
 
+    /// 只看有备注的卡片命中（Linear 只看带评论议题的思路，和
+    /// 交接面板只看有备注同一条线）：备注里写着为什么先不确认、
+    /// 要等谁，搜一个词时同句话在没备注的卡上也出现过，只想
+    /// 看当时留过话的那几张；备注只有空白的不算，关着时原样
+    /// 返回。只筛卡片区，分支、消息、附件结果不受影响，和按
+    /// 发送者筛同一口径。纯函数，方便测试。
+    static func filtered(_ hits: [CardHit], notedOnly: Bool) -> [CardHit] {
+        notedOnly ? hits.filter { !$0.card.note.trimmed.isEmpty } : hits
+    }
+
     /// 命中词分段（GitHub / Linear 的搜索结果思路）：摘要里光写命中处前后
     /// 的上下文还不够，命中词本身加粗才一眼看到为什么这条被搜出来；
     /// Markdown 渲染里做命中高亮成本高、容易把渲染弄乱，摘要是纯文本，
