@@ -950,6 +950,9 @@ struct CardReviewSheet: View {
     // 逐张审卡（Linear 收件箱的思路）：待确认卡一多，审完一张直接跳下一张，
     // 不用关掉再点；没有下一张时审完就关掉。由 WorkspaceView 按待确认列表算好传进来。
     var nextPendingID: UUID? = nil
+    // 上一张待确认：逐张审卡时想回看刚审过的那张，不用关掉详情
+    // 再去列表里找；和下一张同一条线，由 WorkspaceView 算好传进来。
+    var previousPendingID: UUID? = nil
     var pendingRemaining: Int = 0
     var advance: ((UUID) -> Void)? = nil
 
@@ -1488,6 +1491,17 @@ struct CardReviewSheet: View {
                 Button("撤销卡片", role: .destructive) { confirmation = .cancel }
                     .relayAction()
                 Button("编辑") { editing = card }.relayAction()
+                // 回看上一张待确认：审到一半想对照刚审过的那张，
+                // 不用关掉详情再去列表里找；没有上一张时不显示。
+                if let previous = previousPendingID {
+                    Button {
+                        advance?(previous)
+                    } label: {
+                        Label("上一张待确认", systemImage: "chevron.left")
+                    }
+                    .relayAction()
+                    .help("跳到上一张待确认")
+                }
                 // 逐张审卡：不用关掉详情页再点下一张，直接跳过去；
                 // 没有下一张时不显示，审完确认就关掉。
                 if let next = nextPendingID {
@@ -2259,6 +2273,9 @@ struct GlobalSearchSheet: View {
     // 搜索范围：项目一多同句话在别的项目里也命中，开着时只搜当前
     // 打开的项目；偏好记下来，下次打开接着上次的范围。
     @State private var currentProjectOnly: Bool
+    // 消息按发送者筛：同句话自己发过、AI 也回过时只看一边的；
+    // 只筛消息区，偏好记下来，下次打开接着上次的口径。
+    @State private var speaker: MessageSpeaker
     @Environment(\.dismiss) private var dismiss
     // 键盘选中的行：上下键在全部结果之间移动，回车打开当前行；
     // 查询或排序变了就回到第一行，旧下标别指到不存在的行。
@@ -2276,12 +2293,14 @@ struct GlobalSearchSheet: View {
         _timeRange = State(initialValue: preferences.timeRange)
         _options = State(initialValue: preferences.options)
         _currentProjectOnly = State(initialValue: preferences.currentProjectOnly)
+        _speaker = State(initialValue: preferences.speaker)
     }
 
     private func savePreferences() {
         GlobalSearchPreferences(sort: sort, kind: kind,
                                 timeRange: timeRange, options: options,
-                                currentProjectOnly: currentProjectOnly).save()
+                                currentProjectOnly: currentProjectOnly,
+                                speaker: speaker).save()
     }
 
     /// 实际搜的项目：只搜当前项目开着且有当前项目时就那一个，
@@ -2306,8 +2325,10 @@ struct GlobalSearchSheet: View {
 
     private var allHits: [GlobalSearch.Hit] {
         GlobalSearch.filtered(
-            GlobalSearch.sorted(GlobalSearch.search(in: scopedProjects, query: query, options: options), by: sort),
-            range: timeRange)
+            GlobalSearch.filtered(
+                GlobalSearch.sorted(GlobalSearch.search(in: scopedProjects, query: query, options: options), by: sort),
+                range: timeRange),
+            speaker: speaker)
     }
 
     private var allCardHits: [GlobalSearch.CardHit] {
@@ -2531,6 +2552,31 @@ struct GlobalSearchSheet: View {
                         .menuStyle(.borderlessButton)
                         .help("只看某一类搜索结果")
                         .accessibilityLabel("搜索结果类型，当前\(kind.title)")
+                        // 消息发送者：同句话自己发过、AI 也回过时只看一边的，
+                        // 和收藏一览、附件一览按发送者筛同一条线；只筛消息区，
+                        // 分支、卡片、附件结果不受影响。
+                        Menu {
+                            ForEach(MessageSpeaker.allCases, id: \.self) { option in
+                                Button { speaker = option } label: {
+                                    if speaker == option {
+                                        Label(option.title, systemImage: "checkmark")
+                                    } else {
+                                        Text(option.title)
+                                    }
+                                }
+                            }
+                        } label: {
+                            HStack(spacing: 3) {
+                                Image(systemName: "person")
+                                    .font(.system(size: 9, weight: .medium))
+                                Text(speaker.title)
+                            }
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(speaker == .all ? RelayPalette.muted : RelayPalette.accent)
+                        }
+                        .menuStyle(.borderlessButton)
+                        .help("消息结果只看我的消息、AI 回复或交接消息")
+                        .accessibilityLabel("消息发送者，当前\(speaker.title)")
                         // 结果排序：同句话在好几个分支出现过时，最新优先先看到
                         // 最近那条；默认按分支顺序，和对话里的顺序一致。
                         Menu {
@@ -2941,6 +2987,7 @@ struct GlobalSearchSheet: View {
             .onChange(of: timeRange) { _, _ in selectedIndex = 0; savePreferences() }
             .onChange(of: options) { _, _ in selectedIndex = 0; savePreferences() }
             .onChange(of: currentProjectOnly) { _, _ in selectedIndex = 0; savePreferences() }
+            .onChange(of: speaker) { _, _ in selectedIndex = 0; savePreferences() }
             // 键盘导航（⌘K 快速切换同款）：搜索框获焦时上下键在结果之间
             // 移动，回车打开当前行；没结果时不拦截，免得挡住别的按键。
             .onKeyPress(phases: .down) { press in
@@ -2960,9 +3007,32 @@ struct GlobalSearchSheet: View {
                 }
             }
         } actions: {
+            // 导出结果（和待处理总览、收藏一览导出同一条线）：搜到一堆
+            // 相关消息、卡片，整份贴进复盘时不用一条一条点开抄；导的
+            // 就是现在列出来的这几条，筛选都算数；没结果时不给入口。
+            Button("导出结果为 Markdown…") { exportResults() }
+                .relayAction()
+                .disabled(navigationItems.isEmpty)
+                .help("把现在列出来的搜索结果导出成 Markdown 文件")
             Button("关闭", role: .cancel) { dismiss() }
                 .relayAction(prominent: true)
                 .keyboardShortcut(.cancelAction)
+        }
+    }
+
+    private func exportResults() {
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = ConversationExport.filename(
+            base: "全局搜索-\(query.trimmed.capped(20))", fileExtension: "md")
+        panel.allowedContentTypes = [UTType(filenameExtension: "md") ?? .plainText]
+        panel.canCreateDirectories = true
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            try GlobalSearch.markdown(query: query, roles: roleHits, cards: cardHits,
+                                      messages: hits, attachments: attachmentHits)
+                .write(to: url, atomically: true, encoding: .utf8)
+        } catch {
+            store.errorMessage = "导出失败：\(error.localizedDescription)"
         }
     }
 }
@@ -2984,13 +3054,31 @@ struct PendingOverviewSheet: View {
     // 按卡片类型筛（Linear 按议题类型过滤的思路）：和交接面板的类型
     // 菜单同一条线，只想先审回传时不用一张一张认；临时口径，不持久化。
     @State private var filterKind: CardKind?
+    // 按项目筛（Linear 收件箱按项目过滤的思路）：项目一多总览里
+    // 好几个项目的卡混在一起，只想先清一个项目的时收窄到那个
+    // 项目；临时口径，不持久化，和类型筛选同一条线。
+    @State private var filterProjectID: UUID?
     // 键盘导航选中的行（Linear 收件箱键盘流的思路）：总览里几十张卡
     // 时上下键移动、回车打开，不用鼠标一张一张点；和全局搜索同一条线。
     @State private var selectedIndex = 0
 
     private var groups: [PendingOverview.Group] {
         PendingOverview.groups(projects: store.data.projects, overdueOnly: overdueOnly,
-                               query: query, kind: filterKind)
+                               query: query, kind: filterKind, projectID: filterProjectID)
+    }
+
+    /// 有待确认卡的项目：项目菜单只列这些，选了没卡的项目只会
+    /// 看到空态；每个项目几张待确认在菜单行里现算。
+    private var pendingProjects: [RelayProject] {
+        store.data.projects.filter { PendingOverview.totalPending(in: [$0]) > 0 }
+    }
+
+    /// 项目菜单当前选的项目名：没选时写“全部项目”。
+    private var filterProjectName: String {
+        guard let filterProjectID,
+              let project = store.data.projects.first(where: { $0.id == filterProjectID })
+        else { return "全部项目" }
+        return project.name
     }
 
     /// 键盘导航用的扁平卡列：按屏幕上的顺序排，上下键走的顺序和
@@ -3018,7 +3106,7 @@ struct PendingOverviewSheet: View {
         DialogFrame(title: "待处理总览", symbol: "tray.full", width: 560) {
             VStack(alignment: .leading, spacing: 12) {
                 HStack(spacing: 8) {
-                    Text(!query.trimmed.isEmpty || filterKind != nil
+                    Text(!query.trimmed.isEmpty || filterKind != nil || filterProjectID != nil
                          ? "筛出 \(shownCount) 张待确认交接，按最老优先排。"
                          : overdueOnly
                          ? "全部项目共 \(shownCount) 张超期待确认交接，按最老优先排。"
@@ -3026,6 +3114,44 @@ struct PendingOverviewSheet: View {
                         .font(.system(size: 12))
                         .foregroundStyle(RelayPalette.muted)
                     Spacer()
+                    // 项目菜单：只看一个项目的待确认，和只看超期、类型、
+                    // 关键字叠加筛，导出导的也是筛出来的这几张；菜单里
+                    // 只列有待确认卡的项目，每行写清几张。
+                    Menu {
+                        Button {
+                            filterProjectID = nil
+                        } label: {
+                            if filterProjectID == nil {
+                                Label("全部项目", systemImage: "checkmark")
+                            } else {
+                                Text("全部项目")
+                            }
+                        }
+                        ForEach(pendingProjects) { project in
+                            Button {
+                                filterProjectID = project.id
+                            } label: {
+                                if filterProjectID == project.id {
+                                    Label("\(project.name) · \(PendingOverview.totalPending(in: [project])) 张",
+                                          systemImage: "checkmark")
+                                } else {
+                                    Text("\(project.name) · \(PendingOverview.totalPending(in: [project])) 张")
+                                }
+                            }
+                        }
+                    } label: {
+                        HStack(spacing: 3) {
+                            Text(filterProjectName)
+                            Image(systemName: "chevron.up.chevron.down")
+                                .font(.system(size: 9, weight: .medium))
+                        }
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(filterProjectID == nil ? RelayPalette.muted : RelayPalette.accent)
+                    }
+                    .menuStyle(.borderlessButton)
+                    .fixedSize()
+                    .help("只看一个项目的待确认交接")
+                    .accessibilityLabel("待确认项目，当前\(filterProjectName)")
                     // 类型菜单：只看派单、回传或子需求合并，和只看超期、
                     // 关键字叠加筛，导出导的也是筛出来的这几张。
                     Menu {
@@ -3102,6 +3228,8 @@ struct PendingOverviewSheet: View {
                             .accessibilityHidden(true)
                         Text(!query.trimmed.isEmpty
                              ? "没有匹配「\(query.trimmed)」的待确认交接"
+                             : filterProjectID != nil
+                             ? "这个项目暂无符合筛选的待确认交接"
                              : filterKind != nil
                              ? "暂无\(filterKind?.title ?? "")待确认交接"
                              : overdueOnly ? "暂无超期待确认交接" : "暂无待确认交接")
@@ -3220,6 +3348,7 @@ struct PendingOverviewSheet: View {
             // 筛选一变选中下标回到第一行，旧下标别指到不存在的行。
             .onChange(of: query) { _, _ in selectedIndex = 0 }
             .onChange(of: filterKind) { _, _ in selectedIndex = 0 }
+            .onChange(of: filterProjectID) { _, _ in selectedIndex = 0 }
             .onChange(of: overdueOnly) { _, _ in selectedIndex = 0 }
             // 键盘导航（全局搜索同款）：搜索框获焦时上下键在卡之间移动，
             // 回车打开当前行；没卡时不拦截，免得挡住别的按键。
