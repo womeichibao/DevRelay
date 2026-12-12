@@ -566,6 +566,16 @@ struct DevRelayApp: App {
                        : "导出全部交接记录…") { store.requestExportHandoffRecords() }
                     .keyboardShortcut("o", modifiers: [.command, .shift])
                     .disabled(store.handoffRecordCount == 0)
+                // 清理已完成交接卡（Linear 清理已完成议题的键盘
+                // 入口）：已回传和已撤销的卡攒多了记录越来越长，
+                // ⌘⌥Z 直接弹确认框一次清掉，菜单里写清几张；
+                // 一张已完成的都没有时禁用。确认后才清，不
+                // 直接删，待处理和等待回传的不动。
+                Button(store.finishedCardCount > 0
+                       ? "清理已完成交接卡（\(store.finishedCardCount) 张）…"
+                       : "清理已完成交接卡…") { store.requestClearFinishedCards() }
+                    .keyboardShortcut("z", modifiers: [.command, .option])
+                    .disabled(store.finishedCardCount == 0)
                 // 保存最后一条 AI 回复为文件（ChatGPT / Notion 把
                 // 回复带走的键盘入口）：整段方案想留一份到项目
                 // 文档里时 ⌘⌥X 直接弹保存面板，不用滚到那条
@@ -636,6 +646,19 @@ struct DevRelayApp: App {
                        : "清空排队消息") { store.clearCurrentQueue() }
                     .keyboardShortcut("k", modifiers: [.command, .option, .shift])
                     .disabled(!store.canClearQueue)
+                // 复制全部排队消息（Slack 复制待发队列的键盘
+                // 入口）：排了几句想留一份到别处、或清队列前
+                // 先备份时 ⌘⌥; 一次抄走，一行一条按发送
+                // 顺序，菜单里写清几条；没排队或排的全是纯
+                // 附件时禁用。复制没有已复制反馈，和其它
+                // 复制项同一口径。
+                Button(store.currentQueuedCount > 0
+                       ? "复制全部排队消息（\(store.currentQueuedCount) 条）"
+                       : "复制全部排队消息") {
+                    if let text = store.currentQueuedText { copyMessageText(text) }
+                }
+                    .keyboardShortcut(";", modifiers: [.command, .option])
+                    .disabled(store.currentQueuedText == nil)
                 // 刷新当前分支会话（VS Code 刷新视图的键盘
                 // 入口）：在终端里接着这个会话聊了几句时
                 // ⌘⌥R 重新读一遍原生历史，不用摸到对话头
@@ -643,6 +666,14 @@ struct DevRelayApp: App {
                 Button("刷新当前分支会话") { store.requestRefreshSession() }
                     .keyboardShortcut("r", modifiers: [.command, .option])
                     .disabled(!store.canRefreshSession)
+                // 选择当前分支已有会话（VS Code 切换会话的键盘
+                // 入口）：在终端里新开的 Codex / Claude 会话想
+                // 接到这一支上时 ⌘⌥/ 直接弹选择器，选完直接
+                // 落盘，不用先进分支设置再点“选择会话…”；
+                // 自配模型、已归档或正在执行时禁用。
+                Button("选择当前分支已有会话…") { store.requestSessionPicker() }
+                    .keyboardShortcut("/", modifiers: [.command, .option])
+                    .disabled(!store.canOpenSessionPicker)
                 Divider()
                 // 置顶当前分支（Slack 钉选频道的键盘入口）：正在看
                 // 的这支想钉到侧边栏前面时 ⌘⌥⇧T 直接切换，不用回
@@ -653,6 +684,18 @@ struct DevRelayApp: App {
                 }
                 .keyboardShortcut("t", modifiers: [.command, .option, .shift])
                 .disabled(store.role == nil || store.role?.archived == true)
+                // 当前分支上移 / 下移（Linear / Slack 侧边栏排序
+                // 的键盘入口）：顺序决定侧边栏列法、上下切换和
+                // 序号走法，⌘⇧↑ / ⌘⇧↓ 直接挪一位，不用拖拽；
+                // 只在同组内挪，已经在同组最前 / 最后时对应
+                // 菜单项禁用。⌘⌥↑/↓ 是上下切分支，多按一个
+                // ⇧ 是挪当前分支本身。
+                Button("当前分支上移") { store.moveCurrentRole(offset: -1) }
+                    .keyboardShortcut(.upArrow, modifiers: [.command, .shift])
+                    .disabled(!store.canMoveCurrentRole(offset: -1))
+                Button("当前分支下移") { store.moveCurrentRole(offset: 1) }
+                    .keyboardShortcut(.downArrow, modifiers: [.command, .shift])
+                    .disabled(!store.canMoveCurrentRole(offset: 1))
                 // 本项目全部标为已读（Slack 全部标为已读的键盘
                 // 入口）：回来一看好几个分支都有未读角标时
                 // ⌘⌥⇧R 一次清掉，菜单里写清几条；没有未读时
@@ -706,6 +749,14 @@ struct DevRelayApp: App {
                        : "清空当前对话…") { store.requestClearCurrentConversation() }
                     .keyboardShortcut("z", modifiers: [.command, .option, .shift])
                     .disabled(!store.canClearCurrentConversation)
+                // 清空当前分支轮次记录（Linear 清空统计的键盘
+                // 入口）：换了模型想从干净基线重新算耗时时
+                // ⌘⇧0 直接弹确认框，不用先进分支设置找；
+                // 统计和最近记录都已经是空的时禁用。确认后
+                // 才清，之后跑的新轮次照常记。
+                Button("清空当前分支轮次记录…") { store.requestClearCurrentTurnHistory() }
+                    .keyboardShortcut("0", modifiers: [.command, .shift])
+                    .disabled(!store.canClearCurrentTurnHistory)
                 // 删除当前分支（Slack / Linear 删除频道的键盘
                 // 入口）：子需求讨论完、临时分支用完了 ⌘⇧⌫
                 // 直接弹确认框（写清条数），不用回侧边栏右键

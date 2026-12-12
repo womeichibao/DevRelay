@@ -208,6 +208,11 @@ struct WorkflowTests {
         try await tests.deleteCurrentProjectShortcut()
         try tests.saveCurrentDraftAsTemplateShortcut()
         try await tests.markAllProjectsReadShortcut()
+        try tests.moveCurrentRoleShortcut()
+        try tests.clearFinishedCardsShortcut()
+        try await tests.clearCurrentTurnHistoryShortcut()
+        try tests.sessionPickerShortcut()
+        try await tests.copyQueuedShortcut()
         try tests.messageDaysJumpTargetsListDays()
         try tests.dayCollapseTogglesExceptToday()
         try tests.dayCollapseCollapseAllExcludesToday()
@@ -443,7 +448,7 @@ struct WorkflowTests {
         try tests.sidebarWidthClampsAndPersists()
         try tests.handoffPaneWidthClampsAndPersists()
         try tests.claudeSessionsCarryLastActive()
-        print("工作流、模型、项目设置、附件与 Markdown 1367 项检查通过。")
+        print("工作流、模型、项目设置、附件与 Markdown 1449 项检查通过。")
     }
 
     func routesApprovedTaskAndResult() async throws {
@@ -5213,6 +5218,188 @@ struct WorkflowTests {
         try check(!store.markAllProjectsRead())
         try check(KeyboardShortcuts.all.contains { $0.id == "mark-all-projects-read" && $0.keys == "⌘⇧Y" })
         try check(KeyboardShortcuts.filter(query: "全部项目").contains { $0.id == "mark-all-projects-read" })
+    }
+
+    func moveCurrentRoleShortcut() throws {
+        // ⌘⇧↑ / ⌘⇧↓ 当前分支上移 / 下移：按侧边栏顺序在
+        // 同组内挪一位，置顶组和非置顶组不串，已经在同组
+        // 最前 / 最后时挪不动。快捷键已登记，敲“上移”能查到。
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = RelayStore(dataURL: directory.appending(path: "local.json")) { _, _, _, _, _ in
+            AgentReply(text: "好的。")
+        }
+        try check(!store.canMoveCurrentRole(offset: -1))
+        try check(!store.moveCurrentRole(offset: 1))
+        store.addProject(name: "示例", directory: directory.path)
+        let business = try require(store.project?.business)
+        let developer = try require(store.project?.roles.first { $0.kind == .developer })
+        let tester = try require(store.project?.roles.first { $0.kind == .tester })
+        // 主业务在最前，上移挪不动；下移后顺序是开发、主业务、测试。
+        try check(store.selectedRoleID == business.id)
+        try check(!store.canMoveCurrentRole(offset: -1))
+        try check(!store.moveCurrentRole(offset: -1))
+        try check(store.canMoveCurrentRole(offset: 1))
+        try check(store.moveCurrentRole(offset: 1))
+        try check(store.switchableRoles.map(\.id) == [developer.id, business.id, tester.id])
+        // 再下移一位到最后，下移就挪不动了；上移能挪回来。
+        try check(store.moveCurrentRole(offset: 1))
+        try check(store.switchableRoles.map(\.id) == [developer.id, tester.id, business.id])
+        try check(!store.canMoveCurrentRole(offset: 1))
+        try check(store.moveCurrentRole(offset: -1))
+        try check(store.switchableRoles.map(\.id) == [developer.id, business.id, tester.id])
+        // 测试置顶后在置顶组只有它一支，上下都挪不动，
+        // 不会因为挪一下掉进非置顶组。
+        store.togglePin(tester.id)
+        store.selectRole(tester.id)
+        try check(store.switchableRoles.map(\.id) == [tester.id, developer.id, business.id])
+        try check(!store.canMoveCurrentRole(offset: -1))
+        try check(!store.canMoveCurrentRole(offset: 1))
+        try check(!store.moveCurrentRole(offset: 1))
+        try check(store.switchableRoles.map(\.id) == [tester.id, developer.id, business.id])
+        // 非置顶组第一支上移也挪不动，不会串进置顶组。
+        store.selectRole(developer.id)
+        try check(!store.canMoveCurrentRole(offset: -1))
+        try check(KeyboardShortcuts.all.contains { $0.id == "move-role-up" && $0.keys == "⌘⇧↑" })
+        try check(KeyboardShortcuts.all.contains { $0.id == "move-role-down" && $0.keys == "⌘⇧↓" })
+        try check(KeyboardShortcuts.filter(query: "上移").contains { $0.id == "move-role-up" })
+    }
+
+    func clearFinishedCardsShortcut() throws {
+        // ⌘⌥Z 清理当前项目已完成的交接卡：一张已完成的
+        // 都没有时请求不发；撤销一张后计数对得上、请求
+        // 计数加一，确认后真的清掉、待确认的不动。快捷键
+        // 已登记，敲“清理已完成”能查到。
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = RelayStore(dataURL: directory.appending(path: "local.json")) { _, _, _, _, _ in
+            AgentReply(text: "好的。")
+        }
+        try check(store.finishedCardCount == 0)
+        try check(!store.requestClearFinishedCards())
+        store.addProject(name: "示例", directory: directory.path)
+        let project = try require(store.project)
+        let business = try require(project.business)
+        let developer = try require(project.roles.first { $0.kind == .developer })
+        try check(store.finishedCardCount == 0)
+        try check(!store.requestClearFinishedCards())
+        try check(store.clearFinishedCardsRequest == 0)
+        store.saveCard(RelayCard(source: business.id, target: developer.id,
+                                 title: "撤销的", brief: "做撤销的"))
+        store.saveCard(RelayCard(source: business.id, target: developer.id,
+                                 title: "待确认的", brief: "做待确认的"))
+        let cards = try require(store.project).cards
+        try check(cards.count == 2)
+        store.cancelCard(cards[0].id)
+        try check(store.finishedCardCount == 1)
+        try check(store.requestClearFinishedCards())
+        try check(store.clearFinishedCardsRequest == 1)
+        try check(store.clearFinishedCards(in: project.id) == 1)
+        try check(store.finishedCardCount == 0)
+        try check(try require(store.project).cards.map(\.id) == [cards[1].id])
+        try check(!store.requestClearFinishedCards())
+        try check(KeyboardShortcuts.all.contains { $0.id == "clear-finished-cards" && $0.keys == "⌘⌥Z" })
+        try check(KeyboardShortcuts.filter(query: "已完成的交接卡").contains { $0.id == "clear-finished-cards" })
+    }
+
+    func clearCurrentTurnHistoryShortcut() async throws {
+        // ⌘⇧0 清空当前分支轮次记录：没跑过轮次时请求不
+        // 发；跑完一轮后统计和最近记录都有，请求计数加一，
+        // 确认后真的清掉、再按请求不发。快捷键已登记，敲
+        // “轮次记录”能查到。
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = RelayStore(dataURL: directory.appending(path: "local.json")) { _, _, _, _, _ in
+            AgentReply(text: "好的。")
+        }
+        try check(!store.canClearCurrentTurnHistory)
+        try check(!store.requestClearCurrentTurnHistory())
+        store.addProject(name: "示例", directory: directory.path)
+        let business = try require(store.role)
+        try check(!store.canClearCurrentTurnHistory)
+        try check(store.send("核对退款规则"))
+        try await waitForTurns(store)
+        let afterTurn = try require(store.project?.role(business.id))
+        try check(afterTurn.turnStats != nil)
+        try check(!afterTurn.recentTurns.isEmpty)
+        try check(store.canClearCurrentTurnHistory)
+        try check(store.requestClearCurrentTurnHistory())
+        try check(store.clearCurrentTurnHistoryRequest == 1)
+        store.clearTurnHistory(for: business.id)
+        let cleared = try require(store.project?.role(business.id))
+        try check(cleared.turnStats == nil)
+        try check(cleared.recentTurns.isEmpty)
+        try check(!store.canClearCurrentTurnHistory)
+        try check(!store.requestClearCurrentTurnHistory())
+        try check(KeyboardShortcuts.all.contains { $0.id == "clear-turn-history" && $0.keys == "⌘⇧0" })
+        try check(KeyboardShortcuts.filter(query: "轮次记录").contains { $0.id == "clear-turn-history" })
+    }
+
+    func sessionPickerShortcut() throws {
+        // ⌘⌥/ 选择当前分支已有会话：没建项目时请求不发；
+        // 建好后请求计数加一，选完直接落盘不用再点保存，
+        // 绑的还是原来那个时什么都不做，解除绑定后会话
+        // ID 清掉；已归档的分支不能打开。快捷键已登记，
+        // 敲“已有会话”能查到。
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = RelayStore(dataURL: directory.appending(path: "local.json")) { _, _, _, _, _ in
+            AgentReply(text: "好的。")
+        }
+        try check(!store.canOpenSessionPicker)
+        try check(!store.requestSessionPicker())
+        store.addProject(name: "示例", directory: directory.path)
+        let business = try require(store.role)
+        let developer = try require(store.project?.roles.first { $0.kind == .developer })
+        try check(store.canOpenSessionPicker)
+        try check(store.requestSessionPicker())
+        try check(store.showSessionPickerRequest == 1)
+        let sessionID = "123e4567-e89b-12d3-a456-426614174000"
+        try check(store.bindSession(sessionID, for: business.id))
+        try check(store.project?.role(business.id)?.sessionID == sessionID)
+        try check(!store.bindSession(sessionID, for: business.id))
+        // 同一个会话不能再绑到另一支，saveRole 照常拦下。
+        try check(!store.bindSession(sessionID, for: developer.id))
+        try check(store.project?.role(developer.id)?.sessionID == nil)
+        store.errorMessage = nil
+        try check(store.bindSession(nil, for: business.id))
+        try check(store.project?.role(business.id)?.sessionID == nil)
+        try check(!store.bindSession(nil, for: business.id))
+        // 开发归档后切过去，会话选择器打不开。
+        try check(store.archiveRole(developer.id))
+        store.selectRole(developer.id)
+        try check(!store.canOpenSessionPicker)
+        try check(!store.requestSessionPicker())
+        try check(store.showSessionPickerRequest == 1)
+        try check(KeyboardShortcuts.all.contains { $0.id == "session-picker" && $0.keys == "⌘⌥/" })
+        try check(KeyboardShortcuts.filter(query: "已有会话").contains { $0.id == "session-picker" })
+    }
+
+    func copyQueuedShortcut() async throws {
+        // ⌘⌥; 复制全部排队消息：没建项目、或一条都没排时
+        // 没有可复制的、菜单项禁用；第一轮跑着时排两句，
+        // 文本一行一条、按发送顺序，跑完队列空了又没有
+        // 可复制的。快捷键已登记，敲“排队消息”能查到。
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let attempts = Attempts()
+        let store = RelayStore(dataURL: directory.appending(path: "local.json")) { _, _, _, _, _ in
+            if await attempts.next() == 1 { try await Task.sleep(for: .milliseconds(300)) }
+            return AgentReply(text: "已完成。")
+        }
+        try check(store.currentQueuedText == nil)
+        store.addProject(name: "示例", directory: directory.path)
+        try check(store.currentQueuedText == nil)
+        try check(store.send("第一句"))
+        try check(store.send("第二句先记下来"))
+        try check(store.send("第三句也记下来"))
+        try check(store.currentQueuedCount == 2)
+        try check(store.currentQueuedText == "第二句先记下来\n第三句也记下来")
+        try await waitForTurns(store)
+        try check(store.currentQueuedCount == 0)
+        try check(store.currentQueuedText == nil)
+        try check(KeyboardShortcuts.all.contains { $0.id == "copy-queued" && $0.keys == "⌘⌥;" })
+        try check(KeyboardShortcuts.filter(query: "排队消息").contains { $0.id == "copy-queued" })
     }
 
     func messageDaysJumpTargetsListDays() throws {
