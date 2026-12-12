@@ -1233,8 +1233,6 @@ private struct ConversationView: View {
     @State private var speakerFilter: MessageSpeaker = .all
     // 常用口令模板（Raycast / Slack 的 Snippets）：点一下把存好的口令填进输入框。
     @State private var showTemplates = false
-    // 分支附件一览（Slack / Linear 的文件浏览）：本分支发过的所有附件集中看。
-    @State private var showAttachments = false
     // 输入框高度（Slack / ChatGPT 的自适应输入框）：内容长了框跟着长高，
     // 56 到 180 之间，超过 180 在框内滚动。
     @State private var composerHeight: CGFloat = 56
@@ -1397,7 +1395,13 @@ private struct ConversationView: View {
             Text("你仍可查看对话与任务记录，也可以恢复分支。")
         }
         .sheet(isPresented: $showTemplates) { TemplatesSheet(store: store) }
-        .sheet(isPresented: $showAttachments) {
+        // 分支附件一览（Slack / Linear 的文件浏览）：本分支发过的所有
+        // 附件集中看；对话头按钮和“对话”菜单的 ⌘⇧A 都走 store
+        // 的标志位，和收藏一览同一条线。
+        .sheet(isPresented: Binding(
+            get: { store.showAttachments },
+            set: { store.showAttachments = $0 }
+        )) {
             AttachmentsSheet(store: store, role: role, messages: messages)
         }
     }
@@ -1562,11 +1566,11 @@ private struct ConversationView: View {
             .relayAction()
             .help("把当前对话全文（Markdown，带时间与交接卡）复制到剪贴板")
             .accessibilityLabel("复制对话全文")
-            Button { showAttachments = true } label: {
+            Button { store.showAttachments = true } label: {
                 Label("附件", systemImage: "paperclip").labelStyle(.iconOnly)
             }
             .relayAction()
-            .help("查看本分支发过的所有附件")
+            .help("查看本分支发过的所有附件 (⌘⇧A)")
             // 隐藏/显示左侧边栏（VS Code / Slack 的侧边栏开关）：14 英寸屏幕上
             // 对话区窄了就把侧边栏也藏起来，只留对话和交接面板，⌘B 也能切；
             // 藏起来后切项目、切分支走 ⌘K、⌘⌥←/→ 或待处理总览。
@@ -3438,11 +3442,20 @@ private struct HandoffPane: View {
                         }
                         .disabled(visibleCards.isEmpty)
                     }
+                    Divider()
+                    // 复制当前列出的（和待处理总览、收藏一览复制当前
+                    // 筛选同一条线）：审卡清单贴进周报只要剪贴板，
+                    // 不用先走保存面板存文件再打开抄；复制的就是
+                    // 屏幕上这几张，筛选和排序都算数，没卡时禁用。
+                    Button("复制当前列出的（\(visibleCards.count) 张）为 Markdown") {
+                        copyCards(visibleCards)
+                    }
+                    .disabled(visibleCards.isEmpty)
                 } label: {
                     Label("导出交接记录", systemImage: "square.and.arrow.up").labelStyle(.iconOnly)
                 }
                 .relayAction()
-                .help("把交接卡导出成 Markdown 文件")
+                .help("把交接卡导出或复制成 Markdown")
                 .accessibilityLabel("导出交接记录")
                 Button(action: newCard) {
                     Label("建卡", systemImage: "plus")
@@ -3572,6 +3585,14 @@ private struct HandoffPane: View {
     private func savePreferences() {
         HandoffPanePreferences(status: filterStatus, grouping: grouping,
                                sortOrder: sortOrder).save()
+    }
+
+    /// 把一叠交接卡复制成 Markdown：和导出同一份文本，只是进
+    /// 剪贴板不走保存面板，贴进周报不用先存文件再打开抄。
+    private func copyCards(_ cards: [RelayCard]) {
+        let text = CardExport.markdown(projectName: project.name, cards: cards,
+                                       roleName: { project.role($0)?.name })
+        _ = copyMessageText(text)
     }
 
     /// 把一叠交接卡写成 Markdown 文件：状态、路由、口令、验收都在里面，

@@ -233,6 +233,7 @@ struct WorkflowTests {
         try tests.starredOverviewFilterBySender()
         try tests.starredOverviewGroupsFilterByProject()
         try tests.starredOverviewGroupsFilterByRole()
+        try tests.starredOverviewGroupsFilterByTimeRange()
         try tests.starredOverviewFlattenedFollowsScreenOrder()
         try tests.starredOverviewMarkdownExportsShownEntries()
         try tests.starredOverviewSortOldestFirstReversesEntries()
@@ -242,6 +243,7 @@ struct WorkflowTests {
         try tests.quickSwitchFiltersByProjectNote()
         try tests.quickSwitchFiltersUnreadOnly()
         try tests.quickSwitchFiltersPendingOnly()
+        try tests.quickSwitchFiltersRunningOnly()
         try await tests.duplicateCardCopiesTaskAsPending()
         try tests.sendKeyPreferencePersists()
         try tests.cardGroupingSortsOldestAndNewestFirst()
@@ -277,6 +279,7 @@ struct WorkflowTests {
         try tests.conversationExportProjectMarkdown()
         try tests.cardNoteDecodesFromOldDataAndSaves()
         try tests.scrollShortcutsAreListed()
+        try tests.attachmentsShortcutIsListed()
         try tests.findShortcutsAreListed()
         try tests.roleConfigTextSummarizesSettings()
         try tests.roleConfigTextFilenameSanitizesName()
@@ -309,12 +312,13 @@ struct WorkflowTests {
         try tests.globalSearchTimeRangeFiltersHits()
         try tests.globalSearchFiltersMessagesBySender()
         try tests.globalSearchFiltersStarredOnly()
+        try tests.globalSearchFiltersAttachmentsOnly()
         try tests.globalSearchMarkdownExportsShownResults()
         try tests.appearancePreferenceMapsAndPersists()
         try tests.sidebarWidthClampsAndPersists()
         try tests.handoffPaneWidthClampsAndPersists()
         try tests.claudeSessionsCarryLastActive()
-        print("工作流、模型、项目设置、附件与 Markdown 422 项检查通过。")
+        print("工作流、模型、项目设置、附件与 Markdown 449 项检查通过。")
     }
 
     func routesApprovedTaskAndResult() async throws {
@@ -5561,6 +5565,59 @@ struct WorkflowTests {
         try check(StarredOverview.groups(projects: [projectA, projectB]).count == 2)
     }
 
+    func starredOverviewGroupsFilterByTimeRange() throws {
+        // 收藏一览按时间范围筛：今天 / 最近 7 天 / 最近 30 天只留
+        // 范围内的，口径和全局搜索一致；和发送者、关键字叠加；
+        // 不传范围时和以前一样全部都列，没收藏的不混进来。
+        let now = Date(timeIntervalSince1970: 1_700_000_000)
+        let day: TimeInterval = 24 * 3600
+        var projectA = RelayProject(name: "甲项目", directory: "/tmp/a")
+        var developerA = try require(projectA.roles.first { $0.kind == .developer })
+        developerA.messages = [
+            RelayMessage(isUser: true, text: "今天要点", starred: true, created: now),
+            RelayMessage(isUser: false, text: "三天前要点", starred: true,
+                         created: now.addingTimeInterval(-3 * day)),
+            RelayMessage(isUser: false, text: "十天前要点", starred: true,
+                         created: now.addingTimeInterval(-10 * day)),
+            RelayMessage(isUser: false, text: "四十天前要点", starred: true,
+                         created: now.addingTimeInterval(-40 * day)),
+            RelayMessage(isUser: false, text: "没收藏别混进来", created: now),
+        ]
+        projectA.roles.replaceByID(developerA)
+        var projectB = RelayProject(name: "乙项目", directory: "/tmp/b")
+        var businessB = try require(projectB.business)
+        businessB.messages = [
+            RelayMessage(isUser: false, text: "乙旧要点", starred: true,
+                          created: now.addingTimeInterval(-40 * day)),
+        ]
+        projectB.roles.replaceByID(businessB)
+        let projects = [projectA, projectB]
+        func texts(_ groups: [StarredOverview.Group]) -> [String] {
+            groups.first?.sections.first?.entries.map(\.message.text) ?? []
+        }
+        try check(StarredOverview.groups(projects: projects, now: now).count == 2)
+        try check(texts(StarredOverview.groups(projects: projects, now: now))
+                  == ["今天要点", "三天前要点", "十天前要点", "四十天前要点"])
+        try check(texts(StarredOverview.groups(projects: projects,
+                                               range: .today, now: now)) == ["今天要点"])
+        try check(texts(StarredOverview.groups(projects: projects,
+                                               range: .last7Days, now: now))
+                  == ["今天要点", "三天前要点"])
+        try check(texts(StarredOverview.groups(projects: projects,
+                                               range: .last30Days, now: now))
+                  == ["今天要点", "三天前要点", "十天前要点"])
+        // 乙项目只有四十天前的收藏，最近 7 天里整个项目不成组。
+        try check(StarredOverview.groups(projects: projects,
+                                         range: .last7Days, now: now).count == 1)
+        // 和发送者叠加：最近 7 天只看 AI 回复，只剩三天前要点。
+        try check(texts(StarredOverview.groups(projects: projects, sender: .ai,
+                                               range: .last7Days, now: now))
+                  == ["三天前要点"])
+        // 和关键字叠加：搜十天前再限最近 7 天，交集为空。
+        try check(StarredOverview.groups(projects: projects, query: "十天前",
+                                         range: .last7Days, now: now).isEmpty)
+    }
+
     func starredOverviewFlattenedFollowsScreenOrder() throws {
         // 收藏一览键盘导航：扁平列按屏幕上的顺序排——项目、分支段
         // （按分支顺序，不是收藏时间交错）、段内最新在上；每行带
@@ -5845,6 +5902,39 @@ struct WorkflowTests {
         let both = QuickSwitch.filter(items, query: "", unreadOnly: true, pendingOnly: true)
         try check(both.map(\.project) == ["甲项目"])
         try check(QuickSwitch.filter(items, query: "测试").map(\.name) == ["测试"])
+    }
+
+    func quickSwitchFiltersRunningOnly() throws {
+        // ⌘K 只看执行中：只留正在跑的分支，项目分组顺序不变；
+        // 和查询、只看未读、只看待确认叠加时都算数，关着时
+        // 和以前一样全列。
+        let projectA = UUID()
+        let projectB = UUID()
+        let items = [
+            QuickSwitchItem(id: UUID(), name: "开发", project: "甲项目", projectID: projectA,
+                            model: "gpt-5", pending: 2, archived: false, running: true, unread: 1),
+            QuickSwitchItem(id: UUID(), name: "测试", project: "甲项目", projectID: projectA,
+                            model: "claude", pending: 0, archived: false, unread: 3),
+            QuickSwitchItem(id: UUID(), name: "开发", project: "乙项目", projectID: projectB,
+                            model: "gpt-5", pending: 0, archived: false, running: true, unread: 0),
+            QuickSwitchItem(id: UUID(), name: "主业务", project: "乙项目", projectID: projectB,
+                            model: "gpt-5", pending: 0, archived: true, unread: 0),
+        ]
+        try check(QuickSwitch.filter(items, query: "").count == 4)
+        let running = QuickSwitch.filter(items, query: "", runningOnly: true)
+        try check(running.map(\.project) == ["甲项目", "乙项目"])
+        try check(running.map(\.name) == ["开发", "开发"])
+        try check(running.allSatisfy { $0.running })
+        try check(QuickSwitch.filter(items, query: "测试", runningOnly: true).isEmpty)
+        try check(QuickSwitch.filter(items, query: "开发", runningOnly: true).count == 2)
+        // 和只看待确认叠加：正在跑又有卡等着审的只剩甲项目开发。
+        let runningPending = QuickSwitch.filter(items, query: "",
+                                                pendingOnly: true, runningOnly: true)
+        try check(runningPending.map(\.project) == ["甲项目"])
+        // 三个开关叠加：正在跑、有未读又有待确认的还是甲项目开发。
+        let all = QuickSwitch.filter(items, query: "", unreadOnly: true,
+                                     pendingOnly: true, runningOnly: true)
+        try check(all.map(\.project) == ["甲项目"])
     }
 
     func duplicateCardCopiesTaskAsPending() async throws {
@@ -6714,6 +6804,47 @@ struct WorkflowTests {
         try check(partial.starredOnly == false)
     }
 
+    func globalSearchFiltersAttachmentsOnly() throws {
+        // 全局搜索只看有附件：记得某句话是跟着截图或文件一起发的
+        // 时只留带了附件的消息，顺序不变；附件为空数组的不算带了
+        // 附件；关着时原样返回，和发送者、只看收藏叠加时都算数。
+        let roleID = UUID()
+        let projectID = UUID()
+        func hit(_ message: RelayMessage) -> GlobalSearch.Hit {
+            GlobalSearch.Hit(roleID: roleID, roleName: "开发",
+                             projectID: projectID, projectName: "示例", message: message)
+        }
+        let hits = [
+            hit(RelayMessage(isUser: true, text: "登录截图在这",
+                             attachments: [RelayAttachment(name: "登录.png", isImage: true)],
+                             starred: true)),
+            hit(RelayMessage(isUser: false, text: "登录 AI 回的")),
+            hit(RelayMessage(isUser: false, text: "登录报告在这",
+                             attachments: [RelayAttachment(name: "登录.pdf", isImage: false)])),
+            hit(RelayMessage(isUser: true, text: "登录我又发的", attachments: [])),
+        ]
+        try check(GlobalSearch.filtered(hits, attachmentsOnly: false).count == 4)
+        try check(GlobalSearch.filtered(hits, attachmentsOnly: true).map(\.message.text)
+                  == ["登录截图在这", "登录报告在这"])
+        try check(GlobalSearch.filtered(
+            GlobalSearch.filtered(hits, speaker: .assistant), attachmentsOnly: true)
+            .map(\.message.text) == ["登录报告在这"])
+        try check(GlobalSearch.filtered(
+            GlobalSearch.filtered(hits, starredOnly: true), attachmentsOnly: true)
+            .map(\.message.text) == ["登录截图在这"])
+        // 只看有附件跟着筛选偏好一起存：新存的九段读回来还是
+        // 原样，旧版本存的八段照读、只看有附件回退关着，只看
+        // 收藏照旧读得懂。
+        let custom = GlobalSearchPreferences(starredOnly: true, attachmentsOnly: true)
+        try check(GlobalSearchPreferences.decode(custom.encoded) == custom)
+        let legacy = GlobalSearchPreferences.decode("newestFirst|cards|last7Days|1|1|1|assistant|1")
+        try check(legacy.starredOnly == true)
+        try check(legacy.attachmentsOnly == false)
+        let partial = GlobalSearchPreferences.decode("newestFirst|cards|last7Days|1|1|1|assistant|1|乱写")
+        try check(partial.starredOnly == true)
+        try check(partial.attachmentsOnly == false)
+    }
+
     func globalSearchMarkdownExportsShownResults() throws {
         // 全局搜索结果导出：按面板分区顺序写分支、交接卡、消息、附件，
         // 空的分区不写；消息写命中处摘要，卡带路由和状态，附件带大小。
@@ -6951,6 +7082,14 @@ struct WorkflowTests {
         let shortcuts = KeyboardShortcuts.all
         try check(shortcuts.contains { $0.id == "scroll-top" && $0.keys == "⌘↑" })
         try check(shortcuts.contains { $0.id == "scroll-bottom" && $0.keys == "⌘↓" })
+    }
+
+    func attachmentsShortcutIsListed() throws {
+        // 附件一览的 ⌘⇧A 登记在快捷键一览里，查得到才等于有；
+        // 敲“附件”也能搜到这一条。
+        let shortcuts = KeyboardShortcuts.all
+        try check(shortcuts.contains { $0.id == "attachments" && $0.keys == "⌘⇧A" })
+        try check(KeyboardShortcuts.filter(query: "附件").map(\.id) == ["attachments"])
     }
 
     func findShortcutsAreListed() throws {

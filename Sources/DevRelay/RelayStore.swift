@@ -104,6 +104,9 @@ final class RelayStore {
     var showPendingOverview = false
     /// 收藏一览是否打开：由侧边栏按钮和“前往”菜单的 ⌘⇧S 控制。
     var showStarredOverview = false
+    /// 附件一览是否打开：由对话头按钮和“对话”菜单的 ⌘⇧A 控制，
+    /// 打开的是当前分支发过的所有附件。
+    var showAttachments = false
     /// 右侧交接面板是否显示（VS Code / Slack 的面板开关思路）：14 英寸屏幕上
     /// 302 宽的面板一直占着，对话区就窄了；藏起来专心看对话，要审卡时再打开。
     /// 偏好存在 UserDefaults，重启后还在。

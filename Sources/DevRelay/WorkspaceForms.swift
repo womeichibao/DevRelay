@@ -2383,6 +2383,10 @@ struct GlobalSearchSheet: View {
     // 只看收藏的消息：收藏攒的是要点，搜词时只想看当时标过的
     // 那几条；只筛消息区，偏好记下来，和发送者同一条线。
     @State private var starredOnly: Bool
+    // 只看有附件的消息：记得某句话是跟着截图或文件一起发的时，
+    // 只看带了附件的那几条；只筛消息区，偏好记下来，和只看
+    // 收藏同一条线。
+    @State private var attachmentsOnly: Bool
     @Environment(\.dismiss) private var dismiss
     // 键盘选中的行：上下键在全部结果之间移动，回车打开当前行；
     // 查询或排序变了就回到第一行，旧下标别指到不存在的行。
@@ -2404,13 +2408,15 @@ struct GlobalSearchSheet: View {
         _currentProjectOnly = State(initialValue: preferences.currentProjectOnly)
         _speaker = State(initialValue: preferences.speaker)
         _starredOnly = State(initialValue: preferences.starredOnly)
+        _attachmentsOnly = State(initialValue: preferences.attachmentsOnly)
     }
 
     private func savePreferences() {
         GlobalSearchPreferences(sort: sort, kind: kind,
                                 timeRange: timeRange, options: options,
                                 currentProjectOnly: currentProjectOnly,
-                                speaker: speaker, starredOnly: starredOnly).save()
+                                speaker: speaker, starredOnly: starredOnly,
+                                attachmentsOnly: attachmentsOnly).save()
     }
 
     /// 实际搜的项目：只搜当前项目开着且有当前项目时就那一个，
@@ -2437,10 +2443,12 @@ struct GlobalSearchSheet: View {
         GlobalSearch.filtered(
             GlobalSearch.filtered(
                 GlobalSearch.filtered(
-                    GlobalSearch.sorted(GlobalSearch.search(in: scopedProjects, query: query, options: options), by: sort),
-                    range: timeRange),
-                speaker: speaker),
-            starredOnly: starredOnly)
+                    GlobalSearch.filtered(
+                        GlobalSearch.sorted(GlobalSearch.search(in: scopedProjects, query: query, options: options), by: sort),
+                        range: timeRange),
+                    speaker: speaker),
+                starredOnly: starredOnly),
+            attachmentsOnly: attachmentsOnly)
     }
 
     private var allCardHits: [GlobalSearch.CardHit] {
@@ -2582,6 +2590,25 @@ struct GlobalSearchSheet: View {
                             .foregroundStyle(RelayPalette.muted)
                             .lineLimit(1)
                         Spacer()
+                        // 只看有附件：记得某句话是跟着截图或文件一起
+                        // 发的时，只看带了附件的那几条；只筛消息区，
+                        // 开关状态写在药丸上，忘了上次开过也看得出来。
+                        Button { attachmentsOnly.toggle() } label: {
+                            HStack(spacing: 3) {
+                                Image(systemName: "paperclip")
+                                    .font(.system(size: 9, weight: .semibold))
+                                Text("只看有附件")
+                            }
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(attachmentsOnly ? RelayPalette.paper : RelayPalette.muted)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3)
+                            .background(attachmentsOnly ? RelayPalette.ink : Color.clear, in: Capsule())
+                            .overlay { Capsule().strokeBorder(RelayPalette.line).allowsHitTesting(false) }
+                        }
+                        .buttonStyle(.plain)
+                        .help("消息结果只看带了附件的")
+                        .accessibilityLabel("只看有附件的消息")
                         // 只看收藏：收藏攒的是要点，搜词时只想看当时
                         // 标过的那几条；只筛消息区，和发送者同一口径，
                         // 开关状态写在药丸上，忘了上次开过也看得出来。
@@ -3148,6 +3175,7 @@ struct GlobalSearchSheet: View {
             .onChange(of: currentProjectOnly) { _, _ in selectedIndex = 0; savePreferences() }
             .onChange(of: speaker) { _, _ in selectedIndex = 0; savePreferences() }
             .onChange(of: starredOnly) { _, _ in selectedIndex = 0; savePreferences() }
+            .onChange(of: attachmentsOnly) { _, _ in selectedIndex = 0; savePreferences() }
             // 键盘导航（⌘K 快速切换同款）：搜索框获焦时上下键在结果之间
             // 移动，回车打开当前行；没结果时不拦截，免得挡住别的按键。
             // 还没敲字、列着最近搜索时同一套键在最近搜索之间移动，
@@ -3681,6 +3709,10 @@ struct StarredOverviewSheet: View {
     // 在上，按时间顺序回看一串要点时切最旧在上；临时口径，
     // 不持久化，和发送者、项目筛选同一条线。
     @State private var sort: StarredOverview.Sort = .newestFirst
+    // 按时间范围筛（Slack / GitHub 搜索时间筛选的思路，和全局
+    // 搜索同一条线）：收藏攒了几个月，只想回看这周留的要点时
+    // 收窄到最近；临时口径，不持久化，和排序同一条线。
+    @State private var timeRange: GlobalSearch.TimeRange = .all
     // 键盘导航选中的行（Slack Saved Items / Raycast 列表键盘流的思
     // 路）：收藏攒多了上下键移动、回车跳到那条消息，不用鼠标一条
     // 一条点；和待处理总览、全局搜索同一条线。
@@ -3691,7 +3723,8 @@ struct StarredOverviewSheet: View {
 
     private var groups: [StarredOverview.Group] {
         StarredOverview.groups(projects: store.data.projects, query: query, sender: sender,
-                               projectID: filterProjectID, sort: sort, roleID: filterRoleID)
+                               projectID: filterProjectID, sort: sort, roleID: filterRoleID,
+                               range: timeRange)
     }
 
     /// 有收藏的项目：项目菜单只列这些，选了没收藏的项目只会看到
@@ -3754,7 +3787,7 @@ struct StarredOverviewSheet: View {
         DialogFrame(title: "收藏一览", symbol: "star", width: 560) {
             VStack(alignment: .leading, spacing: 12) {
                 HStack(spacing: 8) {
-                    Text(query.trimmed.isEmpty && sender == .all && filterProjectID == nil && filterRoleID == nil
+                    Text(query.trimmed.isEmpty && sender == .all && filterProjectID == nil && filterRoleID == nil && timeRange == .all
                          ? "全部项目共 \(total) 条收藏，点一下跳到那条消息。"
                          : "筛出 \(shown) 条收藏，点一下跳到那条消息。")
                         .font(.system(size: 12))
@@ -3912,6 +3945,34 @@ struct StarredOverviewSheet: View {
                     .fixedSize()
                     .help("只看一个分支的收藏")
                     .accessibilityLabel("收藏分支，当前\(filterRoleName)")
+                    // 时间菜单：只看最近留的收藏，和项目、分支、关键
+                    // 字、发送者叠加筛，导出导的也是筛出来的这几条；
+                    // 口径和全局搜索的时间范围一致。
+                    Menu {
+                        ForEach(GlobalSearch.TimeRange.allCases) { option in
+                            Button {
+                                timeRange = option
+                            } label: {
+                                if timeRange == option {
+                                    Label(option.title, systemImage: "checkmark")
+                                } else {
+                                    Text(option.title)
+                                }
+                            }
+                        }
+                    } label: {
+                        HStack(spacing: 3) {
+                            Text(timeRange.title)
+                            Image(systemName: "chevron.up.chevron.down")
+                                .font(.system(size: 9, weight: .medium))
+                        }
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(timeRange == .all ? RelayPalette.muted : RelayPalette.accent)
+                    }
+                    .menuStyle(.borderlessButton)
+                    .fixedSize()
+                    .help("只看某个时间范围内的收藏")
+                    .accessibilityLabel("收藏时间范围，当前\(timeRange.title)")
                 }
                 if groups.isEmpty {
                     VStack(spacing: 7) {
@@ -3921,6 +3982,7 @@ struct StarredOverviewSheet: View {
                         Text(total == 0 ? "暂无收藏消息"
                              : !query.trimmed.isEmpty ? "没有匹配「\(query.trimmed)」的收藏"
                              : sender != .all ? "没有\(sender.title)的收藏"
+                             : timeRange != .all ? "这个时间范围内暂无符合筛选的收藏"
                              : filterRoleID != nil ? "这个分支暂无符合筛选的收藏"
                              : "这个项目暂无符合筛选的收藏")
                             .font(.system(size: 12, weight: .medium))
@@ -4048,6 +4110,7 @@ struct StarredOverviewSheet: View {
             .onChange(of: filterProjectID) { _, _ in selectedIndex = 0 }
             .onChange(of: filterRoleID) { _, _ in selectedIndex = 0 }
             .onChange(of: sort) { _, _ in selectedIndex = 0 }
+            .onChange(of: timeRange) { _, _ in selectedIndex = 0 }
             // 键盘导航（待处理总览同款）：搜索框获焦时上下键在收藏之间
             // 移动，回车跳到当前行；没收藏时不拦截，免得挡住别的按键。
             .onKeyPress(phases: .down) { press in

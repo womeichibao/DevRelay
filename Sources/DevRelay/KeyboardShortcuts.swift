@@ -16,6 +16,7 @@ enum KeyboardShortcuts {
         KeyboardShortcutItem(id: "global-search", keys: "⌘⇧F", action: "在全部对话分支里搜索"),
         KeyboardShortcutItem(id: "pending-overview", keys: "⌘⇧T", action: "查看全部项目的待确认交接"),
         KeyboardShortcutItem(id: "starred-overview", keys: "⌘⇧S", action: "查看全部项目的收藏消息"),
+        KeyboardShortcutItem(id: "attachments", keys: "⌘⇧A", action: "查看本分支发过的所有附件"),
         KeyboardShortcutItem(id: "next-unread", keys: "⌘⇧U", action: "跳到下一个有未读的分支"),
         KeyboardShortcutItem(id: "confirm-card", keys: "⌘↩", action: "在卡片详情里确认发送"),
         KeyboardShortcutItem(id: "switcher", keys: "⌘K", action: "快速切换分支"),

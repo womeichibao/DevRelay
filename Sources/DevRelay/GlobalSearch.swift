@@ -436,6 +436,16 @@ enum GlobalSearch {
         starredOnly ? hits.filter { $0.message.starred } : hits
     }
 
+    /// 只看有附件的消息命中（Slack 搜索按内容类型筛的思路，和
+    /// 只看收藏同一条线）：记得某句话是跟着截图或文件一起发的，
+    /// 搜词时同句话在没带附件的消息里也出现过，只想看带了
+    /// 附件的那几条，点过去就能看原图原文件；关着时原样返回。
+    /// 只筛消息区，分支、卡片、附件结果不受影响，和按发送者
+    /// 筛同一口径。纯函数，方便测试。
+    static func filtered(_ hits: [Hit], attachmentsOnly: Bool) -> [Hit] {
+        attachmentsOnly ? hits.filter { !($0.message.attachments?.isEmpty ?? true) } : hits
+    }
+
     /// 命中词分段（GitHub / Linear 的搜索结果思路）：摘要里光写命中处前后
     /// 的上下文还不够，命中词本身加粗才一眼看到为什么这条被搜出来；
     /// Markdown 渲染里做命中高亮成本高、容易把渲染弄乱，摘要是纯文本，
