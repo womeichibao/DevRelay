@@ -6667,18 +6667,18 @@ struct WorkflowTests {
         store.saveCard(RelayCard(source: businessB.id, target: developerB.id,
                                  title: "乙放了两天的", brief: "也被漏了的卡",
                                  created: twoDaysAgo))
-        // 当前在乙的主业务：下一个绕回甲的开发，再下
-        // 一个到乙的开发，上一个退回甲的开发。
+        // 当前在乙的主业务：下一个先到乙的开发，再下
+        // 一个绕回甲的开发，上一个退回乙的开发。
         try check(store.selectedRoleID == businessB.id)
-        try check(store.jumpToNextOverdueRole())
-        try check(store.selectedProjectID == projectA.id)
-        try check(store.selectedRoleID == developerA.id)
         try check(store.jumpToNextOverdueRole())
         try check(store.selectedProjectID == projectB.id)
         try check(store.selectedRoleID == developerB.id)
-        try check(store.jumpToPreviousOverdueRole())
+        try check(store.jumpToNextOverdueRole())
         try check(store.selectedProjectID == projectA.id)
         try check(store.selectedRoleID == developerA.id)
+        try check(store.jumpToPreviousOverdueRole())
+        try check(store.selectedProjectID == projectB.id)
+        try check(store.selectedRoleID == developerB.id)
         try check(KeyboardShortcuts.all.contains { $0.id == "next-overdue-role" && $0.keys == "⌃⌘U" })
         try check(KeyboardShortcuts.all.contains { $0.id == "prev-overdue-role" && $0.keys == "⌃⌘⇧U" })
         try check(KeyboardShortcuts.filter(query: "超期待确认").contains { $0.id == "next-overdue-role" })
