@@ -178,6 +178,11 @@ struct WorkflowTests {
         try tests.copyRoleSessionShortcut()
         try await tests.markCurrentUnreadShortcut()
         try await tests.jumpFirstUnreadShortcut()
+        try tests.exportBackupShortcut()
+        try tests.importBackupShortcut()
+        try tests.toggleHandoffTabShortcut()
+        try tests.copyProjectNoteShortcut()
+        try tests.copyRoleNoteShortcut()
         try tests.messageDaysJumpTargetsListDays()
         try tests.dayCollapseTogglesExceptToday()
         try tests.dayCollapseCollapseAllExcludesToday()
@@ -413,7 +418,7 @@ struct WorkflowTests {
         try tests.sidebarWidthClampsAndPersists()
         try tests.handoffPaneWidthClampsAndPersists()
         try tests.claudeSessionsCarryLastActive()
-        print("工作流、模型、项目设置、附件与 Markdown 1106 项检查通过。")
+        print("工作流、模型、项目设置、附件与 Markdown 1139 项检查通过。")
     }
 
     func routesApprovedTaskAndResult() async throws {
@@ -4367,6 +4372,106 @@ struct WorkflowTests {
         try check(!store.jumpToFirstUnread())
         try check(KeyboardShortcuts.all.contains { $0.id == "jump-first-unread" && $0.keys == "⌘⌥J" })
         try check(KeyboardShortcuts.filter(query: "第一条未读").contains { $0.id == "jump-first-unread" })
+    }
+
+    func exportBackupShortcut() throws {
+        // ⌘⌥E 导出数据备份：一个项目都没有时导出来是空的、
+        // 菜单项禁用；建好项目后能导。快捷键已登记，敲
+        // “导出数据备份”能查到。
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = RelayStore(dataURL: directory.appending(path: "local.json")) { _, _, _, _, _ in
+            AgentReply(text: "好的。")
+        }
+        try check(!store.canExportBackup)
+        store.addProject(name: "示例", directory: directory.path)
+        try check(store.canExportBackup)
+        try check(KeyboardShortcuts.all.contains { $0.id == "export-backup" && $0.keys == "⌘⌥E" })
+        try check(KeyboardShortcuts.filter(query: "导出数据备份").contains { $0.id == "export-backup" })
+    }
+
+    func importBackupShortcut() throws {
+        // ⌘⌥O 从备份恢复：没数据时正是要恢复的时候，
+        // 菜单项不禁用，选完文件还有确认框。快捷键已
+        // 登记，敲“从备份恢复”能查到。
+        try check(KeyboardShortcuts.all.contains { $0.id == "import-backup" && $0.keys == "⌘⌥O" })
+        try check(KeyboardShortcuts.filter(query: "从备份恢复").contains { $0.id == "import-backup" })
+    }
+
+    func toggleHandoffTabShortcut() throws {
+        // ⌘⌥H 切换交接面板页签：没建项目时不能切、菜单项
+        // 禁用；建好后待处理和记录来回切，面板藏着时先
+        // 打开再切，按下去看得见切到哪页。快捷键已登记，
+        // 敲“交接面板”能查到。
+        defer { UserDefaults.standard.removeObject(forKey: HandoffPaneVisibility.defaultsKey) }
+        UserDefaults.standard.removeObject(forKey: HandoffPaneVisibility.defaultsKey)
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = RelayStore(dataURL: directory.appending(path: "local.json")) { _, _, _, _, _ in
+            AgentReply(text: "好的。")
+        }
+        try check(!store.canToggleHandoffTab)
+        try check(!store.toggleHandoffTab())
+        try check(!store.showHandoffHistory)
+        store.addProject(name: "示例", directory: directory.path)
+        try check(store.canToggleHandoffTab)
+        store.toggleHandoffPane()
+        try check(!store.showHandoffPane)
+        try check(store.toggleHandoffTab())
+        try check(store.showHandoffHistory)
+        try check(store.showHandoffPane)
+        try check(store.toggleHandoffTab())
+        try check(!store.showHandoffHistory)
+        try check(KeyboardShortcuts.all.contains { $0.id == "toggle-handoff-tab" && $0.keys == "⌘⌥H" })
+        try check(KeyboardShortcuts.filter(query: "交接面板").contains { $0.id == "toggle-handoff-tab" })
+    }
+
+    func copyProjectNoteShortcut() throws {
+        // ⌘⌥P 复制当前项目备注：没建项目、或没写备注时
+        // 没有可复制的、菜单项禁用；写了备注给出的就是
+        // 去掉首尾空白的备注，改成只有空白后又没有。
+        // 快捷键已登记，敲“项目备注”能查到。
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = RelayStore(dataURL: directory.appending(path: "local.json")) { _, _, _, _, _ in
+            AgentReply(text: "好的。")
+        }
+        try check(store.currentProjectNote == nil)
+        store.addProject(name: "示例", directory: directory.path, note: " 大众三期 ")
+        try check(store.currentProjectNote == "大众三期")
+        let project = try require(store.project)
+        try check(store.saveProject(project.id, name: project.name,
+                                    directory: project.directory, note: "SCR 管理系统"))
+        try check(store.currentProjectNote == "SCR 管理系统")
+        try check(store.saveProject(project.id, name: project.name,
+                                    directory: project.directory, note: "  "))
+        try check(store.currentProjectNote == nil)
+        try check(KeyboardShortcuts.all.contains { $0.id == "copy-project-note" && $0.keys == "⌘⌥P" })
+        try check(KeyboardShortcuts.filter(query: "项目备注").contains { $0.id == "copy-project-note" })
+    }
+
+    func copyRoleNoteShortcut() throws {
+        // ⌘⌥A 复制当前分支备注：没建项目、或没写备注时
+        // 没有可复制的、菜单项禁用；写了备注给出的就是
+        // 去掉首尾空白的备注，切到没写备注的分支又没有。
+        // 快捷键已登记，敲“分支备注”能查到。
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = RelayStore(dataURL: directory.appending(path: "local.json")) { _, _, _, _, _ in
+            AgentReply(text: "好的。")
+        }
+        try check(store.currentRoleNote == nil)
+        store.addProject(name: "示例", directory: directory.path)
+        try check(store.currentRoleNote == nil)
+        var role = try require(store.role)
+        role.note = " 只维护主 PRD "
+        try check(store.saveRole(role))
+        try check(store.currentRoleNote == "只维护主 PRD")
+        let developer = try require(store.project?.roles.first { $0.kind == .developer })
+        store.selectRole(developer.id)
+        try check(store.currentRoleNote == nil)
+        try check(KeyboardShortcuts.all.contains { $0.id == "copy-role-note" && $0.keys == "⌘⌥A" })
+        try check(KeyboardShortcuts.filter(query: "分支备注").contains { $0.id == "copy-role-note" })
     }
 
     func dayCollapseTogglesExceptToday() throws {

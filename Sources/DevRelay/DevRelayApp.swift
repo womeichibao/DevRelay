@@ -131,9 +131,34 @@ struct DevRelayApp: App {
                 }
                 .keyboardShortcut("w", modifiers: [.command, .option])
                 .disabled(store.project == nil)
+                // 复制当前项目备注（Notion 复制页面说明的键盘
+                // 思路）：备注里写着这个项目是干嘛的，贴进
+                // 汇报时 ⌘⌥P 直接进剪贴板，不用开项目菜单
+                // 点；没写备注时禁用。⌘⌥⇧P 是复制工作目录
+                // 路径，少按一个 ⇧ 是备注。
+                Button("复制当前项目备注") {
+                    if let note = store.currentProjectNote {
+                        _ = copyMessageText(note)
+                    }
+                }
+                .keyboardShortcut("p", modifiers: [.command, .option])
+                .disabled(store.currentProjectNote == nil)
                 Divider()
+                // 导出数据备份（Time Machine / Notion 导出工作区的
+                // 键盘入口）：换电脑、重装前 ⌘⌥E 直接弹保存面板
+                // 导一份 JSON，不用先开“文件”菜单找最后一项；
+                // 一个项目都没有时导出来是空的，菜单项禁用。
                 Button("导出数据备份…") { exportBackup() }
+                    .keyboardShortcut("e", modifiers: [.command, .option])
+                    .disabled(!store.canExportBackup)
+                // 从备份恢复（Time Machine / Notion 导入工作区的
+                // 键盘入口）：换了电脑、重装后 ⌘⌥O 直接弹文件
+                // 选择面板把备份导回来，不用先开“文件”菜单找；
+                // 没数据时正是要恢复的时候，所以不禁用。选完
+                // 文件还有确认框，恢复会替换当前全部数据这件
+                // 事不会误触。
                 Button("从备份恢复…") { importBackup() }
+                    .keyboardShortcut("o", modifiers: [.command, .option])
             }
             CommandMenu("前往") {
                 Button("快速切换分支…") { store.showQuickSwitcher = true }
@@ -238,6 +263,16 @@ struct DevRelayApp: App {
                 Button(store.showHandoffPane ? "隐藏交接面板" : "显示交接面板") { store.toggleHandoffPane() }
                     .keyboardShortcut("i", modifiers: [.command, .option])
                     .disabled(store.project == nil)
+                // 切换交接面板页签（Linear 页签切换的键盘入口）：
+                // 审完待处理想翻记录、或在记录页想回待处理时
+                // ⌘⌥H 直接切，不用摸到面板顶部的分段选择；
+                // 菜单里写当前是哪一页，面板藏着时先打开再切。
+                // 没选项目时禁用。
+                Button(store.showHandoffHistory
+                       ? "交接面板切到待处理"
+                       : "交接面板切到记录") { store.toggleHandoffTab() }
+                    .keyboardShortcut("h", modifiers: [.command, .option])
+                    .disabled(!store.canToggleHandoffTab)
                 Divider()
                 // 轮次完成时发系统通知（Slack / Mail 的后台通知思路）：Dock 跳一下
                 // 容易错过，横幅写着哪个分支跑完了、成功还是失败；默认开着，关掉后
@@ -541,6 +576,18 @@ struct DevRelayApp: App {
                        : "跳到第一条未读消息") { store.jumpToFirstUnread() }
                     .keyboardShortcut("j", modifiers: [.command, .option])
                     .disabled(!store.canJumpToFirstUnread)
+                // 复制当前分支备注（Notion 复制页面说明的键盘
+                // 思路）：备注里写着这个分支负责什么，贴进
+                // 汇报时 ⌘⌥A 直接进剪贴板，不用回侧边栏
+                // 右键找；没写备注时禁用。⌘⇧A 是附件一览，
+                // 多按一个 ⌥ 是分支备注。
+                Button("复制当前分支备注") {
+                    if let note = store.currentRoleNote {
+                        _ = copyMessageText(note)
+                    }
+                }
+                .keyboardShortcut("a", modifiers: [.command, .option])
+                .disabled(store.currentRoleNote == nil)
                 Divider()
                 // 重新生成（ChatGPT 重新生成的键盘入口）：回复不满意
                 // 时 ⌘⇧R 直接再跑一次，不用摸鼠标找回复旁的小按钮；
