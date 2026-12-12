@@ -52,6 +52,7 @@ struct WorkflowTests {
         try tests.attachmentListPreferencesRoundTripAndFallback()
         try tests.slashCommandsMatchAndExpand()
         try tests.slashMatchingIncludesPromptTemplates()
+        try tests.slashTemplateHintShowsBodyPreview()
         try tests.cardFilterAppliesStatusTargetQuery()
         try tests.cardFilterAppliesKind()
         try tests.cardFilterVisibleComposesFilterAndSort()
@@ -100,6 +101,7 @@ struct WorkflowTests {
         try tests.promptTemplatesSaveDeleteAndInsert()
         try tests.promptTemplateSavedFromSentMessage()
         try tests.promptTemplateDuplicateInsertsCopyAfterOriginal()
+        try tests.promptTemplatesMovedReorders()
         try tests.acceptanceChecklistParsesAndToggles()
         try tests.acceptanceChecklistProgressIsRatio()
         try tests.acceptanceChecklistUncheckedTextListsOnlyUnchecked()
@@ -223,6 +225,7 @@ struct WorkflowTests {
         try tests.starredOverviewGroupsAcrossProjects()
         try tests.starredOverviewSearchFiltersByKeyword()
         try tests.starredOverviewFilterBySender()
+        try tests.starredOverviewGroupsFilterByProject()
         try tests.starredOverviewFlattenedFollowsScreenOrder()
         try tests.starredOverviewMarkdownExportsShownEntries()
         try await tests.toggleStarredAcrossProjects()
@@ -296,7 +299,7 @@ struct WorkflowTests {
         try tests.appearancePreferenceMapsAndPersists()
         try tests.sidebarWidthClampsAndPersists()
         try tests.claudeSessionsCarryLastActive()
-        print("工作流、模型、项目设置、附件与 Markdown 290 项检查通过。")
+        print("工作流、模型、项目设置、附件与 Markdown 312 项检查通过。")
     }
 
     func routesApprovedTaskAndResult() async throws {
@@ -1710,6 +1713,24 @@ struct WorkflowTests {
         try check(capped.prefix(5).map(\.id) == SlashCommands.all.map(\.id))
     }
 
+    func slashTemplateHintShowsBodyPreview() throws {
+        // 斜杠建议模板行说明：写正文第一行非空行，选之前先看到要填
+        // 什么；太长截断加省略号，正文是空的退回“常用口令”；
+        // 内置指令的说明不变，模板按标题筛的口径也不变。
+        let templates = [
+            PromptTemplate(title: "查日志", body: "请看最近的错误日志并定位原因。\n第二行不显示"),
+        ]
+        try check(SlashCommands.matching("", templates: templates).last?.hint
+                  == "请看最近的错误日志并定位原因。")
+        try check(SlashCommands.templateHint(body: "\n\n  先跑回归再汇报  \n细节")
+                  == "先跑回归再汇报")
+        let long = SlashCommands.templateHint(body: String(repeating: "长", count: 40))
+        try check(long.count == 29)
+        try check(long.hasSuffix("…"))
+        try check(SlashCommands.templateHint(body: "   \n  ") == "常用口令")
+        try check(SlashCommands.matching("派").first?.hint == "让当前 AI 生成一张任务卡")
+    }
+
     func cardFilterAppliesStatusTargetQuery() throws {
         // 卡片筛选：状态、接收分支、关键字三者叠加；关键字查标题、口令、来源或接收分支名。
         var project = RelayProject(name: "示例", directory: "/tmp")
@@ -2584,6 +2605,34 @@ struct WorkflowTests {
         try check(again.map(\.title) == ["复查", "复查 副本 2", "复查 副本", "派单"])
         let orphan = PromptTemplates.duplicated(second, in: [first])
         try check(orphan.map(\.title) == ["复查", "派单 副本"])
+    }
+
+    func promptTemplatesMovedReorders() throws {
+        // 模板排序：上移/下移一位，顺序就是斜杠建议和模板菜单的
+        // 列法；挪出范围、模板不在列表里、offset 为 0 时原样返回；
+        // 连挪两次能把最后一条挪到最前面，id 和正文不变。
+        let first = PromptTemplate(title: "复查", body: "按验收条件复查")
+        let second = PromptTemplate(title: "派单", body: "开始下一阶段")
+        let third = PromptTemplate(title: "总结", body: "总结进展")
+        let templates = [first, second, third]
+        try check(PromptTemplates.moved(templates, id: third.id, offset: -1)
+                    .map(\.title) == ["复查", "总结", "派单"])
+        try check(PromptTemplates.moved(templates, id: first.id, offset: 1)
+                    .map(\.title) == ["派单", "复查", "总结"])
+        try check(PromptTemplates.moved(templates, id: first.id, offset: -1)
+                    .map(\.title) == ["复查", "派单", "总结"])
+        try check(PromptTemplates.moved(templates, id: third.id, offset: 1)
+                    .map(\.title) == ["复查", "派单", "总结"])
+        try check(PromptTemplates.moved(templates, id: UUID(), offset: -1)
+                    .map(\.title) == ["复查", "派单", "总结"])
+        try check(PromptTemplates.moved(templates, id: second.id, offset: 0)
+                    .map(\.title) == ["复查", "派单", "总结"])
+        let toFront = PromptTemplates.moved(
+            PromptTemplates.moved(templates, id: third.id, offset: -1),
+            id: third.id, offset: -1)
+        try check(toFront.map(\.title) == ["总结", "复查", "派单"])
+        try check(toFront.first?.id == third.id)
+        try check(toFront.first?.body == "总结进展")
     }
 
     func acceptanceChecklistParsesAndToggles() throws {
@@ -5223,6 +5272,48 @@ struct WorkflowTests {
         try check(aiByKeyword.first?.sections.first?.entries.first?.message.text == "接口定稿了")
         try check(StarredOverview.groups(projects: [project]).first?.count == 3)
         try check(StarredOverview.groups(projects: [project], sender: .all).first?.count == 3)
+    }
+
+    func starredOverviewGroupsFilterByProject() throws {
+        // 收藏一览按项目筛：只看一个项目时别的项目的收藏不进一览，
+        // 和发送者、关键字叠加；不传项目时和以前一样，全部项目都
+        // 留；选了没有收藏的项目、或不存在的项目，结果为空不报错。
+        let now = Date(timeIntervalSince1970: 1_700_000_000)
+        var projectA = RelayProject(name: "甲项目", directory: "/tmp/a")
+        var businessA = try require(projectA.business)
+        businessA.messages = [
+            RelayMessage(isUser: false, text: "甲结论", starred: true, created: now),
+            RelayMessage(isUser: true, text: "甲口径", starred: true,
+                         created: now.addingTimeInterval(3600)),
+        ]
+        projectA.roles.replaceByID(businessA)
+        var projectB = RelayProject(name: "乙项目", directory: "/tmp/b")
+        var businessB = try require(projectB.business)
+        businessB.messages = [
+            RelayMessage(isUser: false, text: "乙结论", starred: true, created: now),
+        ]
+        projectB.roles.replaceByID(businessB)
+        let projectC = RelayProject(name: "丙项目", directory: "/tmp/c")
+        let all = StarredOverview.groups(projects: [projectA, projectB, projectC])
+        try check(all.map(\.project.name) == ["甲项目", "乙项目"])
+        let onlyA = StarredOverview.groups(projects: [projectA, projectB, projectC],
+                                           projectID: projectA.id)
+        try check(onlyA.count == 1)
+        try check(onlyA.first?.sections.first?.entries.map(\.message.text)
+                  == ["甲口径", "甲结论"])
+        // 和发送者叠加：甲项目只看 AI 回复，只剩甲结论。
+        let aiA = StarredOverview.groups(projects: [projectA, projectB],
+                                         sender: .ai, projectID: projectA.id)
+        try check(aiA.first?.sections.first?.entries.map(\.message.text) == ["甲结论"])
+        // 和关键字叠加：搜“结论”再只看乙项目，只剩乙结论，
+        // 甲结论不因为关键字对上就混进来。
+        let keywordB = StarredOverview.groups(projects: [projectA, projectB],
+                                              query: "结论", projectID: projectB.id)
+        try check(keywordB.first?.sections.first?.entries.map(\.message.text) == ["乙结论"])
+        try check(StarredOverview.groups(projects: [projectA, projectB, projectC],
+                                         projectID: projectC.id).isEmpty)
+        try check(StarredOverview.groups(projects: [projectA, projectB],
+                                         projectID: UUID()).isEmpty)
     }
 
     func starredOverviewFlattenedFollowsScreenOrder() throws {

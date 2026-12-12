@@ -1628,6 +1628,33 @@ struct TemplatesSheet: View {
                                 TextField("模板标题", text: $template.title)
                                     .relayInput()
                                     .accessibilityLabel("模板标题")
+                                // 上移/下移排序：模板顺序就是斜杠建议和模板
+                                // 菜单的列法，斜杠建议封顶 8 条，天天用的
+                                // 排在后面敲 `/` 露不出来；只有一条时不给。
+                                if templates.count > 1 {
+                                    Button {
+                                        templates = PromptTemplates.moved(
+                                            templates, id: $template.wrappedValue.id, offset: -1)
+                                    } label: {
+                                        Label("模板上移", systemImage: "chevron.up").labelStyle(.iconOnly)
+                                    }
+                                    .buttonStyle(.plain)
+                                    .foregroundStyle(RelayPalette.muted)
+                                    .disabled(templates.first?.id == $template.wrappedValue.id)
+                                    .help("把这条模板往前挪一位")
+                                    .accessibilityLabel("模板上移")
+                                    Button {
+                                        templates = PromptTemplates.moved(
+                                            templates, id: $template.wrappedValue.id, offset: 1)
+                                    } label: {
+                                        Label("模板下移", systemImage: "chevron.down").labelStyle(.iconOnly)
+                                    }
+                                    .buttonStyle(.plain)
+                                    .foregroundStyle(RelayPalette.muted)
+                                    .disabled(templates.last?.id == $template.wrappedValue.id)
+                                    .help("把这条模板往后挪一位")
+                                    .accessibilityLabel("模板下移")
+                                }
                                 // 复制一条：和旧模板只差几个字时，复制完改几个字就行。
                                 Button {
                                     templates = PromptTemplates.duplicated(
@@ -2368,6 +2395,18 @@ struct GlobalSearchSheet: View {
         navigationItems.isEmpty ? 0 : min(selectedIndex, navigationItems.count - 1)
     }
 
+    /// 还没敲字、列着最近搜索时：上下键在最近搜索之间移动、回车
+    /// 填进搜索框，和有结果时同一套键盘流，不用摸鼠标点那一行。
+    private var isRecentsMode: Bool {
+        query.trimmed.isEmpty && !recents.isEmpty
+    }
+
+    /// 最近搜索的选中下标越界时夹回最后一行：删掉一条后旧下标
+    /// 别指到不存在的行。
+    private var safeRecentIndex: Int {
+        recents.isEmpty ? 0 : min(selectedIndex, recents.count - 1)
+    }
+
     /// 当前选中的行是否就是这一行：选中行加淡色底，鼠标没过去也知道
     /// 回车会打开哪一条。
     private func isSelected(_ item: GlobalSearch.NavigationItem) -> Bool {
@@ -2476,7 +2515,7 @@ struct GlobalSearchSheet: View {
                                 .font(.system(size: 11))
                                 .foregroundStyle(RelayPalette.muted)
                             }
-                            ForEach(recents, id: \.self) { term in
+                            ForEach(Array(recents.enumerated()), id: \.offset) { index, term in
                                 HStack(spacing: 6) {
                                     Button { query = term } label: {
                                         HStack(spacing: 6) {
@@ -2511,8 +2550,16 @@ struct GlobalSearchSheet: View {
                                 .padding(.horizontal, 12)
                                 .padding(.vertical, 7)
                                 .frame(maxWidth: .infinity, alignment: .leading)
-                                .background(RelayPalette.paper.opacity(0.75), in: RoundedRectangle(cornerRadius: 10))
+                                // 键盘选中行加淡色底：上下键移动时知道回车
+                                // 会填哪一条，和搜索结果行同一条线。
+                                .background(index == safeRecentIndex
+                                            ? RelayPalette.accentWash
+                                            : RelayPalette.paper.opacity(0.75),
+                                            in: RoundedRectangle(cornerRadius: 10))
                             }
+                            Text("↑↓ 移动 · 回车 填入 · Esc 关闭")
+                                .font(.system(size: 11))
+                                .foregroundStyle(RelayPalette.muted)
                         }
                     }
                     Text("敲几个字，在对话分支、交接卡、附件文件名和分支备注里找。已归档的分支不搜。")
@@ -2990,8 +3037,25 @@ struct GlobalSearchSheet: View {
             .onChange(of: speaker) { _, _ in selectedIndex = 0; savePreferences() }
             // 键盘导航（⌘K 快速切换同款）：搜索框获焦时上下键在结果之间
             // 移动，回车打开当前行；没结果时不拦截，免得挡住别的按键。
+            // 还没敲字、列着最近搜索时同一套键在最近搜索之间移动，
+            // 回车把选中的词填进搜索框。
             .onKeyPress(phases: .down) { press in
-                guard !navigationItems.isEmpty else { return .ignored }
+                if navigationItems.isEmpty {
+                    guard isRecentsMode else { return .ignored }
+                    switch press.key {
+                    case .downArrow:
+                        selectedIndex = ConversationSearch.nextIndex(current: safeRecentIndex, count: recents.count)
+                        return .handled
+                    case .upArrow:
+                        selectedIndex = ConversationSearch.previousIndex(current: safeRecentIndex, count: recents.count)
+                        return .handled
+                    case .return:
+                        query = recents[safeRecentIndex]
+                        return .handled
+                    default:
+                        return .ignored
+                    }
+                }
                 switch press.key {
                 case .downArrow:
                     selectedIndex = ConversationSearch.nextIndex(current: safeSelectedIndex, count: navigationItems.count)
@@ -3411,13 +3475,32 @@ struct StarredOverviewSheet: View {
     // 按发送者筛（和附件一览按发送者筛同一条线）：自己定的口径和
     // AI 给的结论分开看；临时口径，不持久化。
     @State private var sender: StarredOverview.Sender = .all
+    // 按项目筛（Linear 收件箱按项目过滤的思路，和待处理总览同一条
+    // 线）：收藏攒在好几个项目里，只想回看一个项目的要点时收窄到
+    // 那个项目；临时口径，不持久化。
+    @State private var filterProjectID: UUID?
     // 键盘导航选中的行（Slack Saved Items / Raycast 列表键盘流的思
     // 路）：收藏攒多了上下键移动、回车跳到那条消息，不用鼠标一条
     // 一条点；和待处理总览、全局搜索同一条线。
     @State private var selectedIndex = 0
 
     private var groups: [StarredOverview.Group] {
-        StarredOverview.groups(projects: store.data.projects, query: query, sender: sender)
+        StarredOverview.groups(projects: store.data.projects, query: query, sender: sender,
+                               projectID: filterProjectID)
+    }
+
+    /// 有收藏的项目：项目菜单只列这些，选了没收藏的项目只会看到
+    /// 空态；每个项目几条收藏在菜单行里现算。
+    private var starredProjects: [RelayProject] {
+        store.data.projects.filter { StarredOverview.totalStarred(in: [$0]) > 0 }
+    }
+
+    /// 项目菜单当前选的项目名：没选时写“全部项目”。
+    private var filterProjectName: String {
+        guard let filterProjectID,
+              let project = store.data.projects.first(where: { $0.id == filterProjectID })
+        else { return "全部项目" }
+        return project.name
     }
 
     /// 键盘导航用的扁平收藏列：按屏幕上的顺序排，上下键走的顺序和
@@ -3444,12 +3527,50 @@ struct StarredOverviewSheet: View {
         DialogFrame(title: "收藏一览", symbol: "star", width: 560) {
             VStack(alignment: .leading, spacing: 12) {
                 HStack(spacing: 8) {
-                    Text(query.trimmed.isEmpty && sender == .all
+                    Text(query.trimmed.isEmpty && sender == .all && filterProjectID == nil
                          ? "全部项目共 \(total) 条收藏，点一下跳到那条消息。"
                          : "筛出 \(shown) 条收藏，点一下跳到那条消息。")
                         .font(.system(size: 12))
                         .foregroundStyle(RelayPalette.muted)
                     Spacer()
+                    // 项目菜单：只看一个项目的收藏，和关键字、发送者叠加
+                    // 筛，导出导的也是筛出来的这几条；菜单里只列有收藏
+                    // 的项目，每行写清几条。
+                    Menu {
+                        Button {
+                            filterProjectID = nil
+                        } label: {
+                            if filterProjectID == nil {
+                                Label("全部项目", systemImage: "checkmark")
+                            } else {
+                                Text("全部项目")
+                            }
+                        }
+                        ForEach(starredProjects) { project in
+                            Button {
+                                filterProjectID = project.id
+                            } label: {
+                                if filterProjectID == project.id {
+                                    Label("\(project.name) · \(StarredOverview.totalStarred(in: [project])) 条",
+                                          systemImage: "checkmark")
+                                } else {
+                                    Text("\(project.name) · \(StarredOverview.totalStarred(in: [project])) 条")
+                                }
+                            }
+                        }
+                    } label: {
+                        HStack(spacing: 3) {
+                            Text(filterProjectName)
+                            Image(systemName: "chevron.up.chevron.down")
+                                .font(.system(size: 9, weight: .medium))
+                        }
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(filterProjectID == nil ? RelayPalette.muted : RelayPalette.accent)
+                    }
+                    .menuStyle(.borderlessButton)
+                    .fixedSize()
+                    .help("只看一个项目的收藏")
+                    .accessibilityLabel("收藏项目，当前\(filterProjectName)")
                     // 发送者菜单：只看我的消息或 AI 回复，和关键字叠加筛，
                     // 导出导的也是筛出来的这几条。
                     Menu {
@@ -3507,7 +3628,8 @@ struct StarredOverviewSheet: View {
                             .accessibilityHidden(true)
                         Text(total == 0 ? "暂无收藏消息"
                              : !query.trimmed.isEmpty ? "没有匹配「\(query.trimmed)」的收藏"
-                             : "没有\(sender.title)的收藏")
+                             : sender != .all ? "没有\(sender.title)的收藏"
+                             : "这个项目暂无符合筛选的收藏")
                             .font(.system(size: 12, weight: .medium))
                         Text(total == 0
                              ? "在对话里点消息旁的星标，留下的要点会出现在这里。"
@@ -3630,6 +3752,7 @@ struct StarredOverviewSheet: View {
             // 筛选一变选中下标回到第一行，旧下标别指到不存在的行。
             .onChange(of: query) { _, _ in selectedIndex = 0 }
             .onChange(of: sender) { _, _ in selectedIndex = 0 }
+            .onChange(of: filterProjectID) { _, _ in selectedIndex = 0 }
             // 键盘导航（待处理总览同款）：搜索框获焦时上下键在收藏之间
             // 移动，回车跳到当前行；没收藏时不拦截，免得挡住别的按键。
             .onKeyPress(phases: .down) { press in
