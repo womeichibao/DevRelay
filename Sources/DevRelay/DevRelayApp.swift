@@ -124,6 +124,12 @@ struct DevRelayApp: App {
                 Button("聚焦输入框") { store.focusComposerRequest += 1 }
                     .keyboardShortcut("l", modifiers: .command)
                     .disabled(store.selectedRoleID == nil)
+                // 附件一览（Slack / Linear 的文件浏览快捷键）：本分支
+                // 发过的截图和文件集中看，不用摸到对话头的回形针；
+                // 没选分支时禁用。
+                Button("附件一览…") { store.showAttachments = true }
+                    .keyboardShortcut("a", modifiers: [.command, .shift])
+                    .disabled(store.selectedRoleID == nil)
                 // 跳到对话顶部 / 底部（Slack / Telegram 的翻历史思路）：长对话
                 // 翻到底看最新、翻到顶看开头，不用一直滚滚轮。
                 Button("跳到对话顶部") { store.scrollConversationTopRequest += 1 }
