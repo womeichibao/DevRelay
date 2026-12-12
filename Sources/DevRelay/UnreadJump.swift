@@ -313,3 +313,50 @@ enum StarredJump {
         return nil
     }
 }
+
+/// 有附件的分支之间跳转（Slack 文件浏览按来源巡视的
+/// 同款思路，用在跳转上）：截图和日志散在几个项目、
+/// 几个分支时，附件一览只列当前分支的、全局搜索搜文
+/// 件名还要敲字；按项目顺序、项目内侧边栏顺序（置顶
+/// 在前）从当前分支往后/往前找下一个有附件的，找不
+/// 到绕回开头/末尾。已归档分支不算（侧边栏收在已归
+/// 档里），当前分支本身不算（正在看的这支有附件也不
+/// 原地打转）。空附件数组不算，和下一条带附件的消息
+/// 同一口径。纯函数，方便测试。
+enum AttachmentJump {
+    static func nextAttachment(projects: [RelayProject],
+                               currentProjectID: UUID?,
+                               currentRoleID: UUID?) -> (projectID: UUID, roleID: UUID)? {
+        let ordered = UnreadJump.ordered(projects: projects)
+        guard !ordered.isEmpty else { return nil }
+        let start = ordered.firstIndex {
+            $0.projectID == currentProjectID && $0.role.id == currentRoleID
+        }.map { $0 + 1 } ?? 0
+        for offset in 0..<ordered.count {
+            let entry = ordered[(start + offset) % ordered.count]
+            if entry.projectID == currentProjectID && entry.role.id == currentRoleID { continue }
+            if entry.role.messages.contains { !($0.attachments ?? []).isEmpty } {
+                return (projectID: entry.projectID, roleID: entry.role.id)
+            }
+        }
+        return nil
+    }
+
+    static func previousAttachment(projects: [RelayProject],
+                                   currentProjectID: UUID?,
+                                   currentRoleID: UUID?) -> (projectID: UUID, roleID: UUID)? {
+        let ordered = UnreadJump.ordered(projects: projects)
+        guard !ordered.isEmpty else { return nil }
+        let start = ordered.firstIndex {
+            $0.projectID == currentProjectID && $0.role.id == currentRoleID
+        }.map { $0 - 1 } ?? ordered.count - 1
+        for offset in 0..<ordered.count {
+            let entry = ordered[((start - offset) % ordered.count + ordered.count) % ordered.count]
+            if entry.projectID == currentProjectID && entry.role.id == currentRoleID { continue }
+            if entry.role.messages.contains { !($0.attachments ?? []).isEmpty } {
+                return (projectID: entry.projectID, roleID: entry.role.id)
+            }
+        }
+        return nil
+    }
+}

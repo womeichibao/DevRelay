@@ -966,6 +966,23 @@ final class RelayStore {
     var currentRoleTurnStatsText: String? {
         role?.turnStats?.summary
     }
+    /// 当前项目轮次耗时（GitHub Actions 运行耗时按项
+    /// 目汇总的键盘思路）：汇报里写这个项目各支跑了
+    /// 几轮、平均多久时 ⌃⌘W 直接进剪贴板，一支一
+    /// 行，不用逐支切过去进分支设置右键复制；每行
+    /// 是分支名加同一份 TurnStats.summary，只含有跑
+    /// 完过一轮的支。没选项目或一支都没跑完过时为
+    /// nil，菜单项跟着禁用。⌘⌥⇧= 是当前分支，这个
+    /// 键是整个项目；W 记耗时（Wait）。
+    var currentProjectTurnStatsText: String? {
+        guard let project else { return nil }
+        let lines = project.roles.compactMap { role -> String? in
+            guard let summary = role.turnStats?.summary else { return nil }
+            return "\(role.name)：\(summary)"
+        }
+        guard !lines.isEmpty else { return nil }
+        return lines.joined(separator: "\n")
+    }
     /// 当前分支最近轮次记录条数：「对话」菜单里写出
     /// 来，复制前知道会抄走几条；没选分支时是 0。
     var currentRoleRecentTurnCount: Int {
@@ -1018,6 +1035,36 @@ final class RelayStore {
         let sections = project.roles.compactMap { role -> String? in
             guard !role.recentTurns.isEmpty else { return nil }
             return "# \(role.name) — 最近轮次记录\n\n\(TurnLog.text(role.recentTurns))"
+        }
+        guard !sections.isEmpty else { return nil }
+        return sections.joined(separator: "\n\n")
+    }
+
+    /// 全部项目全部支的最近轮次记录总数：「对话」
+    /// 菜单里写出来，复制前知道会抄走几条。
+    var allProjectsRecentTurnCount: Int {
+        data.projects.reduce(0) { total, project in
+            total + project.roles.reduce(0) { $0 + $1.recentTurns.count }
+        }
+    }
+
+    /// 全部项目最近轮次记录（GitHub Actions 运行列
+    /// 表跨仓库汇总的键盘思路）：周报里一口气写几个
+    /// 项目各支最近稳不稳时 ⌃⌘L 直接进剪贴板，一
+    /// 个项目一段、段内一支一节，不用逐个切项目复
+    /// 制；每节和当前项目同一份 TurnLog.text，一行
+    /// 一条、最新在上，只含有一条记录以上的支和项
+    /// 目。一条记录都没有时为 nil，菜单项跟着禁
+    /// 用。⌃⌘R 是当前项目，这个键是全部项目；L 记
+    /// 记录（Log）。
+    var allProjectsRecentTurnsText: String? {
+        let sections = data.projects.compactMap { project -> String? in
+            let roles = project.roles.compactMap { role -> String? in
+                guard !role.recentTurns.isEmpty else { return nil }
+                return "## \(role.name)\n\n\(TurnLog.text(role.recentTurns))"
+            }
+            guard !roles.isEmpty else { return nil }
+            return "# \(project.name) — 最近轮次记录\n\n" + roles.joined(separator: "\n\n")
         }
         guard !sections.isEmpty else { return nil }
         return sections.joined(separator: "\n\n")
@@ -2220,6 +2267,46 @@ final class RelayStore {
     @discardableResult
     func jumpToPreviousStarredRole() -> Bool {
         guard let target = previousStarredRoleTarget else { return false }
+        select(projectID: target.projectID, roleID: target.roleID)
+        return true
+    }
+
+    /// 下一个有附件的分支（Slack 文件浏览按来源巡视
+    /// 的思路）：「前往」菜单的禁用状态也看它，没有
+    /// 别的分支有附件时菜单项是灰的。
+    var nextAttachmentRoleTarget: (projectID: UUID, roleID: UUID)? {
+        AttachmentJump.nextAttachment(projects: data.projects,
+                                      currentProjectID: selectedProjectID,
+                                      currentRoleID: selectedRoleID)
+    }
+
+    /// 跳到下一个有附件的分支（⌃⌘E）：截图和日志散
+    /// 在几个分支时挨个落过去连上下文一起看，不用逐
+    /// 支开附件一览；跨项目先切项目、再切分支，和跳
+    /// 未读同一条路；没有时什么都不做、返回 false。
+    /// ⌘⇧E 是下一条带附件的消息，多按一个 ⌃ 是下一
+    /// 个有附件的分支。
+    @discardableResult
+    func jumpToNextAttachmentRole() -> Bool {
+        guard let target = nextAttachmentRoleTarget else { return false }
+        select(projectID: target.projectID, roleID: target.roleID)
+        return true
+    }
+
+    /// 上一个有附件的分支：「前往」菜单的禁用状态也
+    /// 看它，没有别的分支有附件时菜单项是灰的。
+    var previousAttachmentRoleTarget: (projectID: UUID, roleID: UUID)? {
+        AttachmentJump.previousAttachment(projects: data.projects,
+                                          currentProjectID: selectedProjectID,
+                                          currentRoleID: selectedRoleID)
+    }
+
+    /// 跳到上一个有附件的分支（⌃⌘⇧E）：⌃⌘E 跳过
+    /// 头了直接退回去，不用绕一整圈；没有时什么都不
+    /// 做、返回 false。
+    @discardableResult
+    func jumpToPreviousAttachmentRole() -> Bool {
+        guard let target = previousAttachmentRoleTarget else { return false }
         select(projectID: target.projectID, roleID: target.roleID)
         return true
     }
