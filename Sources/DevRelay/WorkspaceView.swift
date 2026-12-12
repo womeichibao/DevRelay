@@ -320,6 +320,15 @@ struct WorkspaceView: View {
                             // 分支一个分支导；数据备份是 JSON、只给恢复用。
                             Button("导出整个项目为 Markdown…") { exportProject(project) }
                             Divider()
+                            // 项目排序（Linear / Slack 工作区排序的思路）：顺序
+                            // 决定菜单列法和 ⌘⌥←/→ 循环走法，天天用的项目
+                            // 挪到前面；已经在最前/最后时对应按钮禁用。
+                            let projectIndex = store.data.projects.firstIndex { $0.id == project.id } ?? 0
+                            Button("项目上移") { store.moveProject(project.id, offset: -1) }
+                                .disabled(projectIndex == 0)
+                            Button("项目下移") { store.moveProject(project.id, offset: 1) }
+                                .disabled(projectIndex >= store.data.projects.count - 1)
+                            Divider()
                             Button { sheet = .projectSettings(project) } label: {
                                 Label("项目设置…", systemImage: "gearshape")
                             }
@@ -642,6 +651,9 @@ struct WorkspaceView: View {
         // 每个项目未读几条，菜单里一起写出来（侧边栏分支行未读角标的思路）：
         // 切项目之前就知道哪个项目有新消息等着看；正在看的分支读数已记满，不算在内。
         let unread = project.unreadCount
+        // 正在执行的分支数（Slack 工作区角标的思路）：切项目之前就知道
+        // 哪个项目还在跑，不用一个个点进去看侧边栏。
+        let running = store.runningCount(in: project.id)
         return Button { store.selectProject(project.id) } label: {
             VStack(alignment: .leading, spacing: 1) {
                 HStack {
@@ -660,6 +672,15 @@ struct WorkspaceView: View {
                             .lineLimit(1)
                     }
                     Spacer(minLength: 8)
+                    if running > 0 {
+                        HStack(spacing: 4) {
+                            Circle().fill(RelayPalette.accent).frame(width: 6, height: 6)
+                            Text(running == 1 ? "执行中" : "执行中 \(running)")
+                                .font(.system(size: 10, weight: .medium))
+                                .foregroundStyle(RelayPalette.accent)
+                        }
+                        .accessibilityLabel("\(running) 个分支正在执行")
+                    }
                     if pending > 0 {
                         Text("\(pending)")
                             .font(.system(size: 10, weight: .semibold))

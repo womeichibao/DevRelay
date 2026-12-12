@@ -29,6 +29,7 @@ swiftc -swift-version 6 -parse-as-library \
   Sources/DevRelay/AttachmentExport.swift Sources/DevRelay/ConversationPDF.swift Sources/DevRelay/RoleConfigText.swift \
   Sources/DevRelay/ConnectionTest.swift \
   Sources/DevRelay/ProjectDelete.swift Sources/DevRelay/ClearConversation.swift \
+  Sources/DevRelay/ProjectOrdering.swift \
   Sources/DevRelay/SessionChoiceFilter.swift Sources/DevRelay/RecentSearches.swift \
   Sources/DevRelay/AppearancePreference.swift Sources/DevRelay/SidebarWidth.swift \
   Sources/DevRelay/TurnNotification.swift Sources/DevRelay/DayCollapse.swift \
