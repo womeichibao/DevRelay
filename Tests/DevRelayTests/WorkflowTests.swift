@@ -119,6 +119,7 @@ struct WorkflowTests {
         try tests.acceptanceChecklistUncheckedTextListsOnlyUnchecked()
         try tests.acceptanceChecklistAllTextKeepsCheckedState()
         try tests.acceptanceChecklistLineKeepsCheckedState()
+        try tests.acceptanceChecklistTextCopiesWholeCard()
         try tests.acceptanceChecklistTogglePersists()
         try tests.acceptanceChecklistToggleAllSelectsAndClears()
         try tests.conversationExportPlainTextAndJSON()
@@ -359,7 +360,7 @@ struct WorkflowTests {
         try tests.sidebarWidthClampsAndPersists()
         try tests.handoffPaneWidthClampsAndPersists()
         try tests.claudeSessionsCarryLastActive()
-        print("工作流、模型、项目设置、附件与 Markdown 696 项检查通过。")
+        print("工作流、模型、项目设置、附件与 Markdown 699 项检查通过。")
     }
 
     func routesApprovedTaskAndResult() async throws {
@@ -3050,6 +3051,16 @@ struct WorkflowTests {
         try check(AcceptanceChecklist.line(item: items[1]) == "- [x] 二")
         try check(AcceptanceChecklist.allText(items: items)
             == items.map { AcceptanceChecklist.line(item: $0) }.joined(separator: "\n"))
+    }
+
+    func acceptanceChecklistTextCopiesWholeCard() throws {
+        // 卡片行复制验收条件：直接从卡上的验收原文和勾选下标算，
+        // 和卡片详情复制全部同一口径；没写验收时为空。
+        try check(AcceptanceChecklist.text(acceptance: "- 一\n- 二\n- 三", checked: [0, 2])
+            == "- [x] 一\n- [ ] 二\n- [x] 三")
+        try check(AcceptanceChecklist.text(acceptance: "1. 一\n2. 二", checked: [])
+            == "- [ ] 一\n- [ ] 二")
+        try check(AcceptanceChecklist.text(acceptance: "  ", checked: [0]).isEmpty)
     }
 
     func acceptanceChecklistTogglePersists() throws {

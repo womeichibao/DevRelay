@@ -102,6 +102,9 @@ struct ProjectSettingsSheet: View {
     @State private var note: String
     @State private var choosingFolder = false
     @State private var error: String?
+    // 复制工作目录后的“已复制”提示：两秒后恢复，和复制提示词同一口径。
+    @State private var copiedDirectory = false
+    @State private var directoryCopyCount = 0
     // 删除项目前的二次确认（Linear 的删除项目思路）：删了就没了，
     // 点下去先弹确认框，不直接删。
     @State private var confirmDelete = false
@@ -131,6 +134,24 @@ struct ProjectSettingsSheet: View {
                         .accessibilityLabel("工作目录")
                     Button("选择…") { choosingFolder = true }
                         .relayAction()
+                    // 复制工作目录（Finder 复制路径的思路，和项目菜单、
+                    // 分支设置复制工作目录同一条线）：路径想贴到终端或
+                    // 汇报里，不用在输入框里全选；复制的是展开 ~ 后的
+                    // 完整路径，和保存时存的同一口径，目录为空时禁用。
+                    Button(copiedDirectory ? "已复制" : "复制路径") {
+                        copiedDirectory = copyMessageText(
+                            (directory.trimmed as NSString).expandingTildeInPath)
+                        if copiedDirectory { directoryCopyCount += 1 }
+                    }
+                    .relayAction()
+                    .disabled(directory.trimmed.isEmpty)
+                    .help("复制这个项目的工作目录完整路径")
+                    .accessibilityLabel(copiedDirectory ? "已复制工作目录" : "复制工作目录")
+                    .task(id: directoryCopyCount) {
+                        guard copiedDirectory, (try? await Task.sleep(for: .seconds(2))) != nil,
+                              !Task.isCancelled else { return }
+                        copiedDirectory = false
+                    }
                 }
                 if project != nil {
                     Text("项目中的会话共用此目录。更换后，可在分支设置绑定新目录下的已有会话。")
@@ -3661,6 +3682,15 @@ struct GlobalSearchSheet: View {
                                     if !hit.card.note.trimmed.isEmpty {
                                         Button("复制备注") { _ = copyMessageText(hit.card.note.trimmed) }
                                     }
+                                    // 复制验收条件：勾没勾一起带上，没写验收
+                                    // 不给这一项，和交接面板同一条线。
+                                    if !hit.card.acceptance.trimmed.isEmpty {
+                                        Button("复制验收条件") {
+                                            _ = copyMessageText(AcceptanceChecklist.text(
+                                                acceptance: hit.card.acceptance,
+                                                checked: Set(hit.card.checkedAcceptance)))
+                                        }
+                                    }
                                     if let project = store.data.projects.first(where: { $0.id == hit.projectID }) {
                                         Button("复制口令") {
                                             _ = copyMessageText(RelayProtocol.delivery(
@@ -4520,6 +4550,15 @@ struct PendingOverviewSheet: View {
                                                 // 复制备注：没写备注不给这一项，和交接面板同一条线。
                                                 if !card.note.trimmed.isEmpty {
                                                     Button("复制备注") { _ = copyMessageText(card.note.trimmed) }
+                                                }
+                                                // 复制验收条件：勾没勾一起带上，没写验收
+                                                // 不给这一项，和交接面板同一条线。
+                                                if !card.acceptance.trimmed.isEmpty {
+                                                    Button("复制验收条件") {
+                                                        _ = copyMessageText(AcceptanceChecklist.text(
+                                                            acceptance: card.acceptance,
+                                                            checked: Set(card.checkedAcceptance)))
+                                                    }
                                                 }
                                                 Button("复制口令") {
                                                     _ = copyMessageText(RelayProtocol.delivery(

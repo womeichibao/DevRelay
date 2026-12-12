@@ -103,4 +103,12 @@ enum AcceptanceChecklist {
         items.map { line(item: $0) }
             .joined(separator: "\n")
     }
+
+    /// 一张卡的整份验收清单文本（GitHub 任务清单的思路）：卡片行
+    /// 右键复制验收条件时直接从卡上的验收原文和勾选下标算，和卡片
+    /// 详情里“复制全部”同一口径，勾没勾都带上；没写验收条件时
+    /// 为空，界面上不给入口。
+    static func text(acceptance: String, checked: Set<Int>) -> String {
+        allText(items: items(from: acceptance, checked: checked))
+    }
 }
