@@ -48,6 +48,17 @@ struct DevRelayApp: App {
                     .keyboardShortcut("u", modifiers: [.command, .shift])
                     .disabled(store.nextUnreadTarget == nil)
                 Divider()
+                // 上下切分支（Slack 上下切频道的思路）：本项目分支
+                // 之间来回看时 ⌘⌥↑ / ⌘⌥↓ 按侧边栏顺序循环，不用
+                // 每次都去侧边栏点、也不用开 ⌘K 敲字；只有一个
+                // 没归档的分支时禁用。
+                Button("上一个分支") { store.selectAdjacentRole(step: -1) }
+                    .keyboardShortcut(.upArrow, modifiers: [.command, .option])
+                    .disabled(!store.canSelectAdjacentRole)
+                Button("下一个分支") { store.selectAdjacentRole(step: 1) }
+                    .keyboardShortcut(.downArrow, modifiers: [.command, .option])
+                    .disabled(!store.canSelectAdjacentRole)
+                Divider()
                 Button("上一个项目") { store.selectAdjacentProject(step: -1) }
                     .keyboardShortcut(.leftArrow, modifiers: [.command, .option])
                     .disabled(store.data.projects.count < 2)

@@ -56,6 +56,7 @@ struct WorkflowTests {
         try tests.slashTemplateHintShowsBodyPreview()
         try tests.cardFilterAppliesStatusTargetQuery()
         try tests.cardFilterKeywordMatchesAcceptanceAndNote()
+        try tests.cardFilterAppliesTimeRange()
         try tests.cardFilterAppliesKind()
         try tests.cardFilterVisibleComposesFilterAndSort()
         try tests.conversationExportMarkdown()
@@ -144,6 +145,7 @@ struct WorkflowTests {
         try tests.projectAdjacentIndexWrapsAround()
         try tests.projectSwitchShortcutsMoveBetweenProjects()
         try tests.selectProjectByNumberJumpsAndIgnoresOutOfRange()
+        try tests.selectAdjacentRoleCyclesSidebarOrder()
         try tests.conversationStartersForEachRole()
         try await tests.turnFailureStaysVisibleUntilRetry()
         try tests.roleSearchFiltersByNameModelNote()
@@ -222,6 +224,7 @@ struct WorkflowTests {
         try tests.pendingOverviewGroupsFilterByQuery()
         try tests.pendingOverviewGroupsFilterByKind()
         try tests.pendingOverviewGroupsFilterByProject()
+        try tests.pendingOverviewGroupsFilterByTarget()
         try tests.pendingOverviewFlattenedFollowsScreenOrder()
         try tests.pendingOverviewMarkdownExportsShownCards()
         try tests.pendingOverviewOverduePreferencePersists()
@@ -237,6 +240,7 @@ struct WorkflowTests {
         try tests.starredOverviewGroupsFilterByRole()
         try tests.starredOverviewGroupsFilterByTimeRange()
         try tests.starredOverviewGroupsFilterAttachmentsOnly()
+        try tests.starredOverviewGroupsFilterByModel()
         try tests.starredOverviewFlattenedFollowsScreenOrder()
         try tests.starredOverviewMarkdownExportsShownEntries()
         try tests.starredOverviewSortOldestFirstReversesEntries()
@@ -322,7 +326,7 @@ struct WorkflowTests {
         try tests.sidebarWidthClampsAndPersists()
         try tests.handoffPaneWidthClampsAndPersists()
         try tests.claudeSessionsCarryLastActive()
-        print("工作流、模型、项目设置、附件与 Markdown 479 项检查通过。")
+        print("工作流、模型、项目设置、附件与 Markdown 512 项检查通过。")
     }
 
     func routesApprovedTaskAndResult() async throws {
@@ -1814,6 +1818,47 @@ struct WorkflowTests {
                                    query: "测试", roleName: name).map(\.title) == ["核对支付"])
         try check(CardFilter.apply(cards: project.cards, status: .all, target: nil,
                                    query: "不存在的词", roleName: name).isEmpty)
+    }
+
+    func cardFilterAppliesTimeRange() throws {
+        // 交接面板按时间范围筛：今天 / 最近 7 天 / 最近 30 天只留
+        // 范围内建的卡，口径和全局搜索一致；全部时间原样全留；
+        // 和状态、关键字叠加，visible 导出同一份也跟着筛。
+        let now = Date(timeIntervalSince1970: 1_700_000_000)
+        let day: TimeInterval = 24 * 3600
+        var project = RelayProject(name: "示例", directory: "/tmp")
+        let business = try require(project.business)
+        let developer = try require(project.roles.first { $0.kind == .developer })
+        project.cards = [
+            RelayCard(source: business.id, target: developer.id, title: "今天的卡",
+                      brief: "登录", created: now),
+            RelayCard(source: business.id, target: developer.id, title: "三天前的卡",
+                      brief: "登录", created: now.addingTimeInterval(-3 * day)),
+            RelayCard(source: business.id, target: developer.id, title: "十天前的卡",
+                      brief: "支付", status: .sent, created: now.addingTimeInterval(-10 * day)),
+            RelayCard(source: business.id, target: developer.id, title: "四十天前的卡",
+                      brief: "登录", created: now.addingTimeInterval(-40 * day)),
+        ]
+        let name = { (id: UUID) in project.role(id)?.name }
+        func titles(range: GlobalSearch.TimeRange, status: CardFilterStatus = .all,
+                    query: String = "") -> [String] {
+            CardFilter.apply(cards: project.cards, status: status, target: nil,
+                             query: query, range: range, roleName: name, now: now)
+                .map(\.title)
+        }
+        try check(titles(range: .all) == ["今天的卡", "三天前的卡", "十天前的卡", "四十天前的卡"])
+        try check(titles(range: .today) == ["今天的卡"])
+        try check(titles(range: .last7Days) == ["今天的卡", "三天前的卡"])
+        try check(titles(range: .last30Days) == ["今天的卡", "三天前的卡", "十天前的卡"])
+        // 和状态、关键字叠加：最近 30 天里待确认又带“登录”的，
+        // 只剩今天和三天前两张（十天前的是已送达、讲支付）。
+        try check(titles(range: .last30Days, status: .pending, query: "登录")
+                  == ["今天的卡", "三天前的卡"])
+        // visible 同一份：排序跟着走，筛掉的不进导出。
+        let visible = CardFilter.visible(cards: project.cards, status: .all, target: nil,
+                                         query: "", range: .last7Days,
+                                         sortOrder: .newestFirst, roleName: name, now: now)
+        try check(visible.map(\.title) == ["今天的卡", "三天前的卡"])
     }
 
     func cardFilterAppliesKind() throws {
@@ -3527,6 +3572,37 @@ struct WorkflowTests {
         try check(KeyboardShortcuts.all.contains { $0.keys == "⌘1 – ⌘9" })
     }
 
+    func selectAdjacentRoleCyclesSidebarOrder() throws {
+        // 上下切分支：按侧边栏顺序循环（置顶的排前面），首尾相接；
+        // 已归档的分支不参与切换；快捷键一览里登记了这两条。
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = RelayStore(dataURL: directory.appending(path: "local.json")) { _, _, _, _, _ in AgentReply(text: "已核对。") }
+        store.addProject(name: "示例", directory: directory.path)
+        let business = try require(store.project?.business)
+        let developer = try require(store.project?.roles.first { $0.kind == .developer })
+        let tester = try require(store.project?.roles.first { $0.kind == .tester })
+        // 测试置顶后侧边栏顺序是测试、主业务、开发。
+        store.togglePin(tester.id)
+        try check(store.switchableRoles.map(\.id) == [tester.id, business.id, developer.id])
+        try check(store.canSelectAdjacentRole)
+        store.selectRole(business.id)
+        store.selectAdjacentRole(step: 1)
+        try check(store.selectedRoleID == developer.id)
+        store.selectAdjacentRole(step: 1)
+        try check(store.selectedRoleID == tester.id)
+        store.selectAdjacentRole(step: -1)
+        try check(store.selectedRoleID == developer.id)
+        // 开发归档后只剩测试、主业务两支来回切，归档的不跳进去。
+        store.archiveRole(developer.id)
+        try check(store.switchableRoles.map(\.id) == [tester.id, business.id])
+        store.selectRole(business.id)
+        store.selectAdjacentRole(step: 1)
+        try check(store.selectedRoleID == tester.id)
+        try check(KeyboardShortcuts.all.contains { $0.keys == "⌘⌥↑" && $0.action.contains("上一个分支") })
+        try check(KeyboardShortcuts.all.contains { $0.keys == "⌘⌥↓" && $0.action.contains("下一个分支") })
+    }
+
     func deleteRoleCancelsPendingCardsAndKeepsSent() async throws {
         // 删除分支：主业务删不掉，不存在的删不掉；删开发分支时，它名下待确认
         // 的卡一起撤销，已送达的卡保留，当前选中切回主业务。
@@ -4801,15 +4877,22 @@ struct WorkflowTests {
         // 接着上次的口径；存的值读不懂时回退到默认，某一段坏了只
         // 回退那一段，不把面板筛成一片空。
         let custom = HandoffPanePreferences(status: .pending, grouping: .target,
-                                            sortOrder: .newestFirst)
+                                            sortOrder: .newestFirst, range: .last7Days)
         try check(HandoffPanePreferences.decode(custom.encoded) == custom)
         try check(HandoffPanePreferences.decode(nil) == HandoffPanePreferences())
         try check(HandoffPanePreferences.decode("乱写的") == HandoffPanePreferences())
         try check(HandoffPanePreferences.decode("pending|target") == HandoffPanePreferences())
-        let partial = HandoffPanePreferences.decode("pending|不认识|newestFirst")
+        // 旧版本存的三段值照读，时间范围回全部时间。
+        let legacy = HandoffPanePreferences.decode("pending|target|newestFirst")
+        try check(legacy.status == .pending)
+        try check(legacy.grouping == .target)
+        try check(legacy.sortOrder == .newestFirst)
+        try check(legacy.range == .all)
+        let partial = HandoffPanePreferences.decode("pending|不认识|newestFirst|不认识")
         try check(partial.status == .pending)
         try check(partial.grouping == .none)
         try check(partial.sortOrder == .newestFirst)
+        try check(partial.range == .all)
         let previous = UserDefaults.standard.object(forKey: HandoffPanePreferences.defaultsKey)
         defer {
             if let previous {
@@ -5229,6 +5312,54 @@ struct WorkflowTests {
                                          projectID: projectC.id, now: now).isEmpty)
         try check(PendingOverview.groups(projects: [projectA, projectB],
                                          projectID: UUID(), now: now).isEmpty)
+    }
+
+    func pendingOverviewGroupsFilterByTarget() throws {
+        // 待处理总览按接收分支筛：只看发给某一支的卡，别的分支、
+        // 别的项目的同名分支不混进来；和项目、类型、只看超期
+        // 叠加；不传接收分支时和以前一样，选了没有待确认的分支
+        // 或不存在的分支结果为空不报错。
+        let now = Date(timeIntervalSince1970: 1_700_000_000)
+        let old = now.addingTimeInterval(-2 * 24 * 60 * 60)
+        var projectA = RelayProject(name: "甲项目", directory: "/tmp/a")
+        let businessA = try require(projectA.business)
+        let developerA = try require(projectA.roles.first { $0.kind == .developer })
+        let testerA = try require(projectA.roles.first { $0.kind == .tester })
+        projectA.cards = [
+            RelayCard(source: businessA.id, target: developerA.id, title: "给开发旧",
+                      brief: "登录", created: old),
+            RelayCard(source: businessA.id, target: testerA.id, title: "给测试",
+                      brief: "回归", created: old),
+            RelayCard(source: businessA.id, target: developerA.id, title: "给开发回传",
+                      brief: "结果", kind: .result, created: now),
+        ]
+        var projectB = RelayProject(name: "乙项目", directory: "/tmp/b")
+        let businessB = try require(projectB.business)
+        let developerB = try require(projectB.roles.first { $0.kind == .developer })
+        projectB.cards = [
+            RelayCard(source: businessB.id, target: developerB.id, title: "乙给开发",
+                      brief: "做事", created: old),
+        ]
+        let projects = [projectA, projectB]
+        let all = PendingOverview.groups(projects: projects, now: now)
+        try check(all.map(\.cards.count) == [3, 1])
+        let onlyDeveloperA = PendingOverview.groups(projects: projects,
+                                                    targetID: developerA.id, now: now)
+        try check(onlyDeveloperA.count == 1)
+        try check(onlyDeveloperA.first?.cards.map(\.title) == ["给开发旧", "给开发回传"])
+        // 和类型叠加：发给开发的里只看回传，剩一张。
+        let resultToDeveloper = PendingOverview.groups(projects: projects, kind: .result,
+                                                       targetID: developerA.id, now: now)
+        try check(resultToDeveloper.first?.cards.map(\.title) == ["给开发回传"])
+        // 和只看超期叠加：发给开发的超期卡只剩旧的那张。
+        let overdueToDeveloper = PendingOverview.groups(projects: projects, overdueOnly: true,
+                                                        targetID: developerA.id, now: now)
+        try check(overdueToDeveloper.first?.cards.map(\.title) == ["给开发旧"])
+        // 项目指别处时交集为空，选不存在的分支也为空。
+        try check(PendingOverview.groups(projects: projects, projectID: projectB.id,
+                                         targetID: developerA.id, now: now).isEmpty)
+        try check(PendingOverview.groups(projects: projects, targetID: UUID(),
+                                         now: now).isEmpty)
     }
 
     func pendingOverviewFlattenedFollowsScreenOrder() throws {
@@ -5750,6 +5881,47 @@ struct WorkflowTests {
         // 和时间范围叠加：只看今天又只看有附件，乙项目旧的不成组。
         try check(StarredOverview.groups(projects: projects, range: .today,
                                          attachmentsOnly: true, now: now).count == 1)
+    }
+
+    func starredOverviewGroupsFilterByModel() throws {
+        // 收藏一览按模型筛：只留那个模型答的收藏，用户消息和没记
+        // 模型的老回复不算任何模型、筛了模型就不出现；和发送者、
+        // 关键字叠加，不传模型时和以前一样全部都列，选了没有
+        // 收藏的模型结果为空不报错。
+        let now = Date(timeIntervalSince1970: 1_700_000_000)
+        var project = RelayProject(name: "甲项目", directory: "/tmp/a")
+        var developer = try require(project.roles.first { $0.kind == .developer })
+        developer.messages = [
+            RelayMessage(isUser: false, text: "甲模型方案", starred: true,
+                         created: now, model: "model-a"),
+            RelayMessage(isUser: false, text: "乙模型方案", starred: true,
+                         created: now.addingTimeInterval(-3600), model: "model-b"),
+            RelayMessage(isUser: false, text: "没记模型的老回复", starred: true,
+                         created: now.addingTimeInterval(-7200)),
+            RelayMessage(isUser: true, text: "我定的口径", starred: true,
+                         created: now.addingTimeInterval(-10800)),
+            RelayMessage(isUser: false, text: "甲模型没收藏", created: now,
+                         model: "model-a"),
+        ]
+        project.roles.replaceByID(developer)
+        func texts(_ groups: [StarredOverview.Group]) -> [String] {
+            groups.first?.sections.first?.entries.map(\.message.text) ?? []
+        }
+        try check(texts(StarredOverview.groups(projects: [project], now: now))
+                  == ["甲模型方案", "乙模型方案", "没记模型的老回复", "我定的口径"])
+        try check(texts(StarredOverview.groups(projects: [project], model: "model-a",
+                                               now: now)) == ["甲模型方案"])
+        try check(texts(StarredOverview.groups(projects: [project], model: "model-b",
+                                               now: now)) == ["乙模型方案"])
+        // 和关键字叠加：搜“方案”再限甲模型，只剩甲模型那条。
+        try check(texts(StarredOverview.groups(projects: [project], query: "方案",
+                                               model: "model-a", now: now))
+                  == ["甲模型方案"])
+        // 和发送者叠加：只看我的消息又限模型，交集为空。
+        try check(StarredOverview.groups(projects: [project], sender: .mine,
+                                         model: "model-a", now: now).isEmpty)
+        try check(StarredOverview.groups(projects: [project], model: "不存在的模型",
+                                         now: now).isEmpty)
     }
 
     func starredOverviewFlattenedFollowsScreenOrder() throws {
