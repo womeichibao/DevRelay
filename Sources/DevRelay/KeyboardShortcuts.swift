@@ -237,6 +237,11 @@ enum KeyboardShortcuts {
         KeyboardShortcutItem(id: "next-noted-role", keys: "⌃⌥⌘J", action: "下一个有备注待确认卡的分支"),
         KeyboardShortcutItem(id: "prev-noted-role", keys: "⌃⌥⌘⇧J", action: "上一个有备注待确认卡的分支"),
         KeyboardShortcutItem(id: "next-unchecked-role", keys: "⌃⌥⌘K", action: "下一个验收未完成卡的分支"),
+        KeyboardShortcutItem(id: "prev-unchecked-role", keys: "⌃⌥⌘⇧K", action: "上一个验收未完成卡的分支"),
+        KeyboardShortcutItem(id: "next-attachment-pending-role", keys: "⌃⌥⌘L", action: "下一个有附件待确认卡的分支"),
+        KeyboardShortcutItem(id: "prev-attachment-pending-role", keys: "⌃⌥⌘⇧L", action: "上一个有附件待确认卡的分支"),
+        KeyboardShortcutItem(id: "next-pinned-role", keys: "⌃⌥⌘M", action: "下一个置顶分支"),
+        KeyboardShortcutItem(id: "prev-pinned-role", keys: "⌃⌥⌘⇧M", action: "上一个置顶分支"),
     ]
 
     /// 按按键或动作筛（Raycast 命令面板的搜索思路）：快捷键攒到二十多条，

@@ -510,4 +510,124 @@ enum UncheckedJump {
         }
         return nil
     }
+
+    static func previousUnchecked(projects: [RelayProject],
+                                  currentProjectID: UUID?,
+                                  currentRoleID: UUID?) -> (projectID: UUID, roleID: UUID)? {
+        let ordered = UnreadJump.ordered(projects: projects)
+        guard !ordered.isEmpty else { return nil }
+        var unchecked: [UUID: Set<UUID>] = [:]
+        for project in projects { unchecked[project.id] = uncheckedRoleIDs(in: project) }
+        let start = ordered.firstIndex {
+            $0.projectID == currentProjectID && $0.role.id == currentRoleID
+        }.map { $0 - 1 } ?? ordered.count - 1
+        for offset in 0..<ordered.count {
+            let entry = ordered[((start - offset) % ordered.count + ordered.count) % ordered.count]
+            if entry.projectID == currentProjectID && entry.role.id == currentRoleID { continue }
+            if unchecked[entry.projectID]?.contains(entry.role.id) == true {
+                return (projectID: entry.projectID, roleID: entry.role.id)
+            }
+        }
+        return nil
+    }
+}
+
+/// 跳有附件待确认卡的分支（Slack 搜索按内容类型筛的
+/// 思路，用在跳转上）：跟着截图或文件一起派的卡散在
+/// 几个项目、几个分支里时，挨个落到有附件卡的接收
+/// 分支上连上下文一起处理，不用开待处理总览只看有
+/// 附件再逐张点。只算待确认且真的带了附件的卡（附
+/// 件空数组不算），落点是接收分支；已归档分支不参
+/// 与摊平顺序，当前分支不原地打转。纯函数，方便测
+/// 试。
+enum AttachmentPendingJump {
+    /// 有附件待确认卡指向的分支 id 集合。
+    static func attachmentPendingRoleIDs(in project: RelayProject) -> Set<UUID> {
+        Set(project.cards.filter {
+            $0.status == .pending && !($0.attachments ?? []).isEmpty
+        }.map(\.target))
+    }
+
+    static func nextAttachmentPending(projects: [RelayProject],
+                                      currentProjectID: UUID?,
+                                      currentRoleID: UUID?) -> (projectID: UUID, roleID: UUID)? {
+        let ordered = UnreadJump.ordered(projects: projects)
+        guard !ordered.isEmpty else { return nil }
+        var pending: [UUID: Set<UUID>] = [:]
+        for project in projects { pending[project.id] = attachmentPendingRoleIDs(in: project) }
+        let start = ordered.firstIndex {
+            $0.projectID == currentProjectID && $0.role.id == currentRoleID
+        }.map { $0 + 1 } ?? 0
+        for offset in 0..<ordered.count {
+            let entry = ordered[(start + offset) % ordered.count]
+            if entry.projectID == currentProjectID && entry.role.id == currentRoleID { continue }
+            if pending[entry.projectID]?.contains(entry.role.id) == true {
+                return (projectID: entry.projectID, roleID: entry.role.id)
+            }
+        }
+        return nil
+    }
+
+    static func previousAttachmentPending(projects: [RelayProject],
+                                          currentProjectID: UUID?,
+                                          currentRoleID: UUID?) -> (projectID: UUID, roleID: UUID)? {
+        let ordered = UnreadJump.ordered(projects: projects)
+        guard !ordered.isEmpty else { return nil }
+        var pending: [UUID: Set<UUID>] = [:]
+        for project in projects { pending[project.id] = attachmentPendingRoleIDs(in: project) }
+        let start = ordered.firstIndex {
+            $0.projectID == currentProjectID && $0.role.id == currentRoleID
+        }.map { $0 - 1 } ?? ordered.count - 1
+        for offset in 0..<ordered.count {
+            let entry = ordered[((start - offset) % ordered.count + ordered.count) % ordered.count]
+            if entry.projectID == currentProjectID && entry.role.id == currentRoleID { continue }
+            if pending[entry.projectID]?.contains(entry.role.id) == true {
+                return (projectID: entry.projectID, roleID: entry.role.id)
+            }
+        }
+        return nil
+    }
+}
+
+/// 跳置顶分支（Slack 钉选频道巡视的思路）：置顶就是
+/// 标了「这几支最重要」，但之前只能 ⌘K 只看置顶再敲
+/// 字选；现在挨个落到各项目置顶的分支上巡视，不用
+/// 记名字。已归档分支不参与摊平顺序，当前分支不原
+/// 地打转。纯函数，方便测试。
+enum PinnedJump {
+    static func nextPinned(projects: [RelayProject],
+                           currentProjectID: UUID?,
+                           currentRoleID: UUID?) -> (projectID: UUID, roleID: UUID)? {
+        let ordered = UnreadJump.ordered(projects: projects)
+        guard !ordered.isEmpty else { return nil }
+        let start = ordered.firstIndex {
+            $0.projectID == currentProjectID && $0.role.id == currentRoleID
+        }.map { $0 + 1 } ?? 0
+        for offset in 0..<ordered.count {
+            let entry = ordered[(start + offset) % ordered.count]
+            if entry.projectID == currentProjectID && entry.role.id == currentRoleID { continue }
+            if entry.role.pinned {
+                return (projectID: entry.projectID, roleID: entry.role.id)
+            }
+        }
+        return nil
+    }
+
+    static func previousPinned(projects: [RelayProject],
+                               currentProjectID: UUID?,
+                               currentRoleID: UUID?) -> (projectID: UUID, roleID: UUID)? {
+        let ordered = UnreadJump.ordered(projects: projects)
+        guard !ordered.isEmpty else { return nil }
+        let start = ordered.firstIndex {
+            $0.projectID == currentProjectID && $0.role.id == currentRoleID
+        }.map { $0 - 1 } ?? ordered.count - 1
+        for offset in 0..<ordered.count {
+            let entry = ordered[((start - offset) % ordered.count + ordered.count) % ordered.count]
+            if entry.projectID == currentProjectID && entry.role.id == currentRoleID { continue }
+            if entry.role.pinned {
+                return (projectID: entry.projectID, roleID: entry.role.id)
+            }
+        }
+        return nil
+    }
 }
