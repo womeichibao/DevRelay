@@ -537,7 +537,7 @@ enum GlobalSearch {
             for hit in attachments {
                 var line = "- **\(hit.attachment.name)**（\(hit.projectName) · \(hit.roleName)）"
                 if let size = hit.attachment.size {
-                    line += " · \(AttachmentSize.string(bytes: size))"
+                    line += "· \(AttachmentSize.string(bytes: size))"
                 }
                 lines.append("")
                 lines.append(line)
