@@ -90,8 +90,10 @@ struct WorkflowTests {
         try tests.keyboardShortcutsFilterMatchesKeysAndAction()
         try tests.promptTemplatesSaveDeleteAndInsert()
         try tests.promptTemplateSavedFromSentMessage()
+        try tests.promptTemplateDuplicateInsertsCopyAfterOriginal()
         try tests.acceptanceChecklistParsesAndToggles()
         try tests.acceptanceChecklistProgressIsRatio()
+        try tests.acceptanceChecklistUncheckedTextListsOnlyUnchecked()
         try tests.acceptanceChecklistTogglePersists()
         try tests.acceptanceChecklistToggleAllSelectsAndClears()
         try tests.conversationExportPlainTextAndJSON()
@@ -177,14 +179,17 @@ struct WorkflowTests {
         try tests.globalSearchKindFiltersSections()
         try tests.sessionChoiceFilterMatchesTitleDirectoryAndID()
         try tests.sessionChoiceSortedByRecency()
+        try tests.sessionChoiceBoundFirstPinsCurrentBinding()
         try tests.composerDraftMarksUnsentText()
         try tests.recentSearchesKeepMostRecentFive()
+        try tests.recentSearchesRemoveSingleTerm()
         try tests.jumpToCardSelectsTargetAndClosesSearch()
         try tests.conversationExportIncludesAttachmentList()
         try tests.modelAvailabilityWarnsWhenDisabledOrRemoved()
         try tests.modelAvailabilityBlocksSendWhenUnusable()
         try tests.pendingOverviewGroupsPendingAcrossProjects()
         try tests.pendingOverviewGroupsOverdueOnly()
+        try tests.pendingOverviewOverduePreferencePersists()
         try tests.pendingOverviewSectionsGroupByTargetRole()
         try tests.pendingOverviewSectionsFallbackForMissingTarget()
         try tests.pendingOverviewJumpSwitchesProjectAndOpensCard()
@@ -247,7 +252,7 @@ struct WorkflowTests {
         try tests.appearancePreferenceMapsAndPersists()
         try tests.sidebarWidthClampsAndPersists()
         try tests.claudeSessionsCarryLastActive()
-        print("工作流、模型、项目设置、附件与 Markdown 241 项检查通过。")
+        print("工作流、模型、项目设置、附件与 Markdown 246 项检查通过。")
     }
 
     func routesApprovedTaskAndResult() async throws {
@@ -2348,6 +2353,21 @@ struct WorkflowTests {
         try check(PromptTemplates.alreadySaved(body: "另一句", in: saved) == false)
     }
 
+    func promptTemplateDuplicateInsertsCopyAfterOriginal() throws {
+        // 复制模板：副本插在原模板后面，标题加“副本”、重名再加数字，
+        // 正文原样，id 是新的；原模板不在列表里时副本加到最后。
+        let first = PromptTemplate(title: "复查", body: "按验收条件复查")
+        let second = PromptTemplate(title: "派单", body: "开始下一阶段")
+        let copied = PromptTemplates.duplicated(first, in: [first, second])
+        try check(copied.map(\.title) == ["复查", "复查 副本", "派单"])
+        try check(copied[1].body == "按验收条件复查")
+        try check(copied[1].id != first.id)
+        let again = PromptTemplates.duplicated(first, in: copied)
+        try check(again.map(\.title) == ["复查", "复查 副本 2", "复查 副本", "派单"])
+        let orphan = PromptTemplates.duplicated(second, in: [first])
+        try check(orphan.map(\.title) == ["复查", "派单 副本"])
+    }
+
     func acceptanceChecklistParsesAndToggles() throws {
         // 验收清单：按行拆，"- "、"1. "、"• " 标记都去掉，空行跳过；勾选切换只改那一项。
         let items = AcceptanceChecklist.items(from: "- 支持键盘提交\n1. 回归通过\n• 报错有提示\n\n普通行", checked: [1])
@@ -2368,6 +2388,15 @@ struct WorkflowTests {
         let all = AcceptanceChecklist.items(from: "- 一\n- 二", checked: [0, 1])
         try check(AcceptanceChecklist.progress(items: all) == 1)
         try check(AcceptanceChecklist.progress(items: []) == 0)
+    }
+
+    func acceptanceChecklistUncheckedTextListsOnlyUnchecked() throws {
+        // 复制未完成验收项：只列没勾的，每行“- ”开头；全勾上或空清单时为空。
+        let items = AcceptanceChecklist.items(from: "- 一\n- 二\n- 三", checked: [1])
+        try check(AcceptanceChecklist.uncheckedText(items: items) == "- 一\n- 三")
+        let all = AcceptanceChecklist.items(from: "- 一\n- 二", checked: [0, 1])
+        try check(AcceptanceChecklist.uncheckedText(items: all).isEmpty)
+        try check(AcceptanceChecklist.uncheckedText(items: []).isEmpty)
     }
 
     func acceptanceChecklistTogglePersists() throws {
@@ -4148,6 +4177,24 @@ struct WorkflowTests {
             SessionChoiceFilter.filter(sessions, query: "时间")).map(\.id) == ["no-time", "no-time-2"])
     }
 
+    func sessionChoiceBoundFirstPinsCurrentBinding() throws {
+        // 当前绑定的会话置顶：绑定的是旧会话时也排第一，其余保持原顺序；
+        // 没绑定、绑定不在列表里、已经在第一时原样返回。
+        let sessions = [
+            SessionChoice(id: "new", title: "新的", directory: "/tmp/a"),
+            SessionChoice(id: "bound", title: "绑着的", directory: "/tmp/b"),
+            SessionChoice(id: "old", title: "旧的", directory: "/tmp/c"),
+        ]
+        try check(SessionChoiceFilter.boundFirst(sessions, boundID: "bound").map(\.id)
+                  == ["bound", "new", "old"])
+        try check(SessionChoiceFilter.boundFirst(sessions, boundID: nil).map(\.id)
+                  == ["new", "bound", "old"])
+        try check(SessionChoiceFilter.boundFirst(sessions, boundID: "不在").map(\.id)
+                  == ["new", "bound", "old"])
+        try check(SessionChoiceFilter.boundFirst(sessions, boundID: "new").map(\.id)
+                  == ["new", "bound", "old"])
+    }
+
     func composerDraftMarksUnsentText() throws {
         // 侧边栏草稿标记：没发出去的才算草稿，只有空白不算，没有也不算。
         let roleID = UUID()
@@ -4167,6 +4214,13 @@ struct WorkflowTests {
         try check(RecentSearches.appending("  ", to: ["登录"]) == ["登录"])
         try check(RecentSearches.appending("六", to: ["一", "二", "三", "四", "五"]) == ["六", "一", "二", "三", "四"])
         try check(RecentSearches.maximumCount == 5)
+    }
+
+    func recentSearchesRemoveSingleTerm() throws {
+        // 最近搜索单条删除：只删这一条，其余顺序不变；删不存在的词原样返回。
+        try check(RecentSearches.removing("退款", from: ["登录", "退款", "验收"]) == ["登录", "验收"])
+        try check(RecentSearches.removing("没有", from: ["登录"]) == ["登录"])
+        try check(RecentSearches.removing("登录", from: ["登录"]) == [])
     }
 
     func jumpToCardSelectsTargetAndClosesSearch() throws {
@@ -4266,6 +4320,29 @@ struct WorkflowTests {
         try check(overdue.first?.cards.map(\.title) == ["超期的卡"])
         try check(PendingOverview.groups(projects: [project]).count == 1)
         try check(PendingOverview.groups(projects: [project]).first?.cards.count == 2)
+    }
+
+    func pendingOverviewOverduePreferencePersists() throws {
+        // 待处理总览只看超期开关记下来：存了超期下次打开还是超期，
+        // 存了全看或没存过、存的值读不懂都回全看，不把总览筛成空。
+        try check(PendingOverviewPreference.decode("overdueOnly") == true)
+        try check(PendingOverviewPreference.decode("all") == false)
+        try check(PendingOverviewPreference.decode(nil) == false)
+        try check(PendingOverviewPreference.decode("乱写的") == false)
+        let previous = UserDefaults.standard.object(forKey: PendingOverviewPreference.defaultsKey)
+        defer {
+            if let previous {
+                UserDefaults.standard.set(previous, forKey: PendingOverviewPreference.defaultsKey)
+            } else {
+                UserDefaults.standard.removeObject(forKey: PendingOverviewPreference.defaultsKey)
+            }
+        }
+        PendingOverviewPreference.save(true)
+        try check(PendingOverviewPreference.load() == true)
+        PendingOverviewPreference.save(false)
+        try check(PendingOverviewPreference.load() == false)
+        UserDefaults.standard.removeObject(forKey: PendingOverviewPreference.defaultsKey)
+        try check(PendingOverviewPreference.load() == false)
     }
 
     func pendingOverviewSectionsGroupByTargetRole() throws {
