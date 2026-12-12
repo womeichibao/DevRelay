@@ -23,23 +23,26 @@ enum GlobalSearch {
 
     /// 命中处在正文里的范围：摘要取上下文、高亮分段都按这个范围算，
     /// 和匹配口径一致（区分大小写时只找同大小写的，全词时只找独立成词的）。
-    /// 小写可能改变极少数非常规字符的长度（如土耳其语 İ），和第十八轮
-    /// 命中高亮同一个取舍：返回的范围直接用来切原文。
     static func firstMatchRange(in text: String, query: String,
                                 options: Options = Options()) -> Range<String.Index>? {
         let needle = query.trimmed
         guard !needle.isEmpty else { return nil }
-        let hay = options.caseSensitive ? text : text.lowercased()
-        let target = options.caseSensitive ? needle : needle.lowercased()
-        var cursor = hay.startIndex
-        while let found = hay[cursor...].range(of: target) {
+        return nextMatchRange(in: text, needle: needle, from: text.startIndex, options: options)
+    }
+
+    private static func nextMatchRange(in text: String, needle: String, from start: String.Index,
+                                       options: Options) -> Range<String.Index>? {
+        let comparison: String.CompareOptions = options.caseSensitive ? [] : [.caseInsensitive]
+        var cursor = start
+        while cursor < text.endIndex,
+              let found = text.range(of: needle, options: comparison, range: cursor..<text.endIndex) {
             if options.wholeWord {
-                let beforeOK = found.lowerBound == hay.startIndex
-                    || !isWordCharacter(hay[hay.index(before: found.lowerBound)])
-                let afterOK = found.upperBound == hay.endIndex
-                    || !isWordCharacter(hay[found.upperBound])
+                let beforeOK = found.lowerBound == text.startIndex
+                    || !isWordCharacter(text[text.index(before: found.lowerBound)])
+                let afterOK = found.upperBound == text.endIndex
+                    || !isWordCharacter(text[found.upperBound])
                 guard beforeOK && afterOK else {
-                    cursor = hay.index(after: found.lowerBound)
+                    cursor = text.index(after: found.lowerBound)
                     continue
                 }
             }
@@ -572,28 +575,14 @@ enum GlobalSearch {
                                     options: Options = Options()) -> [(text: String, matched: Bool)] {
         let needle = query.trimmed
         guard !needle.isEmpty, !text.isEmpty else { return [(text, false)] }
-        let hay = options.caseSensitive ? text : text.lowercased()
-        let target = options.caseSensitive ? needle : needle.lowercased()
         var segments: [(text: String, matched: Bool)] = []
         var cursor = text.startIndex
-        var searchFrom = hay.startIndex
-        while let found = hay[searchFrom...].range(of: target) {
-            if options.wholeWord {
-                let beforeOK = found.lowerBound == hay.startIndex
-                    || !isWordCharacter(hay[hay.index(before: found.lowerBound)])
-                let afterOK = found.upperBound == hay.endIndex
-                    || !isWordCharacter(hay[found.upperBound])
-                guard beforeOK && afterOK else {
-                    searchFrom = hay.index(after: found.lowerBound)
-                    continue
-                }
-            }
+        while let found = nextMatchRange(in: text, needle: needle, from: cursor, options: options) {
             if found.lowerBound > cursor {
                 segments.append((String(text[cursor..<found.lowerBound]), false))
             }
             segments.append((String(text[found]), true))
             cursor = found.upperBound
-            searchFrom = found.upperBound
         }
         if cursor < text.endIndex {
             segments.append((String(text[cursor...]), false))

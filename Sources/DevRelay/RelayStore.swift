@@ -4401,17 +4401,13 @@ final class RelayStore {
     /// 发送不变；接收分支正在执行或模型不可用时照样报错。
     func confirmCard(_ id: UUID, in projectID: UUID) {
         guard let project = data.projects.first(where: { $0.id == projectID }),
-              var card = project.cards.first(where: { $0.id == id }), card.status == .pending else { return }
+              let card = project.cards.first(where: { $0.id == id }), card.status == .pending else { return }
         do {
             let target = try recipient(of: card, in: project)
             guard !isRunning(target.id) else { throw RelayError("接收角色正在处理另一条消息。") }
             let resolved = try resolvedRole(target)
             let message = RelayProtocol.delivery(card, project: project, nickname: target.name)
             let files = try inputFiles(for: card.attachments ?? [])
-            card.status = .sending
-            card.updated = Date()
-            card.detail = nil
-            guard update(project.id, { $0.cards.replaceByID(card) }) else { return }
             startTurn(project: project, role: resolved, message: message, files: files, cardID: id)
         } catch {
             errorMessage = error.localizedDescription
@@ -4526,26 +4522,10 @@ final class RelayStore {
                 return true
             }
 
-            if !targets.isEmpty {
-                // 所有角色的 @提及都不直接按原文建卡：先把消息发给当前 AI，
-                // 由它理解请求（例如到 PRD 里查“第一阶段”指什么）再生成待确认卡。
-                let resolved = try resolvedRole(role)
-                let files = try saveAttachments(drafts)
-                startTurn(project: project, role: resolved, message: message, files: files, cardID: nil,
-                          onDelivery: { success in
-                              if success {
-                                  let sent = Set(drafts.map(\.id))
-                                  self.attachmentDrafts[role.id]?.removeAll { sent.contains($0.id) }
-                              }
-                              onDelivery?(success)
-                          },
-                          handoffTargets: targets, handoffAttachments: attachments, quoteID: quoteID)
-                return true
-            }
-
             let resolved = try resolvedRole(role)
             let files = try saveAttachments(drafts)
-            startTurn(project: project, role: resolved, message: message, files: files, cardID: nil,
+            // @提及由当前 AI 理解后生成待确认卡。
+            return startTurn(project: project, role: resolved, message: message, files: files, cardID: nil,
                       onDelivery: { success in
                           if success {
                               let sent = Set(drafts.map(\.id))
@@ -4553,8 +4533,8 @@ final class RelayStore {
                           }
                           onDelivery?(success)
                       },
+                      handoffTargets: targets, handoffAttachments: targets.isEmpty ? nil : attachments,
                       quoteID: quoteID)
-            return true
         } catch {
             errorMessage = error.localizedDescription
             return false
@@ -4646,11 +4626,12 @@ final class RelayStore {
         }
         do {
             let resolved = try resolvedRole(role)
-            queuedMessages[roleID] = rest.isEmpty ? nil : rest
-            startTurn(project: project, role: resolved, message: next.text, files: next.files, cardID: nil,
-                      onDelivery: next.onDelivery,
-                      handoffTargets: next.handoffTargets, handoffAttachments: next.handoffAttachments,
-                      quoteID: next.quoteID)
+            if startTurn(project: project, role: resolved, message: next.text, files: next.files, cardID: nil,
+                         onDelivery: next.onDelivery,
+                         handoffTargets: next.handoffTargets, handoffAttachments: next.handoffAttachments,
+                         quoteID: next.quoteID) {
+                queuedMessages[roleID] = rest.isEmpty ? nil : rest
+            }
         } catch {
             lastTurnError[roleID] = error.localizedDescription
         }
@@ -4812,9 +4793,8 @@ final class RelayStore {
               let prompt = lastPrompt[roleID], !prompt.isEmpty else { return false }
         do {
             let resolved = try resolvedRole(role)
-            startTurn(project: project, role: resolved, message: prompt, files: [], cardID: nil,
-                      appendUserMessage: false)
-            return true
+            return startTurn(project: project, role: resolved, message: prompt, files: [], cardID: nil,
+                             appendUserMessage: false)
         } catch {
             lastTurnError[roleID] = error.localizedDescription
             return false
@@ -5015,7 +4995,7 @@ final class RelayStore {
     }
 
     /// 中止一个对话分支正在执行的轮次：通知适配器停下（如结束子进程、关闭连接），
-    /// 并取消等待的任务。已流出的部分回复会保留进对话，用户消息也保留，之后可继续发送。
+    /// 并取消等待的任务。保留用户消息和部分回复，待发消息由用户确认继续发送。
     func cancelTurn(for roleID: UUID) {
         cancelTokens[roleID]?.cancel()
         runningTasks[roleID]?.cancel()
@@ -5077,12 +5057,29 @@ final class RelayStore {
         return native.isEmpty ? role.messages : native
     }
 
+    @discardableResult
     private func startTurn(project: RelayProject, role: RelayRole, message: String, files: [RelayInputFile],
                            cardID: UUID?, onDelivery: ((Bool) -> Void)? = nil,
                            handoffTargets: [RelayRole] = [], handoffAttachments: [RelayAttachment]? = nil,
                            quoteID: UUID? = nil,
-                           appendUserMessage: Bool = true) {
+                           appendUserMessage: Bool = true) -> Bool {
         let request = message.isEmpty ? "请查看附件。" : message
+        let attachments = files.isEmpty ? nil : files.map(\.attachment)
+        // 用户消息与交接卡的发送状态一起落盘，保存成功后才启动模型。
+        if appendUserMessage {
+            guard update(project.id, { current in
+                guard var bound = current.role(role.id) else { return }
+                bound.messages.append(RelayMessage(isUser: true, text: request, attachments: attachments,
+                                                   quoteID: quoteID))
+                current.roles.replaceByID(bound)
+                markReadIfSelected(role.id, in: &current)
+                if let cardID, let index = current.cards.firstIndex(where: { $0.id == cardID }) {
+                    current.cards[index].status = .sending
+                    current.cards[index].updated = Date()
+                    current.cards[index].detail = nil
+                }
+            }) else { return false }
+        }
         // 只记普通对话的口令：派单（有 cardID）和 @提及交接（有 handoffTargets）不记，
         // 重新生成时不会重复派单或重复建卡。
         if cardID == nil && handoffTargets.isEmpty { lastPrompt[role.id] = request }
@@ -5091,7 +5088,6 @@ final class RelayStore {
                                          attachmentNotes: role.provider == .compatible ? "" : RelayInputFile.instructions(for: files),
                                          handoffTargets: handoffTargets)
         if !handoffTargets.isEmpty { prompt += RelayProtocol.handoffIntent(targets: handoffTargets) }
-        let attachments = files.isEmpty ? nil : files.map(\.attachment)
         let directory = project.directory
         let preservePausedQueue = cardID != nil && queuedCount(for: role.id) > 0
         runningRoles.insert(role.id)
@@ -5111,18 +5107,8 @@ final class RelayStore {
             Task { @MainActor in self?.applyProgress(update, for: role.id, epoch: epoch) }
         }
         let context = TurnContext(progress: progress, cancellation: token)
-        // 用户消息立即写入对话，不等 AI 回复；失败时也保留，finish() 不再重复追加。
-        // 重新生成时用户消息已经在对话里，不再重复写。
-        if appendUserMessage {
-            _ = update(project.id) { current in
-                guard var bound = current.role(role.id) else { return }
-                bound.messages.append(RelayMessage(isUser: true, text: request, attachments: attachments,
-                                                   quoteID: quoteID))
-                current.roles.replaceByID(bound)
-                markReadIfSelected(role.id, in: &current)
-            }
-        }
         let task = Task { [self] in
+            var shouldDrainQueue = false
             defer {
                 runningRoles.remove(role.id)
                 turnActivity[role.id] = nil
@@ -5132,8 +5118,7 @@ final class RelayStore {
                 cancelTokens[role.id] = nil
                 // 轮次结束时代次加一：本轮迟到的流式进度会被 applyProgress 丢弃。
                 turnEpoch[role.id, default: 0] += 1
-                // 有失败原因时保留待发队列，等用户重试或继续发送。
-                if !preservePausedQueue, lastTurnError[role.id] == nil {
+                if shouldDrainQueue, !preservePausedQueue {
                     drainQueue(for: role.id, in: project.id)
                 }
             }
@@ -5145,7 +5130,7 @@ final class RelayStore {
                 // 上一轮用时记下来：turnStartedAt 在 defer 里才清，这里还能读到。
                 // 顺手攒进分支的耗时统计：几轮、平均多久、最长多久，失败和中止不记；
                 // 统计写进分支记录、随数据进磁盘，重启后还在。
-                if let started = turnStartedAt[role.id] {
+                if saved, let started = turnStartedAt[role.id] {
                     let duration = Date().timeIntervalSince(started)
                     lastTurnDuration[role.id] = duration
                     _ = update(project.id) { current in
@@ -5160,22 +5145,29 @@ final class RelayStore {
                         current.roles.replaceByID(bound)
                     }
                 }
+                shouldDrainQueue = saved && !token.isCancelled
                 onDelivery?(saved)
             } catch {
                 if token.isCancelled || error is CancellationError {
                     // 已中止：保留已流出的部分回复文本和用户消息，不记为失败，恢复为可继续发送。
                     let partial = streamingText[role.id]?.trimmed ?? ""
                     let activity = turnActivity[role.id]
-                    if !partial.isEmpty {
+                    if !partial.isEmpty || cardID != nil {
                         _ = update(project.id) { current in
-                            guard var bound = current.role(role.id) else { return }
-                            bound.messages.append(RelayMessage(
-                                isUser: false, text: partial,
-                                activity: activity?.isEmpty == false ? activity : nil,
-                                model: bound.model.isEmpty ? bound.provider.title : bound.model,
-                                cancelled: true))
-                            current.roles.replaceByID(bound)
-                            markReadIfSelected(role.id, in: &current)
+                            if !partial.isEmpty, var bound = current.role(role.id) {
+                                bound.messages.append(RelayMessage(
+                                    isUser: false, text: partial,
+                                    activity: activity?.isEmpty == false ? activity : nil,
+                                    model: bound.model.isEmpty ? bound.provider.title : bound.model,
+                                    cancelled: true))
+                                current.roles.replaceByID(bound)
+                                markReadIfSelected(role.id, in: &current)
+                            }
+                            if let cardID, let index = current.cards.firstIndex(where: { $0.id == cardID }) {
+                                current.cards[index].status = .uncertain
+                                current.cards[index].updated = Date()
+                                current.cards[index].detail = "发送已中止。请查看目标会话，核对是否已收到。"
+                            }
                         }
                     }
                     recordTurn(.cancelled, for: role.id, in: project.id)
@@ -5202,6 +5194,7 @@ final class RelayStore {
             }
         }
         runningTasks[role.id] = task
+        return true
     }
 
     /// 轮次记录进分支的最近轮次列表：失败和中止走这里，成功那条在耗时统计

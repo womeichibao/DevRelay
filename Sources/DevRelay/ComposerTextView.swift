@@ -155,16 +155,15 @@ struct ComposerTextView: NSViewRepresentable {
         }
 
         override func keyDown(with event: NSEvent) {
-            let modifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
-            if modifiers == .command, event.charactersIgnoringModifiers == "\r", !hasMarkedText() {
+            guard isEditable, !hasMarkedText(),
+                  event.keyCode == 36 || event.keyCode == 76 else {
+                super.keyDown(with: event)
+                return
+            }
+            let modifiers = event.modifierFlags.intersection([.command, .control, .shift, .option])
+            if modifiers == .command {
                 onSubmit?()
-            } else if modifiers == .control, event.charactersIgnoringModifiers == "\r", !hasMarkedText() {
-                // Ctrl+回车换行，不提交。
-                insertText("\n", replacementRange: selectedRange())
-            } else if modifiers == .shift, event.charactersIgnoringModifiers == "\r", !hasMarkedText() {
-                // Shift+回车换行（Slack / ChatGPT / Telegram 的惯例）：回车是
-                // 发送，换行要加修饰键；Ctrl+回车已经是换行，Shift+回车是
-                // 更常用的那一个，以前没接住会直接把话发出去了。
+            } else if modifiers == .control || modifiers == .shift {
                 insertText("\n", replacementRange: selectedRange())
             } else {
                 super.keyDown(with: event)
@@ -205,7 +204,7 @@ struct ComposerTextView: NSViewRepresentable {
         }
 
         func textView(_ textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
-            guard !textView.hasMarkedText() else { return false }
+            guard textView.isEditable, !textView.hasMarkedText() else { return false }
             if commandSelector == #selector(NSResponder.insertNewline(_:)) {
                 // 回车发送；提及建议打开时回车先选提及。Ctrl+回车和
                 // Shift+回车换行，不走这里（keyDown 里直接插换行）。
