@@ -146,6 +146,10 @@ final class RelayStore {
     /// 那时点菜单项或先把焦点移到对话区再按。
     var scrollConversationTopRequest = 0
     var scrollConversationBottomRequest = 0
+    /// 导出当前对话为 Markdown 的请求次数（只记内存）：由应用
+    /// “对话”菜单的 ⌘⇧X 控制，对话视图看到次数变了就走现成的
+    /// 导出保存面板，不用摸到对话头的导出菜单。
+    var exportConversationRequest = 0
     /// 全局搜索跳过去的那条消息：ConversationView 看到它就滚到那条消息，
     /// 滚完自己清掉；分支切换时先选分支再设它，免得旧对话里找不到。
     var jumpToMessageID: UUID? = nil
@@ -567,6 +571,18 @@ final class RelayStore {
         jumpToMessageID = id
     }
 
+    /// 跳到上一条带附件的消息（Slack 上一条带文件的思路）：从最近
+    /// 一张截图/日志往回翻，⌘⌥⇧E 一条一条退；和下一条共用上次
+    /// 落点，第一条之前绕回最后一条。
+    func jumpToPreviousAttachment() {
+        guard let role,
+              let id = MessageJump.previous(in: role.messages, before: lastAttachmentJumpID,
+                                            where: { !($0.attachments ?? []).isEmpty })
+        else { return }
+        lastAttachmentJumpID = id
+        jumpToMessageID = id
+    }
+
     /// 全局搜索跨项目跳到某条消息：先切项目、再切分支，再把消息 id 交给对话视图去滚。
     func jumpToMessage(_ messageID: UUID, in roleID: UUID, to projectID: UUID) {
         selectProject(projectID)
@@ -587,6 +603,24 @@ final class RelayStore {
     /// 和全局搜索跨项目跳消息同一条路；点开分支时未读分隔线照常画。
     func jumpToNextUnread() {
         guard let target = nextUnreadTarget else { return }
+        if target.projectID != selectedProjectID {
+            selectProject(target.projectID)
+        }
+        selectRole(target.roleID)
+    }
+
+    /// 上一个有未读的分支（Slack 上一个未读频道的思路）：「前往」
+    /// 菜单的禁用状态也看它，没有未读时菜单项是灰的。
+    var previousUnreadTarget: (projectID: UUID, roleID: UUID)? {
+        UnreadJump.previousUnread(projects: data.projects,
+                                  currentProjectID: selectedProjectID,
+                                  currentRoleID: selectedRoleID)
+    }
+
+    /// 跳到上一个有未读的分支（⌘⌥⇧U）：⌘⇧U 清未读跳过头了直接
+    /// 退回去，不用绕一整圈；跨项目同样先切项目、再切分支。
+    func jumpToPreviousUnread() {
+        guard let target = previousUnreadTarget else { return }
         if target.projectID != selectedProjectID {
             selectProject(target.projectID)
         }
@@ -1368,6 +1402,17 @@ final class RelayStore {
     func retryCurrentTurn() -> Bool {
         guard let selectedRoleID else { return false }
         return retryLastTurn(for: selectedRoleID)
+    }
+
+    /// 当前分支最后一条 AI 回复的原文（ChatGPT 复制回复的键盘
+    /// 入口）：方案答完想整段贴进文档或汇报时，⌘⇧C 直接进
+    /// 剪贴板，不用滚到那条回复上找悬停的复制按钮；交接消息
+    /// 不算回复，空回复跳过，中止留下的半截也算最后一条。
+    /// 还没有回复时为 nil，「对话」菜单项跟着禁用。
+    var lastAssistantReplyText: String? {
+        role?.messages.last {
+            !$0.isUser && $0.handoffCardIDs == nil && !$0.text.trimmed.isEmpty
+        }?.text
     }
 
     func isRunning(_ roleID: UUID) -> Bool { runningRoles.contains(roleID) }

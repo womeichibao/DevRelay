@@ -135,9 +135,13 @@ struct WorkflowTests {
         try tests.messageJumpNextHandoffOnlyCards()
         try tests.messageJumpPreviousHandoffOnlyCards()
         try tests.messageJumpNextAttachmentSkipsEmpty()
+        try tests.messageJumpPreviousAttachmentSkipsEmpty()
         try await tests.regenerateCurrentTurnShortcut()
+        try await tests.copyLastReplyShortcut()
         try tests.templatesShortcutRegistered()
         try tests.panelShortcutsRegistered()
+        try tests.stopAllShortcutRegistered()
+        try tests.exportConversationShortcutRegistered()
         try tests.messageDaysJumpTargetsListDays()
         try tests.dayCollapseTogglesExceptToday()
         try tests.dayCollapseCollapseAllExcludesToday()
@@ -304,6 +308,7 @@ struct WorkflowTests {
         try tests.cardMarkdownFormatsSingleCard()
         try tests.unreadJumpFindsFirstUnread()
         try tests.nextUnreadCyclesAcrossProjects()
+        try tests.previousUnreadCyclesAcrossProjects()
         try await tests.selectRoleJumpsToFirstUnread()
         try tests.roleNamingCopyNameIsUnique()
         try tests.duplicateRoleCopiesSettingsAndStartsFresh()
@@ -372,7 +377,7 @@ struct WorkflowTests {
         try tests.sidebarWidthClampsAndPersists()
         try tests.handoffPaneWidthClampsAndPersists()
         try tests.claudeSessionsCarryLastActive()
-        print("工作流、模型、项目设置、附件与 Markdown 750 项检查通过。")
+        print("工作流、模型、项目设置、附件与 Markdown 769 项检查通过。")
     }
 
     func routesApprovedTaskAndResult() async throws {
@@ -3317,6 +3322,25 @@ struct WorkflowTests {
         try check(KeyboardShortcuts.all.contains { $0.id == "next-attachment" && $0.keys == "⌘⇧E" })
     }
 
+    func messageJumpPreviousAttachmentSkipsEmpty() throws {
+        // 上一条带附件的消息：还没跳过从最后一条带附件的算起，
+        // 只认真的带了附件的，空附件数组和没附件的都跳过；
+        // 第一条之前绕回最后一条。快捷键已登记。
+        let messages = [
+            RelayMessage(isUser: true, text: "看截图",
+                         attachments: [RelayAttachment(name: "登录页.png", isImage: true)]),
+            RelayMessage(isUser: false, text: "回复一"),
+            RelayMessage(isUser: true, text: "空附件", attachments: []),
+            RelayMessage(isUser: false, text: "日志在这",
+                         attachments: [RelayAttachment(name: "日志.txt", isImage: false)]),
+        ]
+        let attached: (RelayMessage) -> Bool = { !($0.attachments ?? []).isEmpty }
+        try check(MessageJump.previous(in: messages, before: nil, where: attached) == messages[3].id)
+        try check(MessageJump.previous(in: messages, before: messages[3].id, where: attached) == messages[0].id)
+        try check(MessageJump.previous(in: messages, before: messages[0].id, where: attached) == messages[3].id)
+        try check(KeyboardShortcuts.all.contains { $0.id == "prev-attachment" && $0.keys == "⌘⌥⇧E" })
+    }
+
     func regenerateCurrentTurnShortcut() async throws {
         // ⌘⇧R 重新生成当前分支：没发过口令时不能重新生成、菜单
         // 项禁用；发过一轮后能重新生成，用户消息不重复写。
@@ -3341,6 +3365,24 @@ struct WorkflowTests {
         try check(KeyboardShortcuts.filter(query: "重新生成").contains { $0.id == "regenerate" })
     }
 
+    func copyLastReplyShortcut() async throws {
+        // ⌘⇧C 复制最后一条 AI 回复：还没发过口令时没有可复制的、
+        // 菜单项禁用；发过一轮后取的就是那条回复原文。快捷键
+        // 已登记，敲“复制”能查到。
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = RelayStore(dataURL: directory.appending(path: "local.json")) { _, _, _, _, _ in
+            AgentReply(text: "退款规则核对完了。")
+        }
+        store.addProject(name: "示例", directory: directory.path)
+        try check(store.lastAssistantReplyText == nil)
+        try check(store.send("核对退款规则"))
+        try await waitForTurns(store)
+        try check(store.lastAssistantReplyText == "退款规则核对完了。")
+        try check(KeyboardShortcuts.all.contains { $0.id == "copy-last-reply" && $0.keys == "⌘⇧C" })
+        try check(KeyboardShortcuts.filter(query: "复制").contains { $0.id == "copy-last-reply" })
+    }
+
     func templatesShortcutRegistered() throws {
         // 管理口令模板的快捷键登记在一览表里，敲“模板”能查到。
         try check(KeyboardShortcuts.all.contains { $0.id == "templates" && $0.keys == "⌘⇧L" })
@@ -3353,6 +3395,20 @@ struct WorkflowTests {
         try check(KeyboardShortcuts.all.contains { $0.id == "model-settings" && $0.keys == "⌘," })
         try check(KeyboardShortcuts.all.contains { $0.id == "shortcuts" && $0.keys == "⌘/" })
         try check(KeyboardShortcuts.all.contains { $0.id == "diagnostics" && $0.keys == "⌘⇧D" })
+    }
+
+    func stopAllShortcutRegistered() throws {
+        // 停止全部轮次的 ⌘⌥. 登记在一览表里，敲“停止”时和
+        // 停当前轮次的 ⌘. 一起查得到。
+        try check(KeyboardShortcuts.all.contains { $0.id == "stop-all" && $0.keys == "⌘⌥." })
+        try check(KeyboardShortcuts.filter(query: "停止").contains { $0.id == "stop-all" })
+    }
+
+    func exportConversationShortcutRegistered() throws {
+        // 导出当前对话为 Markdown 的 ⌘⇧X 登记在一览表里，
+        // 敲“导出”能查到。
+        try check(KeyboardShortcuts.all.contains { $0.id == "export-conversation" && $0.keys == "⌘⇧X" })
+        try check(KeyboardShortcuts.filter(query: "导出").contains { $0.id == "export-conversation" })
     }
 
     func dayCollapseTogglesExceptToday() throws {
@@ -3938,7 +3994,7 @@ struct WorkflowTests {
         // 筛不到时是空列表，界面写明没有匹配。
         try check(KeyboardShortcuts.filter(query: "").count == KeyboardShortcuts.all.count)
         try check(KeyboardShortcuts.filter(query: "  ").count == KeyboardShortcuts.all.count)
-        try check(KeyboardShortcuts.filter(query: "停止").map(\.keys) == ["⌘."])
+        try check(KeyboardShortcuts.filter(query: "停止").map(\.keys) == ["⌘.", "⌘⌥."])
         try check(KeyboardShortcuts.filter(query: "⌘K").map(\.id) == ["switcher"])
         try check(KeyboardShortcuts.filter(query: "esc").map(\.id) == ["escape"])
         try check(KeyboardShortcuts.filter(query: "搜索").contains { $0.id == "search" })
@@ -3955,7 +4011,7 @@ struct WorkflowTests {
         try check(lines.contains("⌘F — 在对话内搜索"))
         try check(lines.contains("⌘. — 停止当前轮次"))
         let subset = KeyboardShortcuts.text(items: KeyboardShortcuts.filter(query: "停止"))
-        try check(subset == "DevRelay 快捷键一览\n⌘. — 停止当前轮次")
+        try check(subset == "DevRelay 快捷键一览\n⌘. — 停止当前轮次\n⌘⌥. — 停止全部轮次")
         try check(KeyboardShortcuts.text(items: []) == "DevRelay 快捷键一览")
     }
 
@@ -7592,6 +7648,49 @@ struct WorkflowTests {
             projects: [], currentProjectID: nil, currentRoleID: nil) == nil)
     }
 
+    func previousUnreadCyclesAcrossProjects() throws {
+        // 上一个未读分支：和下一个同一份顺序，从当前分支往前找，
+        // 到头绕回末尾；已归档分支和当前分支本身不算，没有未读
+        // 时为 nil。快捷键已登记。
+        var first = RelayProject(name: "甲", directory: "/tmp")
+        var second = RelayProject(name: "乙", directory: "/tmp")
+        let firstBusiness = try require(first.business)
+        let firstDeveloper = try require(first.roles.first { $0.kind == .developer })
+        let secondTester = try require(second.roles.first { $0.kind == .tester })
+        addMessage("甲开发的新消息", to: firstDeveloper.id, in: &first)
+        addMessage("乙测试的新消息", to: secondTester.id, in: &second)
+        // 从乙测试往前：先到甲开发，再绕回乙测试。
+        var previous = try require(UnreadJump.previousUnread(
+            projects: [first, second],
+            currentProjectID: second.id, currentRoleID: secondTester.id))
+        try check(previous.projectID == first.id && previous.roleID == firstDeveloper.id)
+        previous = try require(UnreadJump.previousUnread(
+            projects: [first, second],
+            currentProjectID: first.id, currentRoleID: firstDeveloper.id))
+        try check(previous.projectID == second.id && previous.roleID == secondTester.id)
+        // 从甲主业务往前直接绕到末尾的乙测试；没选中分支时从末尾找。
+        previous = try require(UnreadJump.previousUnread(
+            projects: [first, second],
+            currentProjectID: first.id, currentRoleID: firstBusiness.id))
+        try check(previous.roleID == secondTester.id)
+        previous = try require(UnreadJump.previousUnread(
+            projects: [first, second], currentProjectID: nil, currentRoleID: nil))
+        try check(previous.roleID == secondTester.id)
+        // 两个未读都清掉就没有上一个了。
+        if var role = first.role(firstDeveloper.id) {
+            role.readCount = role.messages.count
+            first.roles.replaceByID(role)
+        }
+        if var role = second.role(secondTester.id) {
+            role.readCount = role.messages.count
+            second.roles.replaceByID(role)
+        }
+        try check(UnreadJump.previousUnread(
+            projects: [first, second],
+            currentProjectID: first.id, currentRoleID: firstBusiness.id) == nil)
+        try check(KeyboardShortcuts.all.contains { $0.id == "prev-unread" && $0.keys == "⌘⌥⇧U" })
+    }
+
     func selectRoleJumpsToFirstUnread() async throws {
         // 点开有未读的分支：跳转目标和分隔线都记成第一条未读，条数是未读数；
         // 点开没有未读的分支：分隔线清掉，旧的跳转目标也不留。
@@ -8543,7 +8642,7 @@ struct WorkflowTests {
         // 敲“附件”也能搜到这一条。
         let shortcuts = KeyboardShortcuts.all
         try check(shortcuts.contains { $0.id == "attachments" && $0.keys == "⌘⇧A" })
-        try check(KeyboardShortcuts.filter(query: "附件").map(\.id) == ["attachments", "next-attachment"])
+        try check(KeyboardShortcuts.filter(query: "附件").map(\.id) == ["attachments", "next-attachment", "prev-attachment"])
     }
 
     func findShortcutsAreListed() throws {
