@@ -249,6 +249,48 @@ struct DevRelayApp: App {
                        : "导出全部收藏为 Markdown 文件…") { exportAllStarred() }
                 .keyboardShortcut("`", modifiers: [.command, .shift])
                 .disabled(store.allStarredMarkdown == nil)
+                // 复制本项目收藏清单（Slack Saved Items 按
+                // 项目收窄的键盘思路）：只想把手头项目留的
+                // 要点贴进复盘时 ⌘⌥⇧5 直接进剪贴板，不用
+                // 先开收藏一览按项目筛完再复制；菜单里写
+                // 清几条，本项目没有收藏时禁用。⌘⇧; 是全
+                // 部项目清单，这个键是本项目。
+                Button(store.currentProjectStarredCount > 0
+                       ? "复制本项目收藏清单（\(store.currentProjectStarredCount) 条）"
+                       : "复制本项目收藏清单") {
+                    if let text = store.currentProjectStarredMarkdown {
+                        _ = copyMessageText(text)
+                    }
+                }
+                .keyboardShortcut("5", modifiers: [.command, .option, .shift])
+                .disabled(store.currentProjectStarredMarkdown == nil)
+                // 导出本项目收藏清单为 Markdown 文件（Slack
+                // Saved Items 按项目导出归档的键盘思路）：
+                // 手头项目留的要点要存档或发给别人时
+                // ⌘⌥⇧6 直接弹保存面板导走，不用先开收藏
+                // 一览按项目筛再点导出；菜单里写清几条，
+                // 本项目没有收藏时禁用。⌘⌥⇧5 是复制清单，
+                // 这个键是导出成文件。
+                Button(store.currentProjectStarredCount > 0
+                       ? "导出本项目收藏清单为 Markdown 文件（\(store.currentProjectStarredCount) 条）…"
+                       : "导出本项目收藏清单为 Markdown 文件…") { exportCurrentProjectStarred() }
+                .keyboardShortcut("6", modifiers: [.command, .option, .shift])
+                .disabled(store.currentProjectStarredMarkdown == nil)
+                // 复制当前分支收藏清单（Slack Saved Items 按
+                // 来源收窄的键盘思路）：只想把这一支留的要
+                // 点贴进复盘时 ⌘⌥⇧7 直接进剪贴板，不用先
+                // 开收藏一览按分支筛完再复制；菜单里写清
+                // 几条，这一支没有收藏时禁用。⌘⌥⇧5 是本
+                // 项目清单，这个键是当前分支。
+                Button(store.currentRoleStarredCount > 0
+                       ? "复制当前分支收藏清单（\(store.currentRoleStarredCount) 条）"
+                       : "复制当前分支收藏清单") {
+                    if let text = store.currentRoleStarredMarkdown {
+                        _ = copyMessageText(text)
+                    }
+                }
+                .keyboardShortcut("7", modifiers: [.command, .option, .shift])
+                .disabled(store.currentRoleStarredMarkdown == nil)
                 // 删除当前项目（Linear 删除项目的键盘入口）：
                 // 项目做完了 ⌘⌥⌫ 直接弹确认框写清分支、消息、
                 // 卡数，确认后才删，不用先进项目设置找危险
@@ -667,6 +709,18 @@ struct DevRelayApp: App {
                     }
                 }
                 .keyboardShortcut(".", modifiers: [.command, .option, .shift])
+                .disabled(store.allTemplatesMarkdown == nil)
+                // 导出全部口令模板清单为 Markdown 文件
+                // （Raycast Snippets 导出归档的键盘思路）：
+                // 模板要存档或发给同事时 ⌘⌥⇧8 直接弹保
+                // 存面板整份导走，不用先开模板管理再点导
+                // 出；菜单里写清几条，一条模板都没有时禁
+                // 用。⌘⌥⇧. 是复制清单，这个键是导出成文
+                // 件。
+                Button(store.templateCount > 0
+                       ? "导出全部口令模板清单为 Markdown 文件（\(store.templateCount) 条）…"
+                       : "导出全部口令模板清单为 Markdown 文件…") { exportAllTemplates() }
+                .keyboardShortcut("8", modifiers: [.command, .option, .shift])
                 .disabled(store.allTemplatesMarkdown == nil)
                 // 复制最后一条 AI 回复（ChatGPT 复制回复的键盘入口）：
                 // 方案答完想整段贴进文档时 ⌘⇧C 直接进剪贴板，不用
@@ -1283,6 +1337,16 @@ struct DevRelayApp: App {
                     _ = copyMessageText(store.shortcutsText)
                 }
                 .keyboardShortcut("/", modifiers: [.command, .option, .shift])
+                // 导出快捷键一览为 Markdown 文件（Raycast 命
+                // 令面板导出归档的键盘思路）：一百多条要存
+                // 档或发给同事时 ⌘⌥⇧9 直接弹保存面板整份
+                // 导走，不用先开一览再点复制；菜单里写清
+                // 几条。⌘⌥⇧/ 是复制一览，这个键是导出成
+                // 文件。
+                Button("导出快捷键一览为 Markdown 文件（\(store.shortcutCount) 条）…") {
+                    exportShortcuts()
+                }
+                .keyboardShortcut("9", modifiers: [.command, .option, .shift])
                 Button("诊断日志…") { store.showDiagnostics = true }
                     .keyboardShortcut("d", modifiers: [.command, .shift])
                 // 复制全部诊断日志（Xcode 控制台复制日志的
@@ -1340,6 +1404,14 @@ struct DevRelayApp: App {
         exportMarkdown(text, base: "收藏一览")
     }
 
+    /// 导出本项目收藏清单为 Markdown 文件：和收藏一
+    /// 览按项目筛后导出同一份内容，只含当前项目的
+    /// 一段，不带一览里的其它筛选。
+    private func exportCurrentProjectStarred() {
+        guard let text = store.currentProjectStarredMarkdown else { return }
+        exportMarkdown(text, base: "收藏一览")
+    }
+
     /// 导出全部项目待确认清单为 Markdown 文件：和待处
     /// 理总览“导出为 Markdown”同一份内容，只是导全部
     /// 项目的，不带总览里的筛选。
@@ -1354,6 +1426,20 @@ struct DevRelayApp: App {
     private func exportCurrentProjectPending() {
         guard let text = store.currentProjectPendingMarkdown else { return }
         exportMarkdown(text, base: "待确认清单")
+    }
+
+    /// 导出全部口令模板清单为 Markdown 文件：和复制
+    /// 全部口令模板清单同一份内容，标题正文都写，
+    /// 只导标题正文都有效的。
+    private func exportAllTemplates() {
+        guard let text = store.allTemplatesMarkdown else { return }
+        exportMarkdown(text, base: "口令模板")
+    }
+
+    /// 导出快捷键一览为 Markdown 文件：和复制快捷键
+    /// 一览同一份文本，一行一条。
+    private func exportShortcuts() {
+        exportMarkdown(store.shortcutsText, base: "快捷键一览")
     }
 
     /// 把一份 Markdown 文本弹保存面板写成文件：全部收

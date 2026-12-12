@@ -1132,6 +1132,49 @@ final class RelayStore {
             projects: data.projects)
     }
 
+    /// 当前项目的收藏总数：「文件」菜单里写出来，复制
+    /// 清单前知道会抄走几条；已归档分支的收藏也算，
+    /// 和收藏一览同一口径。没选项目时是 0。
+    var currentProjectStarredCount: Int {
+        guard let project else { return 0 }
+        return StarredOverview.totalStarred(in: [project])
+    }
+
+    /// 当前项目的收藏清单 Markdown（Slack Saved Items
+    /// 按项目收窄的键盘思路）：只想把手头项目留的要
+    /// 点贴进复盘时 ⌘⌥⇧5 直接进剪贴板，不用先开收
+    /// 藏一览按项目筛完再点复制；和一览复制同一份
+    /// StarredOverview.markdown，只是只取当前项目一
+    /// 段。没有收藏时为 nil，菜单项跟着禁用。⌘⇧; 是
+    /// 全部项目清单，这个键是本项目。
+    var currentProjectStarredMarkdown: String? {
+        guard let project, currentProjectStarredCount > 0 else { return nil }
+        return StarredOverview.markdown(
+            groups: StarredOverview.groups(projects: [project]),
+            projects: [project])
+    }
+
+    /// 当前分支的收藏总数：「文件」菜单里写出来，复制
+    /// 清单前知道会抄走几条；没选分支时是 0。
+    var currentRoleStarredCount: Int {
+        role?.messages.count(where: \.starred) ?? 0
+    }
+
+    /// 当前分支的收藏清单 Markdown（Slack Saved Items
+    /// 按来源收窄的键盘思路）：只想把这一支留的要点
+    /// 贴进复盘时 ⌘⌥⇧7 直接进剪贴板，不用先开收藏
+    /// 一览按分支筛完再点复制，也不用在对话里开“只
+    /// 看收藏”一条条抄；和一览复制同一份
+    /// StarredOverview.markdown，只是只取当前分支一
+    /// 段。没有收藏时为 nil，菜单项跟着禁用。
+    /// ⌘⌥⇧5 是本项目清单，这个键是当前分支。
+    var currentRoleStarredMarkdown: String? {
+        guard let project, let role, currentRoleStarredCount > 0 else { return nil }
+        return StarredOverview.markdown(
+            groups: StarredOverview.groups(projects: [project], roleID: role.id),
+            projects: [project])
+    }
+
     /// 当前项目交接记录 Markdown（Linear / GitHub 导
     /// 出的键盘思路）：整份交接记录贴进周报或复盘时
     /// ⌘⌥⇧[ 直接进剪贴板，不用先导出成文件再打开抄；

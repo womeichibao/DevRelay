@@ -230,6 +230,11 @@ struct WorkflowTests {
         try await tests.copyTurnStatsShortcut()
         try await tests.copyRecentTurnsShortcut()
         try await tests.copyAllStarredShortcut()
+        try await tests.copyProjectStarredShortcut()
+        try await tests.exportProjectStarredShortcut()
+        try await tests.copyRoleStarredShortcut()
+        try tests.exportAllTemplatesShortcut()
+        try tests.exportShortcutsShortcut()
         try await tests.copyRoleAttachmentsShortcut()
         try await tests.exportRoleAttachmentsShortcut()
         try tests.copyHandoffRecordsShortcut()
@@ -478,7 +483,7 @@ struct WorkflowTests {
         try tests.sidebarWidthClampsAndPersists()
         try tests.handoffPaneWidthClampsAndPersists()
         try tests.claudeSessionsCarryLastActive()
-        print("工作流、模型、项目设置、附件与 Markdown 1777 项检查通过。")
+        print("工作流、模型、项目设置、附件与 Markdown 1829 项检查通过。")
     }
 
     func routesApprovedTaskAndResult() async throws {
@@ -5816,6 +5821,166 @@ struct WorkflowTests {
         try check(markdown.contains("结论在这里。"))
         try check(KeyboardShortcuts.all.contains { $0.id == "copy-all-starred" && $0.keys == "⌘⇧;" })
         try check(KeyboardShortcuts.filter(query: "全部收藏").contains { $0.id == "copy-all-starred" })
+    }
+
+    func copyProjectStarredShortcut() async throws {
+        // ⌘⌥⇧5 复制本项目收藏清单：没建项目、或本项
+        // 目没有收藏时没有可复制的、菜单项禁用；两个
+        // 项目各收藏一条时给出的清单只含当前项目那
+        // 条，别项目的收藏不混进来。快捷键已登记，敲
+        // “本项目收藏”能查到。
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let other = directory.appending(path: "other")
+        try FileManager.default.createDirectory(at: other, withIntermediateDirectories: true)
+        let store = RelayStore(dataURL: directory.appending(path: "local.json")) { _, _, prompt, _, _ in
+            AgentReply(text: prompt.contains("甲") ? "甲的结论。" : "乙的结论。")
+        }
+        try check(store.currentProjectStarredCount == 0)
+        try check(store.currentProjectStarredMarkdown == nil)
+        store.addProject(name: "甲", directory: directory.path)
+        try check(store.currentProjectStarredMarkdown == nil)
+        try check(store.send("甲的问题"))
+        try await waitForTurns(store)
+        let replyA = try require(store.role?.messages.last)
+        let roleA = try require(store.role)
+        store.toggleStarred(messageID: replyA.id, for: roleA.id)
+        try check(store.currentProjectStarredCount == 1)
+        store.addProject(name: "乙", directory: other.path)
+        try check(store.currentProjectStarredCount == 0)
+        try check(store.currentProjectStarredMarkdown == nil)
+        try check(store.send("乙的问题"))
+        try await waitForTurns(store)
+        let replyB = try require(store.role?.messages.last)
+        let roleB = try require(store.role)
+        store.toggleStarred(messageID: replyB.id, for: roleB.id)
+        try check(store.currentProjectStarredCount == 1)
+        let markdown = try require(store.currentProjectStarredMarkdown)
+        try check(markdown.contains("共 1 条收藏"))
+        try check(markdown.contains("乙的结论。"))
+        try check(!markdown.contains("甲的结论。"))
+        try check(KeyboardShortcuts.all.contains { $0.id == "copy-project-starred" && $0.keys == "⌘⌥⇧5" })
+        try check(KeyboardShortcuts.filter(query: "本项目收藏").contains { $0.id == "copy-project-starred" })
+    }
+
+    func exportProjectStarredShortcut() async throws {
+        // ⌘⌥⇧6 导出本项目收藏清单为 Markdown 文件：
+        // 本项目没有收藏时没有可导的、菜单项禁用；收
+        // 藏一条后导出的就是复制本项目清单同一份
+        // Markdown，别项目的收藏不混进来。快捷键已
+        // 登记，敲“导出本项目收藏”能查到。
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let other = directory.appending(path: "other")
+        try FileManager.default.createDirectory(at: other, withIntermediateDirectories: true)
+        let store = RelayStore(dataURL: directory.appending(path: "local.json")) { _, _, prompt, _, _ in
+            AgentReply(text: prompt.contains("甲") ? "甲的结论。" : "乙的结论。")
+        }
+        store.addProject(name: "甲", directory: directory.path)
+        try check(store.send("甲的问题"))
+        try await waitForTurns(store)
+        let replyA = try require(store.role?.messages.last)
+        let roleA = try require(store.role)
+        store.toggleStarred(messageID: replyA.id, for: roleA.id)
+        store.addProject(name: "乙", directory: other.path)
+        try check(store.currentProjectStarredMarkdown == nil)
+        try check(store.send("乙的问题"))
+        try await waitForTurns(store)
+        let replyB = try require(store.role?.messages.last)
+        let roleB = try require(store.role)
+        store.toggleStarred(messageID: replyB.id, for: roleB.id)
+        let markdown = try require(store.currentProjectStarredMarkdown)
+        try check(markdown.contains("共 1 条收藏"))
+        try check(markdown.contains("乙的结论。"))
+        try check(!markdown.contains("甲的结论。"))
+        try check(KeyboardShortcuts.all.contains { $0.id == "export-project-starred" && $0.keys == "⌘⌥⇧6" })
+        try check(KeyboardShortcuts.filter(query: "导出本项目收藏").contains { $0.id == "export-project-starred" })
+    }
+
+    func copyRoleStarredShortcut() async throws {
+        // ⌘⌥⇧7 复制当前分支收藏清单：没建项目、或这
+        // 一支没有收藏时没有可复制的、菜单项禁用；主
+        // 业务和开发各收藏一条时，站在开发这支给出的
+        // 清单只含开发那条。快捷键已登记，敲“当前分
+        // 支收藏”能查到。
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = RelayStore(dataURL: directory.appending(path: "local.json")) { role, _, _, _, _ in
+            AgentReply(text: role.kind == .developer ? "开发的结论。" : "主业务的结论。")
+        }
+        try check(store.currentRoleStarredCount == 0)
+        try check(store.currentRoleStarredMarkdown == nil)
+        store.addProject(name: "示例", directory: directory.path)
+        try check(store.currentRoleStarredMarkdown == nil)
+        try check(store.send("主业务的问题"))
+        try await waitForTurns(store)
+        let replyA = try require(store.role?.messages.last)
+        let business = try require(store.role)
+        store.toggleStarred(messageID: replyA.id, for: business.id)
+        try check(store.currentRoleStarredCount == 1)
+        let developer = try require(store.project?.roles.first { $0.kind == .developer })
+        store.selectRole(developer.id)
+        try check(store.currentRoleStarredCount == 0)
+        try check(store.currentRoleStarredMarkdown == nil)
+        try check(store.send("开发的问题"))
+        try await waitForTurns(store)
+        let replyB = try require(store.role?.messages.last)
+        store.toggleStarred(messageID: replyB.id, for: developer.id)
+        try check(store.currentRoleStarredCount == 1)
+        let markdown = try require(store.currentRoleStarredMarkdown)
+        try check(markdown.contains("共 1 条收藏"))
+        try check(markdown.contains("开发的结论。"))
+        try check(!markdown.contains("主业务的结论。"))
+        try check(KeyboardShortcuts.all.contains { $0.id == "copy-role-starred" && $0.keys == "⌘⌥⇧7" })
+        try check(KeyboardShortcuts.filter(query: "当前分支收藏").contains { $0.id == "copy-role-starred" })
+    }
+
+    func exportAllTemplatesShortcut() throws {
+        // ⌘⌥⇧8 导出全部口令模板清单为 Markdown 文
+        // 件：一条模板都没有时没有可导的、菜单项禁
+        // 用；存了两条后导出的就是复制清单同一份
+        // Markdown，空白模板不混进来。快捷键已登
+        // 记，敲“导出全部口令模板”能查到。
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = RelayStore(dataURL: directory.appending(path: "local.json")) { _, _, _, _, _ in
+            AgentReply(text: "好的。")
+        }
+        try check(store.templateCount == 0)
+        try check(store.allTemplatesMarkdown == nil)
+        store.replaceTemplates([
+            PromptTemplate(title: "查日志", body: "看一下最近的错误日志"),
+            PromptTemplate(title: "发版检查", body: "跑一遍发版前检查"),
+            PromptTemplate(title: "  ", body: "只有空白标题不算"),
+        ])
+        try check(store.templateCount == 2)
+        let markdown = try require(store.allTemplatesMarkdown)
+        try check(markdown.contains("# 常用口令模板"))
+        try check(markdown.contains("共 2 条"))
+        try check(markdown.contains("## 查日志"))
+        try check(markdown.contains("## 发版检查"))
+        try check(!markdown.contains("只有空白标题不算"))
+        try check(KeyboardShortcuts.all.contains { $0.id == "export-all-templates" && $0.keys == "⌘⌥⇧8" })
+        try check(KeyboardShortcuts.filter(query: "导出全部口令模板").contains { $0.id == "export-all-templates" })
+    }
+
+    func exportShortcutsShortcut() throws {
+        // ⌘⌥⇧9 导出快捷键一览为 Markdown 文件：导出
+        // 的就是复制一览同一份文本，条数和一览对得
+        // 上，本轮新加的五项都在里面。快捷键已登记，
+        // 敲“导出快捷键一览”能查到。
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = RelayStore(dataURL: directory.appending(path: "local.json")) { _, _, _, _, _ in
+            AgentReply(text: "好的。")
+        }
+        try check(store.shortcutCount == KeyboardShortcuts.all.count)
+        let text = store.shortcutsText
+        try check(text == KeyboardShortcuts.text(items: KeyboardShortcuts.all))
+        try check(text.contains("⌘⌥⇧5 — 复制本项目收藏清单"))
+        try check(text.contains("⌘⌥⇧9 — 导出快捷键一览为 Markdown 文件"))
+        try check(KeyboardShortcuts.all.contains { $0.id == "export-shortcuts" && $0.keys == "⌘⌥⇧9" })
+        try check(KeyboardShortcuts.filter(query: "导出快捷键一览").contains { $0.id == "export-shortcuts" })
     }
 
     func copyRoleAttachmentsShortcut() async throws {
