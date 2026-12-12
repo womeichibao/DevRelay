@@ -34,10 +34,21 @@ enum StarredOverview {
     /// 最新的在上面（收藏是回头看的，最近留的先看到）；没有收藏的分支
     /// 不成段，没有收藏的项目不成组。已归档分支的收藏也列——星标是
     /// 用户亲手留的，归档分支不等于不要了，段名会注明已归档。
-    static func groups(projects: [RelayProject]) -> [Group] {
-        projects.compactMap { project in
+    /// 带关键字时只留正文、分支名或项目名对得上的（Slack Saved Items
+    /// 的搜索思路）：收藏攒多了，只记得大概说了什么时敲词找，不用
+    /// 一个项目一个项目翻；不区分大小写，空查询返回全部。
+    static func groups(projects: [RelayProject], query: String = "") -> [Group] {
+        let query = query.trimmed
+        return projects.compactMap { project in
             let sections = project.roles.compactMap { role -> Section? in
-                let entries = role.messages.filter(\.starred)
+                let entries = role.messages.filter { message in
+                    guard message.starred else { return false }
+                    guard !query.isEmpty else { return true }
+                    return GlobalSearch.searchableText(message)
+                        .localizedCaseInsensitiveContains(query)
+                        || role.name.localizedCaseInsensitiveContains(query)
+                        || project.name.localizedCaseInsensitiveContains(query)
+                }
                     .sorted { $0.created > $1.created }
                     .map { Entry(message: $0, roleID: role.id, roleName: role.name,
                                  archived: role.archived,

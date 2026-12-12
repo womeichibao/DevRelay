@@ -6,6 +6,7 @@ import UserNotifications
 /// 默认开着，不想要时在“显示”菜单里关掉，偏好存在 UserDefaults，重启后还在。
 enum TurnNotificationPreference {
     static let defaultsKey = "DevRelay.turnNotificationsEnabled"
+    static let failureOnlyKey = "DevRelay.turnNotificationsFailureOnly"
 
     /// 没存过时默认开；存过的按存的来。
     static func load() -> Bool {
@@ -15,6 +16,17 @@ enum TurnNotificationPreference {
 
     static func save(_ enabled: Bool) {
         UserDefaults.standard.set(enabled, forKey: defaultsKey)
+    }
+
+    /// 只在失败时发通知（Slack 只提醒要紧事的思路）：成功轮次多时
+    /// 横幅一条接一条，真正要人处理的是失败；没存过时默认成功失败
+    /// 都发，和以前一样。
+    static func loadFailureOnly() -> Bool {
+        UserDefaults.standard.bool(forKey: failureOnlyKey)
+    }
+
+    static func saveFailureOnly(_ failureOnly: Bool) {
+        UserDefaults.standard.set(failureOnly, forKey: failureOnlyKey)
     }
 }
 
@@ -77,6 +89,14 @@ enum TurnNotification {
         }
     }
 
+    /// 这条通知发不发：偏好关了不发；开了“只在失败时发”时成功和
+    /// 中止都不发，只有失败发。纯函数，方便测试。
+    static func shouldPost(outcome: TurnRecord.Outcome, enabled: Bool,
+                           failureOnly: Bool) -> Bool {
+        guard enabled else { return false }
+        return !failureOnly || outcome == .failed
+    }
+
     /// 发一条通知：偏好关了不发；没授权过先申请，申请到了再发；拒绝过
     /// 就静默跳过。授权申请是异步的，第一次在后台跑完一轮时会弹一次
     /// 系统授权框，之后不再弹。通知里带项目和分支 id，点横幅时按这个
@@ -84,7 +104,9 @@ enum TurnNotification {
     /// 里攒一排。
     static func post(roleName: String, projectID: UUID, roleID: UUID,
                      outcome: TurnRecord.Outcome, error: String? = nil) {
-        guard TurnNotificationPreference.load() else { return }
+        guard shouldPost(outcome: outcome,
+                         enabled: TurnNotificationPreference.load(),
+                         failureOnly: TurnNotificationPreference.loadFailureOnly()) else { return }
         let content = content(roleName: roleName, outcome: outcome, error: error)
         let center = UNUserNotificationCenter.current()
         center.getNotificationSettings { settings in

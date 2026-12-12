@@ -51,6 +51,31 @@ enum BranchAttachments {
         }
     }
 
+    /// 附件一览里的发送者筛选（Slack 文件浏览按发送者筛的思路）：
+    /// 自己发的需求截图和 AI 产出的文件混在一起，找 AI 给的那份
+    /// 报告不用在自己的附件里翻。
+    enum Sender: String, CaseIterable {
+        case all, mine, ai
+
+        var title: String {
+            switch self {
+            case .all: "全部"
+            case .mine: "我发的"
+            case .ai: "AI 发的"
+            }
+        }
+    }
+
+    /// 按发送者筛附件：我发的是用户消息带的，其余是 AI 回复带的；
+    /// 全部不限制。和类型、文件名筛选叠加用。
+    static func filter(entries: [BranchAttachmentEntry], sender: Sender) -> [BranchAttachmentEntry] {
+        switch sender {
+        case .all: entries
+        case .mine: entries.filter(\.isUserMessage)
+        case .ai: entries.filter { !$0.isUserMessage }
+        }
+    }
+
     /// 按文件名搜附件：空查询返回全部，不区分大小写；和类型筛选叠加用，
     /// 附件多了先按类型收窄、再按名字找，比一条一条翻快。
     static func search(entries: [BranchAttachmentEntry], query: String) -> [BranchAttachmentEntry] {
