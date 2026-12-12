@@ -905,6 +905,11 @@ struct WorkspaceView: View {
             // 复制配置（VS Code 复制设置的思路）：分支设置里能复制，侧边栏
             // 右键里也能直接复制，不用先进设置页；贴到别的项目对照着建分支。
             Button("复制配置") { _ = copyMessageText(RoleConfigText.summary(for: role)) }
+            // 导出对话（Slack / ChatGPT 导出对话的思路）：对话头导出菜单
+            // 只能导当前打开的分支，想导别的分支得先切过去；侧边栏右键
+            // 直接导这一支的 Markdown，和对话头导出同一份内容。
+            Button("导出对话为 Markdown…") { exportRoleConversation(role) }
+                .disabled(role.messages.isEmpty)
             // 删除分支（Slack / Linear 的右键删除思路）：主业务分支不能删，
             // 正在执行也不能删；点下去先弹确认框，不直接删。
             if role.kind != .business {
@@ -914,6 +919,29 @@ struct WorkspaceView: View {
         }
         .accessibilityAddTraits(selected ? .isSelected : [])
         .accessibilityValue(running ? "执行中" : "")
+    }
+
+    /// 侧边栏右键导出这一支的对话：和对话头导出 Markdown 同一份内容
+    /// （带时间、收藏标记、思路与相关交接卡），只是不用先切过去；
+    /// 正文走显示口径，用户消息剥掉角色前缀、AI 回复剥掉交接块。
+    private func exportRoleConversation(_ role: RelayRole) {
+        guard let project = store.project, !role.messages.isEmpty else { return }
+        let text = ConversationExport.markdown(
+            projectName: project.name, role: role, messages: role.messages,
+            displayText: { ConversationExport.displayText(for: $0, from: role, in: project) },
+            cards: project.cards,
+            roleName: { project.role($0)?.name ?? "" })
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = ConversationExport.filename(
+            base: "\(project.name)-\(role.name)", fileExtension: "md")
+        panel.allowedContentTypes = [UTType(filenameExtension: "md") ?? .plainText]
+        panel.canCreateDirectories = true
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            try text.write(to: url, atomically: true, encoding: .utf8)
+        } catch {
+            store.errorMessage = "导出失败：\(error.localizedDescription)"
+        }
     }
 
     private var emptyWorkspace: some View {
