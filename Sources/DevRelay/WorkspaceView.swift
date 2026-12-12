@@ -1992,6 +1992,27 @@ private struct ConversationView: View {
                 .buttonStyle(.plain)
                 .help("只在中止过的消息里找")
                 .accessibilityLabel("只看已中止的消息")
+                // 一键清除搜索选项（Linear 清除筛选的思路，和待处理
+                // 总览、全局搜索、⌘K 一键清除筛选同一条线）：四个选项
+                // 叠着开时想回到全看，点一下全关，不用一个一个点回去；
+                // 搜索词不动。切选项的 onChange 会把匹配下标归零并滚到
+                // 新的第一条，清除后自动跟着走。
+                if ConversationSearch.Options(caseSensitive: searchCaseSensitive,
+                                              wholeWord: searchWholeWord,
+                                              attachmentsOnly: searchAttachmentsOnly,
+                                              cancelledOnly: searchCancelledOnly).hasActiveOption {
+                    Button("清除选项") {
+                        searchCaseSensitive = false
+                        searchWholeWord = false
+                        searchAttachmentsOnly = false
+                        searchCancelledOnly = false
+                    }
+                    .buttonStyle(.plain)
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(RelayPalette.accent)
+                    .help("清除全部搜索选项，搜索词不动")
+                    .accessibilityLabel("清除搜索选项")
+                }
                 Button { jumpToMatch(proxy: proxy, direction: -1) } label: {
                     Label("上一个匹配", systemImage: "chevron.up").labelStyle(.iconOnly)
                 }

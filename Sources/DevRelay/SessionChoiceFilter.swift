@@ -29,6 +29,15 @@ enum SessionChoiceFilter {
         }
     }
 
+    /// 是否有筛选动过默认（Linear 清除筛选的思路，和待处理
+    /// 总览、全局搜索、⌘K 一键清除筛选同一条线）：时间范围
+    /// 限着时想回到全看，不用再点开菜单选回全部时间；搜索词
+    /// 有自己的清空按钮，不算在这里，清除筛选也不动搜索词。
+    /// 纯函数，方便测试。
+    static func hasActiveFilter(range: GlobalSearch.TimeRange = .all) -> Bool {
+        range != .all
+    }
+
     /// 按最后活动时间排（VS Code 最近打开的思路）：最近动过的会话在上面，
     /// 标题相似的会话好几个时不用先翻旧的；拿不到时间的沉底，原有顺序不变。
     static func sortedByRecency(_ sessions: [SessionChoice]) -> [SessionChoice] {

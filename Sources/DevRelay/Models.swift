@@ -548,6 +548,15 @@ enum AdapterDiagnostics {
         }
     }
 
+    /// 是否有筛选动过默认（Linear 清除筛选的思路，和待处理
+    /// 总览、全局搜索、⌘K 一键清除筛选同一条线）：按来源筛着
+    /// 时想回到全看，不用再点开菜单选回全部；关键字有自己的
+    /// 清空按钮，不算在这里，清除筛选也不动关键字。纯函数，
+    /// 方便测试。
+    static func hasActiveFilter(source: String? = nil) -> Bool {
+        source != nil
+    }
+
     static func clear() {
         // 清掉“记过一次”的集合：清空日志后，同样的未知内容再出现会重新记一条。
         noted.clear()
