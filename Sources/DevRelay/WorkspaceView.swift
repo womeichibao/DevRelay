@@ -217,6 +217,12 @@ struct WorkspaceView: View {
         )) {
             PendingOverviewSheet(store: store)
         }
+        .sheet(isPresented: Binding(
+            get: { store.showStarredOverview },
+            set: { store.showStarredOverview = $0 }
+        )) {
+            StarredOverviewSheet(store: store)
+        }
         // 菜单里的“新建项目 / 新建分支”（⇧⌘N / ⌘N）：菜单在 App 层，表单在
         // 工作台层，store 的标志位接一下，打开表单后清掉。
         .onChange(of: store.showNewProject) { _, shown in
@@ -487,6 +493,31 @@ struct WorkspaceView: View {
             }
             .buttonStyle(RelayRowStyle())
             .help("查看全部项目的待确认交接 (⌘⇧T)")
+            // 收藏一览（Slack Saved Items 的思路）：星标的消息散在各个项目
+            // 各个分支里，不用逐个分支开“只看收藏”翻；角标写总数，
+            // 颜色用辅助灰——收藏不催人，不和待确认的暖橙抢注意力。
+            Button { store.showStarredOverview = true } label: {
+                HStack {
+                    Label("收藏一览", systemImage: "star")
+                        .font(.system(size: 13, weight: .medium))
+                    Spacer()
+                    if totalStarred > 0 {
+                        Text("\(totalStarred)")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(RelayPalette.paper)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(RelayPalette.muted, in: Capsule())
+                            .accessibilityLabel("\(totalStarred) 条收藏消息")
+                    }
+                }
+                .padding(.vertical, 8)
+                .padding(.horizontal, 9)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(RelayRowStyle())
+            .help("查看全部项目的收藏消息 (⌘⇧S)")
             Button { store.showQuickSwitcher = true } label: {
                 HStack {
                     Label("快速切换", systemImage: "magnifyingglass")
@@ -542,6 +573,8 @@ struct WorkspaceView: View {
     /// 全部项目待确认卡总数：侧边栏总览按钮旁的角标和 Dock 徽标都用它，
     /// 应用在后台时也能一眼看到有几张卡等着审。
     private var totalPending: Int { PendingOverview.totalPending(in: store.data.projects) }
+
+    private var totalStarred: Int { StarredOverview.totalStarred(in: store.data.projects) }
 
     /// Dock 徽标（Mail / Messages 的思路）：待确认卡数写在 Dock 图标上，
     /// 应用不在前台时也不会漏掉要审的卡；没有待确认时清掉徽标。
@@ -1047,6 +1080,21 @@ private struct ConversationView: View {
     private var quotedMessage: RelayMessage? {
         guard let quotedMessageID else { return nil }
         return messages.first { $0.id == quotedMessageID }
+    }
+
+    /// 发送按钮提示里的按键说明：跟着发送键偏好走，关掉回车发送时
+    /// 写明 ⌘+回车发送，免得提示和实际行为对不上。
+    private var sendKeyHint: String {
+        store.enterSends
+            ? "回车发送，Shift+回车或 Ctrl+回车换行"
+            : "⌘+回车发送，回车换行"
+    }
+
+    /// 排队发送时的按键说明：和 sendKeyHint 同一条线，只把“发送”换成“排队”。
+    private var queueKeyHint: String {
+        store.enterSends
+            ? "回车排队，Shift+回车或 Ctrl+回车换行"
+            : "⌘+回车排队，回车换行"
     }
     @FocusState private var searchFocused: Bool
     // 只看收藏（Slack / ChatGPT 的星标筛选）：对话长了，好回复不用一页一页翻。
@@ -2254,7 +2302,8 @@ private struct ConversationView: View {
                         focusRequest: focusRequest, onCommand: handleCommand, onSubmit: sendPrompt,
                         acceptsEdits: !sendingAttachments, onFiles: addFiles, onImage: addImage,
                         onDragTarget: { editorDragTarget = $0 },
-                        onHeight: { composerHeight = $0 }
+                        onHeight: { composerHeight = $0 },
+                        enterSends: store.enterSends
                     )
                     .frame(height: composerHeight)
                 }
@@ -2321,10 +2370,10 @@ private struct ConversationView: View {
                     && prompt.trimmed.isEmpty)
                     || ModelAvailability.sendBlockedReason(for: role, catalog: store.modelCatalog) != nil)
                 .help(store.isRunning(role.id)
-                    ? "当前轮次结束后自动发送，不用等在原地（回车排队，Shift+回车或 Ctrl+回车换行）"
+                    ? "当前轮次结束后自动发送，不用等在原地（\(queueKeyHint)）"
                     : (aiMediatedHandoff
-                        ? "让当前 AI 理解请求后生成待确认交接，仍需你审核卡内容、确认后才发送（回车发送，Shift+回车或 Ctrl+回车换行）"
-                        : "发送消息（回车发送，Shift+回车或 Ctrl+回车换行）"))
+                        ? "让当前 AI 理解请求后生成待确认交接，仍需你审核卡内容、确认后才发送（\(sendKeyHint)）"
+                        : "发送消息（\(sendKeyHint)）"))
             }
             .padding([.horizontal, .bottom], 10)
         }
@@ -3574,6 +3623,11 @@ private struct HandoffPane: View {
                 Button("撤销") { store.cancelCard(card.id) }
             } else if card.status == .cancelled {
                 Button("恢复为待确认") { store.restoreCard(card.id) }
+            }
+            // 复制为新卡：同类任务反复派时右键直接复制一张待确认卡，
+            // 不用点开详情；只给任务卡，和详情页同一条线。
+            if card.kind == .task {
+                Button("复制为新卡") { _ = store.duplicateCard(card.id, in: project.id) }
             }
             Button("复制口令") {
                 _ = copyMessageText(RelayProtocol.delivery(
