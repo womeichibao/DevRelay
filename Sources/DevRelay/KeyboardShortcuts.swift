@@ -267,6 +267,11 @@ enum KeyboardShortcuts {
         KeyboardShortcutItem(id: "next-fixer-role", keys: "⌃⌥⌘,", action: "下一个改 Bug 分支"),
         KeyboardShortcutItem(id: "prev-fixer-role", keys: "⌃⌥⌘⇧,", action: "上一个改 Bug 分支"),
         KeyboardShortcutItem(id: "next-claude-role", keys: "⌃⌥⌘.", action: "下一个 Claude 分支"),
+        KeyboardShortcutItem(id: "prev-claude-role", keys: "⌃⌥⌘⇧.", action: "上一个 Claude 分支"),
+        KeyboardShortcutItem(id: "next-codex-role", keys: "⌃⌥⌘/", action: "下一个 Codex 分支"),
+        KeyboardShortcutItem(id: "prev-codex-role", keys: "⌃⌥⌘⇧/", action: "上一个 Codex 分支"),
+        KeyboardShortcutItem(id: "next-compatible-role", keys: "⌃⌥⌘'", action: "下一个自配模型分支"),
+        KeyboardShortcutItem(id: "prev-compatible-role", keys: "⌃⌥⌘⇧'", action: "上一个自配模型分支"),
     ]
 
     /// 按按键或动作筛（Raycast 命令面板的搜索思路）：快捷键攒到二十多条，

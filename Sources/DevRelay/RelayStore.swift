@@ -3709,6 +3709,81 @@ final class RelayStore {
         return true
     }
 
+    /// 上一个 Claude 分支：「前往」菜单的禁用状态也看它，没有别的Claude分支时菜单项是灰的。
+    var previousClaudeRoleTarget: (projectID: UUID, roleID: UUID)? {
+        ClaudeJump.previousClaude(projects: data.projects,
+                      currentProjectID: selectedProjectID,
+                      currentRoleID: selectedRoleID)
+    }
+
+    /// 跳到上一个 Claude 分支（⌃⌥⌘⇧.）：挨个落过去巡视，不用挨个项目翻侧边栏；跨项目先切项目、再切分支，和跳未读同一条路；没有时什么都不做、返回 false。
+    @discardableResult
+    func jumpToPreviousClaudeRole() -> Bool {
+        guard let target = previousClaudeRoleTarget else { return false }
+        select(projectID: target.projectID, roleID: target.roleID)
+        return true
+    }
+
+    /// 下一个 Codex 分支：「前往」菜单的禁用状态也看它，没有别的Codex分支时菜单项是灰的。
+    var nextCodexRoleTarget: (projectID: UUID, roleID: UUID)? {
+        CodexJump.nextCodex(projects: data.projects,
+                      currentProjectID: selectedProjectID,
+                      currentRoleID: selectedRoleID)
+    }
+
+    /// 跳到下一个 Codex 分支（⌃⌥⌘/）：挨个落过去巡视，不用挨个项目翻侧边栏；跨项目先切项目、再切分支，和跳未读同一条路；没有时什么都不做、返回 false。
+    @discardableResult
+    func jumpToNextCodexRole() -> Bool {
+        guard let target = nextCodexRoleTarget else { return false }
+        select(projectID: target.projectID, roleID: target.roleID)
+        return true
+    }
+
+    /// 上一个 Codex 分支：「前往」菜单的禁用状态也看它，没有别的Codex分支时菜单项是灰的。
+    var previousCodexRoleTarget: (projectID: UUID, roleID: UUID)? {
+        CodexJump.previousCodex(projects: data.projects,
+                      currentProjectID: selectedProjectID,
+                      currentRoleID: selectedRoleID)
+    }
+
+    /// 跳到上一个 Codex 分支（⌃⌥⌘⇧/）：挨个落过去巡视，不用挨个项目翻侧边栏；跨项目先切项目、再切分支，和跳未读同一条路；没有时什么都不做、返回 false。
+    @discardableResult
+    func jumpToPreviousCodexRole() -> Bool {
+        guard let target = previousCodexRoleTarget else { return false }
+        select(projectID: target.projectID, roleID: target.roleID)
+        return true
+    }
+
+    /// 下一个自配模型分支：「前往」菜单的禁用状态也看它，没有别的自配模型分支时菜单项是灰的。
+    var nextCompatibleRoleTarget: (projectID: UUID, roleID: UUID)? {
+        CompatibleJump.nextCompatible(projects: data.projects,
+                      currentProjectID: selectedProjectID,
+                      currentRoleID: selectedRoleID)
+    }
+
+    /// 跳到下一个自配模型分支（⌃⌥⌘'）：挨个落过去巡视，不用挨个项目翻侧边栏；跨项目先切项目、再切分支，和跳未读同一条路；没有时什么都不做、返回 false。
+    @discardableResult
+    func jumpToNextCompatibleRole() -> Bool {
+        guard let target = nextCompatibleRoleTarget else { return false }
+        select(projectID: target.projectID, roleID: target.roleID)
+        return true
+    }
+
+    /// 上一个自配模型分支：「前往」菜单的禁用状态也看它，没有别的自配模型分支时菜单项是灰的。
+    var previousCompatibleRoleTarget: (projectID: UUID, roleID: UUID)? {
+        CompatibleJump.previousCompatible(projects: data.projects,
+                      currentProjectID: selectedProjectID,
+                      currentRoleID: selectedRoleID)
+    }
+
+    /// 跳到上一个自配模型分支（⌃⌥⌘⇧'）：挨个落过去巡视，不用挨个项目翻侧边栏；跨项目先切项目、再切分支，和跳未读同一条路；没有时什么都不做、返回 false。
+    @discardableResult
+    func jumpToPreviousCompatibleRole() -> Bool {
+        guard let target = previousCompatibleRoleTarget else { return false }
+        select(projectID: target.projectID, roleID: target.roleID)
+        return true
+    }
+
     /// 正在看的分支新消息算已读：轮次里追加消息时，如果该分支正被看着，
     /// 已读数跟到当前消息数，免得切走再回来时把刚看过的消息算成未读。
     private func markReadIfSelected(_ roleID: UUID, in project: inout RelayProject) {
