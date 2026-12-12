@@ -95,6 +95,7 @@ struct WorkflowTests {
         try tests.turnElapsedStrings()
         try tests.keyboardShortcutsList()
         try tests.keyboardShortcutsFilterMatchesKeysAndAction()
+        try tests.keyboardShortcutsTextListsKeysAndActions()
         try tests.promptTemplatesSaveDeleteAndInsert()
         try tests.promptTemplateSavedFromSentMessage()
         try tests.promptTemplateDuplicateInsertsCopyAfterOriginal()
@@ -145,7 +146,9 @@ struct WorkflowTests {
         try await tests.deleteRoleCancelsPendingCardsAndKeepsSent()
         try await tests.deleteRoleBlocksWhileCardIsSending()
         try tests.deleteProjectSwitchesToRemainingProject()
+        try tests.projectOrderingMovesAndPersists()
         try await tests.deleteProjectBlocksWhileRunning()
+        try await tests.runningCountCountsRunningRolesInProject()
         try tests.projectDeleteMessageCountsBranchesMessagesAndCards()
         try tests.projectOverviewSummaryCounts()
         try tests.clearConversationMessageWarnsAboutStarred()
@@ -288,7 +291,7 @@ struct WorkflowTests {
         try tests.appearancePreferenceMapsAndPersists()
         try tests.sidebarWidthClampsAndPersists()
         try tests.claudeSessionsCarryLastActive()
-        print("工作流、模型、项目设置、附件与 Markdown 282 项检查通过。")
+        print("工作流、模型、项目设置、附件与 Markdown 285 项检查通过。")
     }
 
     func routesApprovedTaskAndResult() async throws {
@@ -3265,6 +3268,20 @@ struct WorkflowTests {
         try check(KeyboardShortcuts.filter(query: "没有这个键xyz").isEmpty)
     }
 
+    func keyboardShortcutsTextListsKeysAndActions() throws {
+        // 快捷键表复制成纯文本：标题行加每条“按键 — 动作”一行；
+        // 筛出来的子集只写子集，空列表只剩标题行。
+        let all = KeyboardShortcuts.text(items: KeyboardShortcuts.all)
+        let lines = all.split(separator: "\n").map(String.init)
+        try check(lines.count == KeyboardShortcuts.all.count + 1)
+        try check(lines.first == "DevRelay 快捷键一览")
+        try check(lines.contains("⌘F — 在对话内搜索"))
+        try check(lines.contains("⌘. — 停止当前轮次"))
+        let subset = KeyboardShortcuts.text(items: KeyboardShortcuts.filter(query: "停止"))
+        try check(subset == "DevRelay 快捷键一览\n⌘. — 停止当前轮次")
+        try check(KeyboardShortcuts.text(items: []) == "DevRelay 快捷键一览")
+    }
+
     func projectAdjacentIndexWrapsAround() throws {
         // 项目切换快捷键的下标：首尾相接循环；没项目或只有一个项目时不切；
         // 没选中时往后到第一个、往前到最后一个。
@@ -3371,6 +3388,45 @@ struct WorkflowTests {
         try check(store.deleteRole(developer.id))
     }
 
+    func projectOrderingMovesAndPersists() throws {
+        // 项目排序：上移/下移一位，挪出范围和不存在的项目原样返回；
+        // store 挪完写盘，重启后顺序还在，当前选中的项目不变。
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        var dirs: [URL] = []
+        for name in ["a", "b", "c"] {
+            let dir = directory.appending(path: name)
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            dirs.append(dir)
+        }
+        let storage = directory.appending(path: "local.json")
+        let store = RelayStore(dataURL: storage) { _, _, _, _, _ in AgentReply(text: "已核对。") }
+        store.addProject(name: "项目 A", directory: dirs[0].path)
+        store.addProject(name: "项目 B", directory: dirs[1].path)
+        store.addProject(name: "项目 C", directory: dirs[2].path)
+        let ids = store.data.projects.map(\.id)
+        try check(ids.count == 3)
+        // 纯函数：中间的上移、下移，头尾挪出范围，不存在的 id、offset 0。
+        try check(ProjectOrdering.moved(projects: store.data.projects, id: ids[1], offset: -1).map(\.id)
+                  == [ids[1], ids[0], ids[2]])
+        try check(ProjectOrdering.moved(projects: store.data.projects, id: ids[1], offset: 1).map(\.id)
+                  == [ids[0], ids[2], ids[1]])
+        try check(ProjectOrdering.moved(projects: store.data.projects, id: ids[0], offset: -1).map(\.id) == ids)
+        try check(ProjectOrdering.moved(projects: store.data.projects, id: ids[2], offset: 1).map(\.id) == ids)
+        try check(ProjectOrdering.moved(projects: store.data.projects, id: UUID(), offset: 1).map(\.id) == ids)
+        try check(ProjectOrdering.moved(projects: store.data.projects, id: ids[1], offset: 0).map(\.id) == ids)
+        // store：把 C 连挪两次到最前面，选中仍是 C，重启后顺序还在。
+        store.moveProject(ids[2], offset: -1)
+        store.moveProject(ids[2], offset: -1)
+        try check(store.data.projects.map(\.id) == [ids[2], ids[0], ids[1]])
+        try check(store.selectedProjectID == ids[2])
+        // 已经在最前面再上移不动。
+        store.moveProject(ids[2], offset: -1)
+        try check(store.data.projects.map(\.id) == [ids[2], ids[0], ids[1]])
+        let reopened = RelayStore(dataURL: storage)
+        try check(reopened.data.projects.map(\.id) == [ids[2], ids[0], ids[1]])
+    }
+
     func deleteProjectSwitchesToRemainingProject() throws {
         // 删除项目：删 A 后切到 B，删 B 后回到空工作台，不存在的删不掉。
         let directory = try fixture()
@@ -3443,6 +3499,39 @@ struct WorkflowTests {
             == "会删除「开发」当前对话里的全部消息（共 12 条）。其中 2 条已收藏，也会一起删掉。选「保留收藏并清空」可把已收藏的消息留下来。归档的旧会话记录不受影响，换个会话绑定还能再读回来。")
         try check(ClearConversation.message(roleName: "开发", messageCount: 12, starredCount: 0)
             == "会删除「开发」当前对话里的全部消息（共 12 条）。归档的旧会话记录不受影响，换个会话绑定还能再读回来。")
+    }
+
+    func runningCountCountsRunningRolesInProject() async throws {
+        // 项目菜单行显示执行中：数的是这个项目里正在跑的分支，
+        // 别的项目和不存在的项目都是 0，跑完归零。
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let dirA = directory.appending(path: "a")
+        let dirB = directory.appending(path: "b")
+        try FileManager.default.createDirectory(at: dirA, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: dirB, withIntermediateDirectories: true)
+        let store = RelayStore(dataURL: directory.appending(path: "local.json")) { _, _, _, _, _ in
+            try await Task.sleep(for: .milliseconds(500))
+            return AgentReply(text: "已核对。")
+        }
+        store.addProject(name: "项目 A", directory: dirA.path)
+        let projectA = try require(store.project)
+        store.addProject(name: "项目 B", directory: dirB.path)
+        let projectB = try require(store.project)
+        try check(store.runningCount(in: projectA.id) == 0)
+        try check(store.runningCount(in: UUID()) == 0)
+        // 在项目 B 的主业务发一句，跑起来后 B 是 1、A 还是 0。
+        let businessB = try require(projectB.business)
+        try check(store.send("你好"))
+        for _ in 0..<200 {
+            if store.isRunning(businessB.id) { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        try check(store.runningCount(in: projectB.id) == 1)
+        try check(store.runningCount(in: projectA.id) == 0)
+        store.cancelTurn(for: businessB.id)
+        try await waitForTurns(store)
+        try check(store.runningCount(in: projectB.id) == 0)
     }
 
     func deleteProjectBlocksWhileRunning() async throws {

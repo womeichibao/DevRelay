@@ -631,6 +631,17 @@ final class RelayStore {
         return true
     }
 
+    /// 项目上移 / 下移一位（Linear / Slack 工作区排序的思路）：项目顺序
+    /// 决定项目菜单的列法和 ⌘⌥←/→ 循环切换的走法，天天用的项目挪到
+    /// 前面去，不用每次在菜单里翻、循环切时绕一圈。挪不动时不写盘。
+    func moveProject(_ id: UUID, offset: Int) {
+        let reordered = ProjectOrdering.moved(projects: data.projects, id: id, offset: offset)
+        guard reordered.map(\.id) != data.projects.map(\.id) else { return }
+        var next = data
+        next.projects = reordered
+        _ = apply(next)
+    }
+
     /// 删除一个项目（Linear 的删除项目思路）：项目里任何分支正在执行都不能删；
     /// 删后切到第一个剩余项目，没有项目了就回到空工作台。附件文件和本地
     /// 数据目录不动，只删项目记录。
@@ -1183,6 +1194,14 @@ final class RelayStore {
     }
 
     func isRunning(_ roleID: UUID) -> Bool { runningRoles.contains(roleID) }
+
+    /// 一个项目里正在执行的分支数（Slack 工作区角标的思路）：项目菜单
+    /// 每行写出来，切项目之前就知道哪个项目还在跑、不用一个个点进去
+    /// 看；项目不存在时是 0。
+    func runningCount(in projectID: UUID) -> Int {
+        guard let project = data.projects.first(where: { $0.id == projectID }) else { return 0 }
+        return project.roles.filter { runningRoles.contains($0.id) }.count
+    }
 
     /// 中止一个对话分支正在执行的轮次：通知适配器停下（如结束子进程、关闭连接），
     /// 并取消等待的任务。已流出的部分回复会保留进对话，用户消息也保留，之后可继续发送。
