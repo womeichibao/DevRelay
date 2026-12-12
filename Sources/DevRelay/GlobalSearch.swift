@@ -177,10 +177,14 @@ enum GlobalSearch {
         guard !needle.isEmpty else { return [] }
         return project.roles.filter { !$0.archived }.compactMap { role in
             let model = role.model.isEmpty ? role.provider.title : role.model
+            // 项目备注也参与匹配（和 ⌘K 按项目备注找分支同一条线）：
+            // 只记得项目是干嘛的、忘了叫什么时，敲备注里的词把那个
+            // 项目的分支都列出来挑。
             guard matches(role.name, query: query, options: options)
                 || matches(model, query: query, options: options)
                 || matches(role.note, query: query, options: options)
-                || matches(project.name, query: query, options: options) else { return nil }
+                || matches(project.name, query: query, options: options)
+                || matches(project.note, query: query, options: options) else { return nil }
             return RoleHit(roleID: role.id, roleName: role.name, model: model,
                            note: role.note, projectID: project.id, projectName: project.name,
                            pending: project.pendingCardCount(for: role.id),

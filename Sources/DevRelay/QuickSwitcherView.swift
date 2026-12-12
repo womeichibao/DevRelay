@@ -22,7 +22,8 @@ struct QuickSwitcherSheet: View {
                     id: role.id, name: role.name, project: project.name, projectID: project.id,
                     model: role.model.isEmpty ? role.provider.title : role.model,
                     pending: project.pendingCardCount(for: role.id), archived: role.archived,
-                    running: store.isRunning(role.id), note: role.note, unread: role.unreadCount,
+                    running: store.isRunning(role.id), note: role.note,
+                    projectNote: project.note, unread: role.unreadCount,
                     draft: ComposerDrafts.hasDraft(for: role.id, in: drafts),
                     lastMessageAt: role.messages.last?.created
                 )
@@ -46,7 +47,7 @@ struct QuickSwitcherSheet: View {
                     .font(.system(size: 13, weight: .medium))
                     .foregroundStyle(RelayPalette.muted)
                     .accessibilityHidden(true)
-                TextField("搜索分支、项目或模型…", text: $query)
+                TextField("搜索分支、项目、模型或备注…", text: $query)
                     .textFieldStyle(.plain)
                     .font(.system(size: 14))
                     .onSubmit { jump(to: selection ?? filtered.first?.id) }
