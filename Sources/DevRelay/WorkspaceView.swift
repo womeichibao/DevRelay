@@ -259,6 +259,12 @@ struct WorkspaceView: View {
             store.showModels = false
             sheet = .models
         }
+        // ⌘⌥, 打开当前分支设置：菜单在 App 层，表单在工作台层，
+        // 请求次数变了就弹当前分支的设置表单，和侧边栏右键
+        // “分支设置…”同一张。
+        .onChange(of: store.showRoleSettingsRequest) { _, _ in
+            if let role = store.role { sheet = .settings(role) }
+        }
         // 全局搜索跳到交接卡：搜索面板关掉后，再把卡片详情页弹出来；
         // 面板还开着时直接弹会被 SwiftUI 拦掉，所以等它关掉再弹。
         .onChange(of: store.showGlobalSearch) { _, shown in
