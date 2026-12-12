@@ -143,6 +143,34 @@ struct DevRelayApp: App {
                 }
                 .keyboardShortcut("p", modifiers: [.command, .option])
                 .disabled(store.currentProjectNote == nil)
+                // 复制当前项目概览（Linear / GitHub 统计行
+                // 的键盘思路）：汇报里写这个项目几个分支、
+                // 多少条消息、几张卡待确认时 ⌘⇧Z 直接进
+                // 剪贴板，不用先进项目设置点；没选项目时
+                // 禁用。⌘⌥' 是当前分支对话概览，⌘⇧Z 是
+                // 整个项目。
+                Button("复制当前项目概览") {
+                    if let text = store.currentProjectOverviewText {
+                        _ = copyMessageText(text)
+                    }
+                }
+                .keyboardShortcut("z", modifiers: [.command, .shift])
+                .disabled(store.currentProjectOverviewText == nil)
+                // 复制本项目待确认清单（GitHub 清单贴汇报
+                // 的键盘思路）：只想把这一个项目等着审的卡
+                // 贴进周报时 ⌘⇧' 直接进剪贴板，不用先开
+                // 待处理总览按项目筛完再复制；菜单里写清
+                // 几张，没有待确认卡时禁用。⌘⌥' 是复制当
+                // 前分支对话概览，多按一个 ⇧ 是待确认清单。
+                Button(store.currentProjectPendingCount > 0
+                       ? "复制本项目待确认清单（\(store.currentProjectPendingCount) 张）"
+                       : "复制本项目待确认清单") {
+                    if let text = store.currentProjectPendingMarkdown {
+                        _ = copyMessageText(text)
+                    }
+                }
+                .keyboardShortcut("'", modifiers: [.command, .shift])
+                .disabled(store.currentProjectPendingMarkdown == nil)
                 // 删除当前项目（Linear 删除项目的键盘入口）：
                 // 项目做完了 ⌘⌥⌫ 直接弹确认框写清分支、消息、
                 // 卡数，确认后才删，不用先进项目设置找危险
@@ -185,6 +213,19 @@ struct DevRelayApp: App {
                        : "审下一张待确认卡") { store.reviewNextPendingCard() }
                     .keyboardShortcut("p", modifiers: [.command, .shift])
                     .disabled(store.nextPendingCardTarget == nil)
+                // 审本项目下一张待确认卡（Linear 审队列按
+                // 项目收窄的思路）：只想先清完手头这个项目
+                // 的卡时 ⌘⌥⇧] 直接打开本项目最老的一张，
+                // 不会被别项目更老的卡带走；菜单里写清本
+                // 项目还积了几张，没有时禁用。⌘⇧P 是全部
+                // 项目，多按一个 ⌥ 只审本项目。
+                Button(store.currentProjectPendingCount > 0
+                       ? "审本项目下一张待确认卡（\(store.currentProjectPendingCount) 张）"
+                       : "审本项目下一张待确认卡") {
+                    store.reviewNextPendingCardInCurrentProject()
+                }
+                    .keyboardShortcut("]", modifiers: [.command, .option, .shift])
+                    .disabled(store.currentProjectNextPendingCardTarget == nil)
                 Button("收藏一览…") { store.showStarredOverview = true }
                     .keyboardShortcut("s", modifiers: [.command, .shift])
                 // 跳到下一个未读分支（Slack 跳到下一个未读频道的思路）：
@@ -199,6 +240,21 @@ struct DevRelayApp: App {
                 Button("上一个未读分支") { store.jumpToPreviousUnread() }
                     .keyboardShortcut("u", modifiers: [.command, .option, .shift])
                     .disabled(store.previousUnreadTarget == nil)
+                // 下一个正在执行的分支（Slack 跳到下一个未读
+                // 频道的同款思路）：几个项目、几个分支同时在
+                // 跑时，⌘⌥] 挨个看它们跑到哪了，不用在侧边
+                // 栏和项目菜单里翻“执行中”标记；没有别的分
+                // 支在跑时禁用。⌘] 是前进，多按一个 ⌥ 是下
+                // 一个正在执行的。
+                Button("下一个正在执行的分支") { store.jumpToNextRunning() }
+                    .keyboardShortcut("]", modifiers: [.command, .option])
+                    .disabled(store.nextRunningTarget == nil)
+                // 上一个正在执行的分支：⌘⌥] 跳过头了
+                // ⌘⌥[ 直接退回去，不用绕一整圈；没有别的
+                // 分支在跑时同样禁用。
+                Button("上一个正在执行的分支") { store.jumpToPreviousRunning() }
+                    .keyboardShortcut("[", modifiers: [.command, .option])
+                    .disabled(store.previousRunningTarget == nil)
                 Divider()
                 // 后退 / 前进到看过的分支（浏览器 / VS Code 的思路）：
                 // 在几个项目、几个分支之间来回跳着看时 ⌘[ 直接退回
@@ -655,6 +711,15 @@ struct DevRelayApp: App {
                        : "移除全部草稿附件") { store.requestClearDraftAttachments() }
                     .keyboardShortcut(.delete, modifiers: [.command, .option, .shift])
                     .disabled(!store.canClearDraftAttachments)
+                // 清空当前草稿（Slack 丢弃草稿的键盘入口）：
+                // 口令写了一半发现方向不对时 ⌘⌥⇧; 一次清
+                // 掉输入框，不用点进去全选删除；草稿附件和
+                // 排队消息不受影响，没有草稿时禁用。⌘⌥;
+                // 是复制全部排队消息，多按一个 ⇧ 是清空
+                // 草稿。
+                Button("清空当前草稿") { store.requestClearCurrentDraft() }
+                    .keyboardShortcut(";", modifiers: [.command, .option, .shift])
+                    .disabled(!store.canClearCurrentDraft)
                 // 清空排队消息（Slack / Telegram 撤回排队消息
                 // 的键盘入口）：排了几句发现方向不对时
                 // ⌘⌥⇧K 一次全撤回，菜单里写清几条；没有

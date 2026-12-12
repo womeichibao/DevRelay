@@ -139,6 +139,12 @@ enum KeyboardShortcuts {
         KeyboardShortcutItem(id: "reset-pane-widths", keys: "⌘⌥=", action: "重置侧边栏与交接面板宽度"),
         KeyboardShortcutItem(id: "unbind-session", keys: "⌘⌥\\", action: "解除当前分支会话绑定"),
         KeyboardShortcutItem(id: "export-role-config", keys: "⌘⌥`", action: "导出当前分支配置为文件"),
+        KeyboardShortcutItem(id: "copy-project-overview", keys: "⌘⇧Z", action: "复制当前项目概览"),
+        KeyboardShortcutItem(id: "next-running", keys: "⌘⌥]", action: "跳到下一个正在执行的分支"),
+        KeyboardShortcutItem(id: "prev-running", keys: "⌘⌥[", action: "跳到上一个正在执行的分支"),
+        KeyboardShortcutItem(id: "clear-current-draft", keys: "⌘⌥⇧;", action: "清空当前草稿"),
+        KeyboardShortcutItem(id: "copy-project-pending", keys: "⌘⇧'", action: "复制本项目待确认清单"),
+        KeyboardShortcutItem(id: "review-project-pending", keys: "⌘⌥⇧]", action: "审本项目下一张待确认卡"),
     ]
 
     /// 按按键或动作筛（Raycast 命令面板的搜索思路）：快捷键攒到二十多条，

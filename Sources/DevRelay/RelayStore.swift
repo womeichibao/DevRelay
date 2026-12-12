@@ -91,6 +91,7 @@ enum ComposerAction: Equatable, Sendable {
     case addAttachment
     case composerPreview
     case clearDraftAttachments
+    case clearDraft
     case refreshSession
 }
 
@@ -665,6 +666,28 @@ final class RelayStore {
             counter: composerRequest.counter + 1, action: .clearDraftAttachments)
         return true
     }
+    /// 当前分支有没有可清空的草稿文本：没选分支、已
+    /// 归档（输入框不在）或草稿只有空白时菜单项禁用，
+    /// 和复制当前分支草稿同一口径。
+    var canClearCurrentDraft: Bool {
+        guard let role, !role.archived else { return false }
+        return currentDraftText != nil
+    }
+
+    /// 请求清空当前草稿（Slack 丢弃草稿的键盘入口）：
+    /// 口令写了一半发现方向不对、或引用错了原文时
+    /// ⌘⌥⇧; 一次清掉输入框，不用点进输入框全选删除；
+    /// 草稿附件和排队消息不受影响。正在发送附件时对
+    /// 话视图会拦住。没有草稿时什么都不做、返回
+    /// false。⌘⌥; 是复制全部排队消息，多按一个 ⇧
+    /// 是清空草稿。
+    @discardableResult
+    func requestClearCurrentDraft() -> Bool {
+        guard canClearCurrentDraft else { return false }
+        composerRequest = ComposerRequest(
+            counter: composerRequest.counter + 1, action: .clearDraft)
+        return true
+    }
     /// 当前分支能不能刷新原生会话：绑了 Codex / Claude
     /// 会话、且没在执行时才有可刷的，和对话头刷新按钮
     /// 同一口径；自配模型没有原生会话历史，不给刷。
@@ -933,6 +956,16 @@ final class RelayStore {
         guard let role, !role.messages.isEmpty else { return nil }
         return RoleOverview.summary(for: role)
     }
+    /// 当前项目的概览一行（Linear / GitHub 统计行的键盘
+    /// 思路）：汇报里写这个项目攒了几个分支、多少条
+    /// 消息、几张卡还等着审时 ⌘⇧Z 直接进剪贴板，不用
+    /// 先进项目设置点“复制项目概览”；没选项目时为
+    /// nil，菜单项跟着禁用。和项目设置里同一份
+    /// ProjectOverview 文案。⌘⌥' 是当前分支对话概览，
+    /// ⌘⇧Z 是整个项目。
+    var currentProjectOverviewText: String? {
+        project.map { ProjectOverview.summary(for: $0) }
+    }
     /// 当前分支输入框里的草稿（Slack 草稿汇总的键盘
     /// 思路）：写了一半的口令想贴到别的分支或文档里
     /// 接着写时 ⌘⌥⇧G 直接进剪贴板，不用先点进输入框
@@ -983,6 +1016,25 @@ final class RelayStore {
         data.projects.reduce(0) { $0 + $1.cards.count { $0.status == .pending } }
     }
 
+    /// 当前项目等着审的待确认卡数：「文件」菜单里写
+    /// 出来，复制清单前知道会抄走几张；没选项目时是 0。
+    var currentProjectPendingCount: Int {
+        project?.cards.count { $0.status == .pending } ?? 0
+    }
+
+    /// 当前项目的待确认清单 Markdown（GitHub 清单贴
+    /// 汇报的键盘思路）：只想把这一个项目等着审的卡
+    /// 贴进周报或发给别人时 ⌘⇧' 直接进剪贴板，不用
+    /// 先开待处理总览、按项目筛完再点复制；和总览复
+    /// 制同一份 PendingOverview.markdown，只是只取当
+    /// 前项目一段。没有待确认卡时为 nil，菜单项跟着
+    /// 禁用。⌘⌥' 是复制当前分支对话概览，多按一个
+    /// ⇧ 是本项目待确认清单。
+    var currentProjectPendingMarkdown: String? {
+        guard let project, currentProjectPendingCount > 0 else { return nil }
+        return PendingOverview.markdown(groups: PendingOverview.groups(projects: [project]))
+    }
+
     /// 下一张要审的待确认卡（Linear 审队列的思路）：全部项目里
     /// 最老的一张先审，积压最久的最容易超期被漏掉，和待处理
     /// 总览最老优先同一口径；没有待确认卡时为 nil，菜单项禁用。
@@ -1006,6 +1058,31 @@ final class RelayStore {
     func reviewNextPendingCard() -> Bool {
         guard let target = nextPendingCardTarget else { return false }
         select(projectID: target.projectID, roleID: target.roleID)
+        pendingCardJump = target.cardID
+        return true
+    }
+
+    /// 当前项目里下一张要审的待确认卡（Linear 审队列
+    /// 按项目收窄的思路）：只想先清完手头这个项目的
+    /// 卡时，取本项目最老的一张，别项目的卡不混进来；
+    /// 本项目没有待确认卡时为 nil，菜单项禁用。
+    var currentProjectNextPendingCardTarget: (roleID: UUID, cardID: UUID)? {
+        guard let project else { return nil }
+        let pending = project.cards.filter { $0.status == .pending }
+        guard let oldest = pending.min(by: { $0.created < $1.created }) else { return nil }
+        return (oldest.target, oldest.id)
+    }
+
+    /// 审本项目下一张待确认卡（⌘⌥⇧]）：切到它所在的
+    /// 接收分支，记下要打开的卡，工作台看到
+    /// pendingCardJump 就弹详情；审完关掉再按一次，
+    /// 接着审本项目下一张最老的，不会被别项目更老的
+    /// 卡带走。⌘⇧P 是全部项目最老的一张，多按一个
+    /// ⌥ 只审本项目。没有时什么都不做、返回 false。
+    @discardableResult
+    func reviewNextPendingCardInCurrentProject() -> Bool {
+        guard let project, let target = currentProjectNextPendingCardTarget else { return false }
+        select(projectID: project.id, roleID: target.roleID)
         pendingCardJump = target.cardID
         return true
     }
@@ -1597,6 +1674,45 @@ final class RelayStore {
     func jumpToPreviousUnread() {
         guard let target = previousUnreadTarget else { return }
         select(projectID: target.projectID, roleID: target.roleID)
+    }
+
+    /// 下一个正在执行的分支（Slack 跳到下一个未读频道
+    /// 的同款思路）：「前往」菜单的禁用状态也看它，
+    /// 没有别的分支在跑时菜单项是灰的。
+    var nextRunningTarget: (projectID: UUID, roleID: UUID)? {
+        RunningJump.nextRunning(projects: data.projects, running: runningRoles,
+                                currentProjectID: selectedProjectID,
+                                currentRoleID: selectedRoleID)
+    }
+
+    /// 跳到下一个正在执行的分支（⌘⌥]）：几个分支同时
+    /// 在跑时挨个看它们跑到哪了，跨项目先切项目、再切
+    /// 分支，和跳未读同一条路；没有时什么都不做、返回
+    /// false。⌘] 是前进到看过的分支，多按一个 ⌥ 是下
+    /// 一个正在执行的。
+    @discardableResult
+    func jumpToNextRunning() -> Bool {
+        guard let target = nextRunningTarget else { return false }
+        select(projectID: target.projectID, roleID: target.roleID)
+        return true
+    }
+
+    /// 上一个正在执行的分支：「前往」菜单的禁用状态
+    /// 也看它，没有别的分支在跑时菜单项是灰的。
+    var previousRunningTarget: (projectID: UUID, roleID: UUID)? {
+        RunningJump.previousRunning(projects: data.projects, running: runningRoles,
+                                    currentProjectID: selectedProjectID,
+                                    currentRoleID: selectedRoleID)
+    }
+
+    /// 跳到上一个正在执行的分支（⌘⌥[）：⌘⌥] 跳过头
+    /// 了直接退回去，不用绕一整圈；没有时什么都不做、
+    /// 返回 false。
+    @discardableResult
+    func jumpToPreviousRunning() -> Bool {
+        guard let target = previousRunningTarget else { return false }
+        select(projectID: target.projectID, roleID: target.roleID)
+        return true
     }
 
     /// 正在看的分支新消息算已读：轮次里追加消息时，如果该分支正被看着，
