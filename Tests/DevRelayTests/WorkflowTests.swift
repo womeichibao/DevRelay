@@ -8543,7 +8543,7 @@ struct WorkflowTests {
         // 敲“附件”也能搜到这一条。
         let shortcuts = KeyboardShortcuts.all
         try check(shortcuts.contains { $0.id == "attachments" && $0.keys == "⌘⇧A" })
-        try check(KeyboardShortcuts.filter(query: "附件").map(\.id) == ["attachments"])
+        try check(KeyboardShortcuts.filter(query: "附件").map(\.id) == ["attachments", "next-attachment"])
     }
 
     func findShortcutsAreListed() throws {
