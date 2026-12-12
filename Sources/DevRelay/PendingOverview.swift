@@ -57,15 +57,16 @@ enum PendingOverview {
                        range: GlobalSearch.TimeRange = .all,
                        now: Date = Date()) -> [Group] {
         let query = query.trimmed
-        return projects.filter { projectID == nil || $0.id == projectID }.compactMap { project in
-            let cards = project.cards.filter { $0.status == .pending }
-                .filter { !overdueOnly || CardOverdue.isOverdue($0, now: now) }
-                .filter { kind == nil || $0.kind == kind }
-                .filter { targetID == nil || $0.target == targetID }
-                .filter { sourceID == nil || $0.source == sourceID }
-                .filter { range.contains($0.created, now: now) }
-                .filter { query.isEmpty || matches($0, in: project, query: query) }
-                .sorted { sort == .oldestFirst ? $0.created < $1.created
+        let scoped = projects.filter { projectID == nil || $0.id == projectID }
+        return scoped.compactMap { project in
+            var cards: [RelayCard] = project.cards.filter { $0.status == .pending }
+            cards = cards.filter { !overdueOnly || CardOverdue.isOverdue($0, now: now) }
+            cards = cards.filter { kind == nil || $0.kind == kind }
+            cards = cards.filter { targetID == nil || $0.target == targetID }
+            cards = cards.filter { sourceID == nil || $0.source == sourceID }
+            cards = cards.filter { range.contains($0.created, now: now) }
+            cards = cards.filter { query.isEmpty || matches($0, in: project, query: query) }
+            cards.sort { sort == .oldestFirst ? $0.created < $1.created
                                                : $0.created > $1.created }
             return cards.isEmpty ? nil : Group(project: project, cards: cards)
         }
