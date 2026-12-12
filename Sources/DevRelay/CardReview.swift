@@ -12,4 +12,12 @@ enum CardReview {
         let next = index + 1
         return next < cards.count ? cards[next].id : nil
     }
+
+    /// 待确认列表里当前卡的上一张：逐张审卡时想回看刚审过的那张，
+    /// 不用关掉详情再去列表里找；当前是第一张、或不在列表里
+    /// （从记录里打开的卡）时没有上一张。
+    static func previousPending(before cardID: UUID, in cards: [RelayCard]) -> UUID? {
+        guard let index = cards.firstIndex(where: { $0.id == cardID }), index > 0 else { return nil }
+        return cards[index - 1].id
+    }
 }

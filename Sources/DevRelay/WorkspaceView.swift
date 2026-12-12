@@ -183,6 +183,7 @@ struct WorkspaceView: View {
                 let pending = store.project?.awaitingCards().filter { $0.status == .pending } ?? []
                 CardReviewSheet(store: store, cardID: id,
                                 nextPendingID: CardReview.nextPending(after: id, in: pending),
+                                previousPendingID: CardReview.previousPending(before: id, in: pending),
                                 pendingRemaining: max(0, pending.count - 1)) { nextID in
                     sheet = .review(nextID)
                 }
@@ -1097,7 +1098,8 @@ private struct ConversationView: View {
     @State private var slashIndex = 0
     @State private var hideSlash = false
     // 已发口令（Slack 的 ↑ 回忆）：输入框为空时按 ↑ 找回上一条发过的口令，
-    // ↓ 回到更新的或清空；ConversationView 按分支建（.id(role.id)），所以天然按分支记。
+    // ↓ 回到更新的或清空；按分支记进 UserDefaults，切分支、重启应用
+    // 回来 ↑ 还能找回，不用同一句口令重新敲。
     @State private var sentHistory: [String] = []
     @State private var historyIndex: Int?
     @State private var remote: [RelayMessage] = []
@@ -1296,6 +1298,9 @@ private struct ConversationView: View {
         }
         .onAppear {
             if let id = store.selectedRoleID { collapsedDays = DayCollapse.load(roleID: id) }
+            // 已发口令历史按分支读回来：切分支、重启后 ↑ 还能找回
+            // 上次发的那句；本视图按分支建（.id(role.id)），读一次就够。
+            if sentHistory.isEmpty { sentHistory = SentPromptHistory.load(for: role.id) }
         }
         // 折叠状态变了就写盘：折起来、展开、跳转时自动展开都走这里，重启
         // 后读回来还是折着的。
@@ -2950,12 +2955,13 @@ private struct ConversationView: View {
     }
 
     /// 发出去的口令记进本分支的历史（最多 50 条），只记发成功的；
-    /// 输入框为空时按 ↑ 就从这里找回。
+    /// 输入框为空时按 ↑ 就从这里找回。记完顺手存盘，切分支、
+    /// 重启应用回来历史还在。
     private func recordSentPrompt(_ text: String) {
-        let trimmed = text.trimmed
-        guard !trimmed.isEmpty else { return }
-        sentHistory.append(trimmed)
-        if sentHistory.count > 50 { sentHistory.removeFirst(sentHistory.count - 50) }
+        let next = SentPromptHistory.appending(text, to: sentHistory)
+        guard next != sentHistory else { return }
+        sentHistory = next
+        SentPromptHistory.save(sentHistory, for: role.id)
         historyIndex = nil
     }
 

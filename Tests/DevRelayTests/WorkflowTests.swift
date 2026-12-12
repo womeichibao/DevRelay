@@ -85,6 +85,7 @@ struct WorkflowTests {
         try tests.cardCancelStampsUpdated()
         try await tests.cancelledCardCanBeRestored()
         try tests.composerDraftsSurviveRestart()
+        try tests.sentPromptHistoryPersistsPerRole()
         try await tests.messageStarTogglePersists()
         try tests.starredMessageDecodesFromOldData()
         try tests.oldRelayDataDecodesWithoutNewFields()
@@ -159,6 +160,7 @@ struct WorkflowTests {
         try tests.branchAttachmentsFilterBySender()
         try tests.branchAttachmentsSearchByName()
         try tests.cardReviewNextPendingMovesThroughPendingCards()
+        try tests.cardReviewPreviousPendingWalksBack()
         try tests.turnDurationStrings()
         try await tests.turnDurationIsRecordedAfterSuccessfulTurn()
         try tests.conversationExportIncludesRelatedCards()
@@ -210,6 +212,7 @@ struct WorkflowTests {
         try tests.pendingOverviewGroupsOverdueOnly()
         try tests.pendingOverviewGroupsFilterByQuery()
         try tests.pendingOverviewGroupsFilterByKind()
+        try tests.pendingOverviewGroupsFilterByProject()
         try tests.pendingOverviewFlattenedFollowsScreenOrder()
         try tests.pendingOverviewMarkdownExportsShownCards()
         try tests.pendingOverviewOverduePreferencePersists()
@@ -288,10 +291,12 @@ struct WorkflowTests {
         try tests.roleLastMessageAgoText()
         try tests.globalSearchSortsNewestFirst()
         try tests.globalSearchTimeRangeFiltersHits()
+        try tests.globalSearchFiltersMessagesBySender()
+        try tests.globalSearchMarkdownExportsShownResults()
         try tests.appearancePreferenceMapsAndPersists()
         try tests.sidebarWidthClampsAndPersists()
         try tests.claudeSessionsCarryLastActive()
-        print("工作流、模型、项目设置、附件与 Markdown 285 项检查通过。")
+        print("工作流、模型、项目设置、附件与 Markdown 290 项检查通过。")
     }
 
     func routesApprovedTaskAndResult() async throws {
@@ -2415,6 +2420,44 @@ struct WorkflowTests {
         try check(loaded == [id: "写了一半的口令"])
     }
 
+    func sentPromptHistoryPersistsPerRole() throws {
+        // 已发口令历史：记的时候 trim、空的不记、超过 50 条丢最旧的；
+        // 按分支存进 UserDefaults，切分支、重启后 ↑ 还能找回；
+        // 存空历史把这一份删掉，别的分支不受影响。
+        var history: [String] = []
+        history = SentPromptHistory.appending("  做登录  ", to: history)
+        history = SentPromptHistory.appending("   ", to: history)
+        history = SentPromptHistory.appending("做支付", to: history)
+        try check(history == ["做登录", "做支付"])
+        var many: [String] = []
+        for index in 1...55 { many = SentPromptHistory.appending("口令\(index)", to: many) }
+        try check(many.count == SentPromptHistory.maximumCount)
+        try check(many.first == "口令6")
+        try check(many.last == "口令55")
+        let roleA = UUID()
+        let roleB = UUID()
+        let saved = SentPromptHistory.saving([roleA: history, roleB: []])
+        try check(saved.count == 1)
+        let loaded = SentPromptHistory.loading(saved.merging(
+            ["不是UUID": ["脏数据"], UUID().uuidString: []]) { _, new in new })
+        try check(loaded == [roleA: history])
+        let previous = UserDefaults.standard.object(forKey: SentPromptHistory.defaultsKey)
+        defer {
+            if let previous {
+                UserDefaults.standard.set(previous, forKey: SentPromptHistory.defaultsKey)
+            } else {
+                UserDefaults.standard.removeObject(forKey: SentPromptHistory.defaultsKey)
+            }
+        }
+        SentPromptHistory.save(history, for: roleA)
+        SentPromptHistory.save(["另一支的口令"], for: roleB)
+        try check(SentPromptHistory.load(for: roleA) == history)
+        try check(SentPromptHistory.load(for: roleB) == ["另一支的口令"])
+        SentPromptHistory.save([], for: roleA)
+        try check(SentPromptHistory.load(for: roleA).isEmpty)
+        try check(SentPromptHistory.load(for: roleB) == ["另一支的口令"])
+    }
+
     func messageStarTogglePersists() async throws {
         // 收藏消息：点一下星标进磁盘，重启应用还在，再点一下取消；不存在的消息 ID 不报错。
         let directory = try fixture()
@@ -3707,6 +3750,20 @@ struct WorkflowTests {
         try check(CardReview.nextPending(after: first.id, in: []) == nil)
     }
 
+    func cardReviewPreviousPendingWalksBack() throws {
+        // 回看上一张待确认：按待确认顺序往回跳，第一张没有上一张，
+        // 当前不在列表里（从记录里打开）也没有，空列表同样没有。
+        let first = RelayCard(source: UUID(), target: UUID(), title: "一", brief: "一")
+        let second = RelayCard(source: UUID(), target: UUID(), title: "二", brief: "二")
+        let third = RelayCard(source: UUID(), target: UUID(), title: "三", brief: "三")
+        let pending = [first, second, third]
+        try check(CardReview.previousPending(before: third.id, in: pending) == second.id)
+        try check(CardReview.previousPending(before: second.id, in: pending) == first.id)
+        try check(CardReview.previousPending(before: first.id, in: pending) == nil)
+        try check(CardReview.previousPending(before: UUID(), in: pending) == nil)
+        try check(CardReview.previousPending(before: third.id, in: []) == nil)
+    }
+
     func turnDurationStrings() throws {
         // 上一轮用时文案：60 秒内只显示秒，60 秒以上显示分和秒，1 小时以上显示小时和分。
         try check(RelayTime.durationString(seconds: 0) == "0 秒")
@@ -4843,6 +4900,44 @@ struct WorkflowTests {
             .first?.cards.map(\.title) == ["派单卡"])
         try check(PendingOverview.groups(projects: [project], now: now)
             .first?.cards.count == 4)
+    }
+
+    func pendingOverviewGroupsFilterByProject() throws {
+        // 待处理总览按项目筛：只看一个项目时别的项目的卡不进总览，
+        // 和只看超期、类型叠加；不传项目时和以前一样，全部项目都留；
+        // 选了没有待确认的项目、或不存在的项目，结果为空不报错。
+        let now = Date(timeIntervalSince1970: 1_700_000_000)
+        let old = now.addingTimeInterval(-2 * 24 * 60 * 60)
+        var projectA = RelayProject(name: "甲项目", directory: "/tmp/a")
+        projectA.cards = [
+            RelayCard(source: UUID(), target: UUID(), title: "甲旧卡", brief: "登录",
+                      created: old),
+            RelayCard(source: UUID(), target: UUID(), title: "甲新卡", brief: "支付",
+                      kind: .result, created: now),
+        ]
+        var projectB = RelayProject(name: "乙项目", directory: "/tmp/b")
+        projectB.cards = [
+            RelayCard(source: UUID(), target: UUID(), title: "乙卡", brief: "回归",
+                      created: old),
+        ]
+        let projectC = RelayProject(name: "丙项目", directory: "/tmp/c")
+        let all = PendingOverview.groups(projects: [projectA, projectB, projectC], now: now)
+        try check(all.map(\.project.name) == ["甲项目", "乙项目"])
+        let onlyA = PendingOverview.groups(projects: [projectA, projectB, projectC],
+                                           projectID: projectA.id, now: now)
+        try check(onlyA.count == 1)
+        try check(onlyA.first?.cards.map(\.title) == ["甲旧卡", "甲新卡"])
+        let overdueA = PendingOverview.groups(projects: [projectA, projectB],
+                                              overdueOnly: true, projectID: projectA.id,
+                                              now: now)
+        try check(overdueA.first?.cards.map(\.title) == ["甲旧卡"])
+        let resultB = PendingOverview.groups(projects: [projectA, projectB],
+                                             kind: .result, projectID: projectB.id, now: now)
+        try check(resultB.isEmpty)
+        try check(PendingOverview.groups(projects: [projectA, projectB, projectC],
+                                         projectID: projectC.id, now: now).isEmpty)
+        try check(PendingOverview.groups(projects: [projectA, projectB],
+                                         projectID: UUID(), now: now).isEmpty)
     }
 
     func pendingOverviewFlattenedFollowsScreenOrder() throws {
@@ -6077,6 +6172,94 @@ struct WorkflowTests {
                   == ["登录今.pdf"])
         try check(GlobalSearch.filtered(attachmentHits, range: .last30Days, now: noon).map(\.attachment.name)
                   == ["登录今.pdf", "登录旧.pdf"])
+    }
+
+    func globalSearchFiltersMessagesBySender() throws {
+        // 全局搜索按发送者筛消息：只看我的、只看 AI 的、只看交接，
+        // 口径和对话按发言人筛选一致，交接消息不混进 AI 回复；
+        // 全部时原样返回，顺序不变。
+        let roleID = UUID()
+        let projectID = UUID()
+        func hit(_ message: RelayMessage) -> GlobalSearch.Hit {
+            GlobalSearch.Hit(roleID: roleID, roleName: "开发",
+                             projectID: projectID, projectName: "示例", message: message)
+        }
+        let hits = [
+            hit(RelayMessage(isUser: true, text: "登录我发的")),
+            hit(RelayMessage(isUser: false, text: "登录 AI 回的")),
+            hit(RelayMessage(isUser: false, text: "登录交接", handoffCardIDs: [UUID()])),
+            hit(RelayMessage(isUser: true, text: "登录我又发的")),
+        ]
+        try check(GlobalSearch.filtered(hits, speaker: .all).count == 4)
+        try check(GlobalSearch.filtered(hits, speaker: .user).map(\.message.text)
+                  == ["登录我发的", "登录我又发的"])
+        try check(GlobalSearch.filtered(hits, speaker: .assistant).map(\.message.text)
+                  == ["登录 AI 回的"])
+        try check(GlobalSearch.filtered(hits, speaker: .handoff).map(\.message.text)
+                  == ["登录交接"])
+        // 发送者偏好跟着筛选偏好一起存：新存的七段读回来还是原样，
+        // 旧版本存的六段照读、发送者回退全部消息，坏值只回退那一段。
+        let custom = GlobalSearchPreferences(speaker: .assistant)
+        try check(GlobalSearchPreferences.decode(custom.encoded) == custom)
+        let legacy = GlobalSearchPreferences.decode("newestFirst|cards|last7Days|1|1|1")
+        try check(legacy.currentProjectOnly == true)
+        try check(legacy.speaker == .all)
+        let partial = GlobalSearchPreferences.decode("newestFirst|cards|last7Days|1|1|1|不认识")
+        try check(partial.sort == .newestFirst)
+        try check(partial.speaker == .all)
+    }
+
+    func globalSearchMarkdownExportsShownResults() throws {
+        // 全局搜索结果导出：按面板分区顺序写分支、交接卡、消息、附件，
+        // 空的分区不写；消息写命中处摘要，卡带路由和状态，附件带大小。
+        let projectID = UUID()
+        let roleID = UUID()
+        let roles = [GlobalSearch.RoleHit(roleID: roleID, roleName: "开发", model: "gpt-5",
+                                          note: "负责登录和支付", projectID: projectID,
+                                          projectName: "示例")]
+        let cards = [GlobalSearch.CardHit(
+            card: RelayCard(source: UUID(), target: roleID, title: "登录卡", brief: "做登录表单"),
+            targetID: roleID, targetName: "开发", sourceName: "主业务",
+            projectID: projectID, projectName: "示例")]
+        let messages = [GlobalSearch.Hit(
+            roleID: roleID, roleName: "开发", projectID: projectID, projectName: "示例",
+            message: RelayMessage(isUser: false, text: "登录已经做完了，回归也跑过。"))]
+        let attachments = [GlobalSearch.AttachmentHit(
+            attachment: RelayAttachment(name: "登录流程.png", isImage: true, size: 2048),
+            messageID: UUID(), messageCreated: Date(), isUser: true,
+            roleID: roleID, roleName: "开发", projectID: projectID, projectName: "示例",
+            snippet: "登录流程图")]
+        let text = GlobalSearch.markdown(query: "登录", roles: roles, cards: cards,
+                                         messages: messages, attachments: attachments)
+        try check(text.hasPrefix("# 全局搜索「登录」"))
+        try check(text.contains("共 1 条消息 · 1 张卡 · 1 个附件 · 1 个分支"))
+        try check(text.contains("## 分支 · 1 个"))
+        try check(text.contains("**开发**（示例）· gpt-5"))
+        try check(text.contains("负责登录和支付"))
+        try check(text.contains("## 交接卡 · 1 张"))
+        try check(text.contains("**登录卡**（示例）· 主业务 → 开发 · 待确认"))
+        try check(text.contains("做登录表单"))
+        try check(text.contains("## 消息 · 1 条"))
+        try check(text.contains("**AI 回复**（示例 · 开发）"))
+        try check(text.contains("登录已经做完了"))
+        try check(text.contains("## 附件 · 1 个"))
+        try check(text.contains("**登录流程.png**（示例 · 开发）· 2 KB"))
+        try check(text.contains("登录流程图"))
+        // 分区顺序和面板一致：分支在卡片前，卡片在消息前，消息在附件前。
+        let branchRange = try require(text.range(of: "## 分支"))
+        let cardRange = try require(text.range(of: "## 交接卡"))
+        let messageRange = try require(text.range(of: "## 消息"))
+        let attachmentRange = try require(text.range(of: "## 附件"))
+        try check(branchRange.lowerBound < cardRange.lowerBound)
+        try check(cardRange.lowerBound < messageRange.lowerBound)
+        try check(messageRange.lowerBound < attachmentRange.lowerBound)
+        // 只有消息命中时，其余分区不写。
+        let onlyMessages = GlobalSearch.markdown(query: "登录", roles: [], cards: [],
+                                                 messages: messages, attachments: [])
+        try check(onlyMessages.contains("## 消息 · 1 条"))
+        try check(!onlyMessages.contains("## 分支"))
+        try check(!onlyMessages.contains("## 交接卡"))
+        try check(!onlyMessages.contains("## 附件"))
     }
 
     func appearancePreferenceMapsAndPersists() throws {
