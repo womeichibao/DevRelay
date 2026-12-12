@@ -2129,6 +2129,12 @@ private struct ConversationView: View {
             Rectangle().fill(RelayPalette.line).frame(height: 1)
         }
         .padding(.vertical, 4)
+        // 右键复制日期（Slack 日期分隔线的思路）：分隔线只写今天、昨天
+        // 或月日，汇报里写这句话是哪天说的时右键直接抄完整年月日，
+        // 不用对着日历换算。折叠按钮和今天的分隔线同一口径。
+        .contextMenu {
+            Button("复制日期") { _ = copyMessageText(MessageDays.fullLabel(for: group.date)) }
+        }
         if isToday {
             content
         } else {
@@ -3100,6 +3106,14 @@ private struct ConversationView: View {
             }
             .font(.system(size: 11, weight: .medium))
             .foregroundStyle(RelayPalette.muted)
+            // 标题右键复制全部排队文本（Slack / Telegram 排队消息的思路，
+            // 和单条复制文本同一条线）：攒的几句口令想先贴到别处核对
+            // 不用逐条抄；全是纯附件消息时没文本，不给这一项。
+            .contextMenu {
+                if !SendQueue.text(of: queued).isEmpty {
+                    Button("复制全部排队文本") { _ = copyMessageText(SendQueue.text(of: queued)) }
+                }
+            }
             ForEach(Array(queued.enumerated()), id: \.offset) { index, item in
                 HStack(spacing: 6) {
                     Text(item.text.isEmpty ? "附件消息" : item.text)

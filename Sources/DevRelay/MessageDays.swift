@@ -55,4 +55,14 @@ enum MessageDays {
         if year == calendar.component(.year, from: now) { return "\(month)月\(dayNumber)日" }
         return "\(year)年\(month)月\(dayNumber)日"
     }
+
+    /// 某一天的完整日期文案：不管今天昨天还是同年，都写全年月日。
+    /// 分隔线右键复制日期时用它，贴进汇报里不用再换算“昨天”是哪天。
+    static func fullLabel(for day: Date) -> String {
+        let calendar = Calendar.current
+        let year = calendar.component(.year, from: day)
+        let month = calendar.component(.month, from: day)
+        let dayNumber = calendar.component(.day, from: day)
+        return "\(year)年\(month)月\(dayNumber)日"
+    }
 }
