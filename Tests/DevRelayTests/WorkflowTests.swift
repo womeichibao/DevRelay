@@ -139,6 +139,7 @@ struct WorkflowTests {
         try tests.deleteProjectSwitchesToRemainingProject()
         try await tests.deleteProjectBlocksWhileRunning()
         try tests.projectDeleteMessageCountsBranchesMessagesAndCards()
+        try tests.projectOverviewSummaryCounts()
         try tests.clearConversationMessageWarnsAboutStarred()
         try tests.clearMessagesKeepsArchives()
         try tests.clearMessagesKeepsStarredWhenAsked()
@@ -178,6 +179,7 @@ struct WorkflowTests {
         try tests.globalSearchRoleHitShowsPendingCount()
         try tests.globalSearchRoleHitShowsRunning()
         try tests.globalSearchRoleHitShowsUnreadCount()
+        try tests.globalSearchRoleHitShowsDraft()
         try tests.globalSearchNavigationFlattensSectionsInPanelOrder()
         try tests.globalSearchKindFiltersSections()
         try tests.sessionChoiceFilterMatchesTitleDirectoryAndID()
@@ -230,6 +232,7 @@ struct WorkflowTests {
         try tests.findShortcutsAreListed()
         try tests.roleConfigTextSummarizesSettings()
         try tests.roleConfigTextFilenameSanitizesName()
+        try tests.roleOverviewSummaryCounts()
         try tests.connectionTestBuildsPingRequestAndParsesReply()
         try tests.connectionTestSummaryFormatsLatency()
         try tests.deleteConnectionBlocksWhenInUseAndRemovesWhenFree()
@@ -255,7 +258,7 @@ struct WorkflowTests {
         try tests.appearancePreferenceMapsAndPersists()
         try tests.sidebarWidthClampsAndPersists()
         try tests.claudeSessionsCarryLastActive()
-        print("工作流、模型、项目设置、附件与 Markdown 249 项检查通过。")
+        print("工作流、模型、项目设置、附件与 Markdown 252 项检查通过。")
     }
 
     func routesApprovedTaskAndResult() async throws {
@@ -3235,6 +3238,30 @@ struct WorkflowTests {
             == "会删除「示例」的全部分支（共 3 个）、对话（共 2 条消息）和交接记录（共 1 张）。附件文件和本地数据目录不动。")
     }
 
+    func projectOverviewSummaryCounts() throws {
+        // 项目设置里的概览一行：分支、消息、交接卡数和待确认数
+        // 写清；有已归档分支时注明，没有待确认时不写多余的一段。
+        var project = RelayProject(name: "示例", directory: "/tmp")
+        let business = try require(project.business)
+        let developer = try require(project.roles.first { $0.kind == .developer })
+        addMessage("核对退款规则", to: business.id, in: &project)
+        addMessage("已核对。", to: developer.id, in: &project, isUser: false)
+        project.cards.append(RelayCard(source: business.id, target: developer.id,
+                                       title: "落地登录", brief: "实现登录表单"))
+        var sent = RelayCard(source: business.id, target: developer.id,
+                             title: "补测试", brief: "补登录测试")
+        sent.status = .sent
+        project.cards.append(sent)
+        try check(ProjectOverview.summary(for: project)
+            == "3 个分支 · 2 条消息 · 2 张交接卡 · 1 张待确认")
+        var tester = try require(project.roles.first { $0.kind == .tester })
+        tester.archived = true
+        project.roles.replaceByID(tester)
+        project.cards.removeAll { $0.status == .pending }
+        try check(ProjectOverview.summary(for: project)
+            == "3 个分支（含已归档 1 个） · 2 条消息 · 1 张交接卡")
+    }
+
     func clearConversationMessageWarnsAboutStarred() throws {
         // 清空对话确认框写清收藏数：收藏的消息是对话里的要点，清空会
         // 一起删掉；有收藏时补一句，没有时不写多余的话。
@@ -4077,6 +4104,21 @@ struct WorkflowTests {
         addMessage("二", to: developer.id, in: &project)
         try check(GlobalSearch.searchRoles(in: project, query: "开发").first?.unread == 2)
         try check(GlobalSearch.searchRoles(in: project, query: "测试").first?.unread == 0)
+    }
+
+    func globalSearchRoleHitShowsDraft() throws {
+        // 全局搜索分支结果行显示草稿标记：切走的分支里还留着半句话，
+        // 搜到时先标出来，和侧边栏分支行、⌘K 行同一条线；没传草稿
+        // 集合时默认不标，跨项目重载同样带上。
+        let project = RelayProject(name: "示例", directory: "/tmp")
+        let developer = try require(project.roles.first { $0.kind == .developer })
+        try check(GlobalSearch.searchRoles(in: project, query: "开发",
+                                           draftIDs: [developer.id]).first?.draft == true)
+        try check(GlobalSearch.searchRoles(in: project, query: "开发").first?.draft == false)
+        try check(GlobalSearch.searchRoles(in: [project], query: "开发",
+                                           draftIDs: [developer.id]).first?.draft == true)
+        try check(GlobalSearch.searchRoles(in: project, query: "测试",
+                                           draftIDs: [developer.id]).first?.draft == false)
     }
 
     func globalSearchPreferencesRoundTripAndFallback() throws {
@@ -5328,6 +5370,17 @@ struct WorkflowTests {
         try check(RoleConfigText.filename(for: role) == "分支-分支配置.txt")
         role.name = "开发"
         try check(RoleConfigText.filename(for: role) == "开发-分支配置.txt")
+    }
+
+    func roleOverviewSummaryCounts() throws {
+        // 分支设置里的对话概览一行：消息、附件、收藏数写清；
+        // 没有收藏时不写多余的一段，空分支也照样给一行。
+        var role = RelayRole(kind: .developer)
+        try check(RoleOverview.summary(for: role) == "0 条消息 · 0 个附件")
+        role.messages.append(RelayMessage(isUser: true, text: "看截图",
+                                          attachments: [RelayAttachment(name: "登录页.png", isImage: true)]))
+        role.messages.append(RelayMessage(isUser: false, text: "已核对。", starred: true))
+        try check(RoleOverview.summary(for: role) == "2 条消息 · 1 个附件 · 1 条收藏")
     }
 
     func connectionTestBuildsPingRequestAndParsesReply() throws {
