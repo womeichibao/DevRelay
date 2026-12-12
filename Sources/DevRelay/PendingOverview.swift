@@ -40,11 +40,14 @@ enum PendingOverview {
     /// 接收分支（Linear 收件箱按负责人过滤的思路）：总览按接收
     /// 分支分了段，但段多时还是要滚着找，只想先审发给某一支的
     /// 卡时按接收分支收窄；nil 看全部接收方，和项目、类型、
-    /// 只看超期、关键字叠加。
+    /// 只看超期、关键字叠加。来源分支同理（Linear 按创建人过滤
+    /// 的思路）：回传卡是开发、测试发回来的，只想先审某一支
+    /// 发回来的卡时按来源收窄；nil 看全部来源，和接收分支
+    /// 可以叠加（某一支发给另一支的）。
     static func groups(projects: [RelayProject], overdueOnly: Bool = false,
                        query: String = "", kind: CardKind? = nil,
                        projectID: UUID? = nil, sort: Sort = .oldestFirst,
-                       targetID: UUID? = nil,
+                       targetID: UUID? = nil, sourceID: UUID? = nil,
                        now: Date = Date()) -> [Group] {
         let query = query.trimmed
         return projects.filter { projectID == nil || $0.id == projectID }.compactMap { project in
@@ -52,6 +55,7 @@ enum PendingOverview {
                 .filter { !overdueOnly || CardOverdue.isOverdue($0, now: now) }
                 .filter { kind == nil || $0.kind == kind }
                 .filter { targetID == nil || $0.target == targetID }
+                .filter { sourceID == nil || $0.source == sourceID }
                 .filter { query.isEmpty || matches($0, in: project, query: query) }
                 .sorted { sort == .oldestFirst ? $0.created < $1.created
                                                : $0.created > $1.created }

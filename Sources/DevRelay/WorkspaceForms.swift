@@ -716,6 +716,9 @@ private struct SessionPickerSheet: View {
     @State private var error: String?
     // 按标题、目录或会话 id 筛：会话攒多了，敲几个字比一页页翻快。
     @State private var searchText = ""
+    // 按时间范围筛：会话攒了几个月，只想绑这周动过的那个时
+    // 收窄到最近；临时口径，不持久化，和搜索同一条线。
+    @State private var timeRange: GlobalSearch.TimeRange = .all
 
     /// 筛出来的会话：空查询返回全部；筛完把选中的那一行清掉，免得
     /// 选中的会话不在列表里、“使用选中的会话”还亮着。按最后活动时间排，
@@ -723,7 +726,10 @@ private struct SessionPickerSheet: View {
     /// 就确认现在绑的是哪个。
     private var filteredSessions: [SessionChoice] {
         SessionChoiceFilter.boundFirst(
-            SessionChoiceFilter.sortedByRecency(SessionChoiceFilter.filter(sessions, query: searchText)),
+            SessionChoiceFilter.sortedByRecency(
+                SessionChoiceFilter.filter(
+                    SessionChoiceFilter.filter(sessions, query: searchText),
+                    range: timeRange)),
             boundID: role.sessionID)
     }
 
@@ -746,16 +752,47 @@ private struct SessionPickerSheet: View {
                     ContentUnavailableView("找不到会话", systemImage: "bubble.left.and.text.bubble.right",
                                            description: Text("这里只列出当前项目工作目录下的会话。"))
                 } else {
-                    TextField("按标题、目录或会话 id 搜索…", text: $searchText)
-                        .textFieldStyle(.plain)
-                        .font(.system(size: 13))
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 8)
-                        .background(RelayPalette.pane, in: Capsule())
-                        .overlay { Capsule().strokeBorder(RelayPalette.line).allowsHitTesting(false) }
-                        .onChange(of: searchText) { _, _ in selected = nil }
+                    HStack(spacing: 8) {
+                        TextField("按标题、目录或会话 id 搜索…", text: $searchText)
+                            .textFieldStyle(.plain)
+                            .font(.system(size: 13))
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 8)
+                            .background(RelayPalette.pane, in: Capsule())
+                            .overlay { Capsule().strokeBorder(RelayPalette.line).allowsHitTesting(false) }
+                            .onChange(of: searchText) { _, _ in selected = nil }
+                        // 时间范围菜单：只看今天、最近 7 天或最近
+                        // 30 天动过的会话，和搜索叠加筛；拿不到
+                        // 时间的会话限了范围就不列。
+                        Menu {
+                            ForEach(GlobalSearch.TimeRange.allCases) { option in
+                                Button {
+                                    timeRange = option
+                                    selected = nil
+                                } label: {
+                                    if timeRange == option {
+                                        Label(option.title, systemImage: "checkmark")
+                                    } else {
+                                        Text(option.title)
+                                    }
+                                }
+                            }
+                        } label: {
+                            HStack(spacing: 3) {
+                                Text(timeRange.title)
+                                Image(systemName: "chevron.up.chevron.down")
+                                    .font(.system(size: 9, weight: .medium))
+                            }
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(timeRange == .all ? RelayPalette.muted : RelayPalette.accent)
+                        }
+                        .menuStyle(.borderlessButton)
+                        .fixedSize()
+                        .help("只看某个时间范围内动过的会话")
+                        .accessibilityLabel("会话时间范围，当前\(timeRange.title)")
+                    }
                     if filteredSessions.isEmpty {
-                        Text("没有匹配「\(searchText)」的会话")
+                        Text(searchText.trimmed.isEmpty && timeRange != .all ? "这个时间范围内没有会话" : "没有匹配「\(searchText)」的会话")
                             .font(.system(size: 12))
                             .foregroundStyle(RelayPalette.muted)
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -2421,6 +2458,11 @@ struct GlobalSearchSheet: View {
     // 只看带了附件的那几条；只筛消息区，偏好记下来，和只看
     // 收藏同一条线。
     @State private var attachmentsOnly: Bool
+    // 按回答模型筛消息：分支中途换过模型，同句话好几个模型都
+    // 答过时只看某个模型的；只筛消息区。模型名会变、菜单只列
+    // 现在搜的范围里出现过的，临时口径不持久化，和收藏一览
+    // 按模型筛同一条线。
+    @State private var filterModel: String?
     @Environment(\.dismiss) private var dismiss
     // 键盘选中的行：上下键在全部结果之间移动，回车打开当前行；
     // 查询或排序变了就回到第一行，旧下标别指到不存在的行。
@@ -2460,6 +2502,24 @@ struct GlobalSearchSheet: View {
         return store.data.projects
     }
 
+    /// 现在搜的范围里出现过的回答模型：模型菜单只列这些，每行
+    /// 写清几条，按出现顺序排；没记模型的老回复和用户消息不
+    /// 进菜单，和收藏一览的模型菜单同一条线。
+    private var searchModels: [(name: String, count: Int)] {
+        var order: [String] = []
+        var counts: [String: Int] = [:]
+        for project in scopedProjects {
+            for role in project.roles {
+                for message in role.messages {
+                    guard let model = message.model?.trimmed, !model.isEmpty else { continue }
+                    if counts[model] == nil { order.append(model) }
+                    counts[model, default: 0] += 1
+                }
+            }
+        }
+        return order.map { (name: $0, count: counts[$0] ?? 0) }
+    }
+
     // 四区先按查询各算一份，再按类型筛：筛掉的分区为空，计数行与
     // 键盘导航自动跟着走（四区都走同一份 sections 计算属性）。
     private var sections: (roles: [GlobalSearch.RoleHit], cards: [GlobalSearch.CardHit],
@@ -2478,11 +2538,13 @@ struct GlobalSearchSheet: View {
             GlobalSearch.filtered(
                 GlobalSearch.filtered(
                     GlobalSearch.filtered(
-                        GlobalSearch.sorted(GlobalSearch.search(in: scopedProjects, query: query, options: options), by: sort),
-                        range: timeRange),
-                    speaker: speaker),
-                starredOnly: starredOnly),
-            attachmentsOnly: attachmentsOnly)
+                        GlobalSearch.filtered(
+                            GlobalSearch.sorted(GlobalSearch.search(in: scopedProjects, query: query, options: options), by: sort),
+                            range: timeRange),
+                        speaker: speaker),
+                    starredOnly: starredOnly),
+                attachmentsOnly: attachmentsOnly),
+            model: filterModel)
     }
 
     private var allCardHits: [GlobalSearch.CardHit] {
@@ -2624,6 +2686,48 @@ struct GlobalSearchSheet: View {
                             .foregroundStyle(RelayPalette.muted)
                             .lineLimit(1)
                         Spacer()
+                        // 模型菜单：只看某个模型答的消息，和发送者、
+                        // 只看收藏、只看有附件叠加筛，导出导的也是
+                        // 筛出来的这几条；菜单里只列现在搜的范围里
+                        // 出现过的模型，没有带模型的消息时不显示。
+                        if !searchModels.isEmpty {
+                            Menu {
+                                Button {
+                                    filterModel = nil
+                                } label: {
+                                    if filterModel == nil {
+                                        Label("全部模型", systemImage: "checkmark")
+                                    } else {
+                                        Text("全部模型")
+                                    }
+                                }
+                                ForEach(searchModels, id: \.name) { option in
+                                    Button {
+                                        filterModel = option.name
+                                    } label: {
+                                        if filterModel == option.name {
+                                            Label("\(option.name) · \(option.count) 条",
+                                                  systemImage: "checkmark")
+                                        } else {
+                                            Text("\(option.name) · \(option.count) 条")
+                                        }
+                                    }
+                                }
+                            } label: {
+                                HStack(spacing: 3) {
+                                    Text(filterModel ?? "全部模型")
+                                        .lineLimit(1)
+                                    Image(systemName: "chevron.up.chevron.down")
+                                        .font(.system(size: 9, weight: .medium))
+                                }
+                                .font(.system(size: 11, weight: .medium))
+                                .foregroundStyle(filterModel == nil ? RelayPalette.muted : RelayPalette.accent)
+                            }
+                            .menuStyle(.borderlessButton)
+                            .fixedSize()
+                            .help("消息结果只看某个模型答的")
+                            .accessibilityLabel("消息模型，当前\(filterModel ?? "全部模型")")
+                        }
                         // 只看有附件：记得某句话是跟着截图或文件一起
                         // 发的时，只看带了附件的那几条；只筛消息区，
                         // 开关状态写在药丸上，忘了上次开过也看得出来。
@@ -3210,6 +3314,7 @@ struct GlobalSearchSheet: View {
             .onChange(of: speaker) { _, _ in selectedIndex = 0; savePreferences() }
             .onChange(of: starredOnly) { _, _ in selectedIndex = 0; savePreferences() }
             .onChange(of: attachmentsOnly) { _, _ in selectedIndex = 0; savePreferences() }
+            .onChange(of: filterModel) { _, _ in selectedIndex = 0 }
             // 键盘导航（⌘K 快速切换同款）：搜索框获焦时上下键在结果之间
             // 移动，回车打开当前行；没结果时不拦截，免得挡住别的按键。
             // 还没敲字、列着最近搜索时同一套键在最近搜索之间移动，
@@ -3316,6 +3421,11 @@ struct PendingOverviewSheet: View {
     // 选接收分支时项目筛选跟着切到它所在的项目，免得两个筛选
     // 互相打架看空态。
     @State private var filterTargetID: UUID?
+    // 按来源分支筛（Linear 按创建人过滤的思路）：回传卡是开发、
+    // 测试发回来的，只想先审某一支发回来的卡时收窄到那一支；
+    // 临时口径，不持久化，和接收分支筛选同一条线。选来源分支
+    // 时项目筛选跟着切到它所在的项目，免得两个筛选互相打架。
+    @State private var filterSourceID: UUID?
     // 排序（Linear 收件箱排序的思路）：默认最老优先先审等最久的，
     // 刚派完一轮想先看新回传时切最新优先；和只看超期一起记下来，
     // 下次打开接着上次的口径。
@@ -3329,7 +3439,7 @@ struct PendingOverviewSheet: View {
     private var groups: [PendingOverview.Group] {
         PendingOverview.groups(projects: store.data.projects, overdueOnly: overdueOnly,
                                query: query, kind: filterKind, projectID: filterProjectID,
-                               sort: sort, targetID: filterTargetID)
+                               sort: sort, targetID: filterTargetID, sourceID: filterSourceID)
     }
 
     /// 有待确认卡的项目：项目菜单只列这些，选了没卡的项目只会
@@ -3371,6 +3481,31 @@ struct PendingOverviewSheet: View {
         return option.roleName
     }
 
+    /// 有待确认卡从它发出的分支：来源分支菜单只列这些，每行
+    /// 写清项目、分支和几张，同名分支靠项目名分清；来源分支
+    /// 已不在项目里时不列，那几张卡在全部来源里照样看得到。
+    private var pendingSenders: [StarredRoleOption] {
+        store.data.projects.flatMap { project in
+            project.roles.compactMap { role -> StarredRoleOption? in
+                let count = project.cards.count {
+                    $0.status == .pending && $0.source == role.id
+                }
+                guard count > 0 else { return nil }
+                return StarredRoleOption(id: role.id, projectID: project.id,
+                                         label: "\(project.name) · \(role.name) · \(count) 张",
+                                         roleName: role.name)
+            }
+        }
+    }
+
+    /// 来源分支菜单当前选的分支名：没选时写“全部来源”。
+    private var filterSourceName: String {
+        guard let filterSourceID,
+              let option = pendingSenders.first(where: { $0.id == filterSourceID })
+        else { return "全部来源" }
+        return option.roleName
+    }
+
     /// 键盘导航用的扁平卡列：按屏幕上的顺序排，上下键走的顺序和
     /// 眼睛看到的一致。
     private var navigationItems: [PendingOverview.NavigationItem] {
@@ -3396,7 +3531,7 @@ struct PendingOverviewSheet: View {
         DialogFrame(title: "待处理总览", symbol: "tray.full", width: 560) {
             VStack(alignment: .leading, spacing: 12) {
                 HStack(spacing: 8) {
-                    Text(!query.trimmed.isEmpty || filterKind != nil || filterProjectID != nil || filterTargetID != nil
+                    Text(!query.trimmed.isEmpty || filterKind != nil || filterProjectID != nil || filterTargetID != nil || filterSourceID != nil
                          ? "筛出 \(shownCount) 张待确认交接，按\(sort.title)排。"
                          : overdueOnly
                          ? "全部项目共 \(shownCount) 张超期待确认交接，按\(sort.title)排。"
@@ -3577,6 +3712,45 @@ struct PendingOverviewSheet: View {
                     .fixedSize()
                     .help("只看发给某个分支的待确认交接")
                     .accessibilityLabel("待确认接收分支，当前\(filterTargetName)")
+                    // 来源分支菜单：只看某一支发回来的待确认，和
+                    // 项目、类型、接收分支、只看超期、关键字叠加
+                    // 筛，导出导的也是筛出来的这几张；菜单里只列
+                    // 有待确认卡从它发出的分支。
+                    Menu {
+                        Button {
+                            filterSourceID = nil
+                        } label: {
+                            if filterSourceID == nil {
+                                Label("全部来源", systemImage: "checkmark")
+                            } else {
+                                Text("全部来源")
+                            }
+                        }
+                        ForEach(pendingSenders) { option in
+                            Button {
+                                filterSourceID = option.id
+                                filterProjectID = option.projectID
+                            } label: {
+                                if filterSourceID == option.id {
+                                    Label(option.label, systemImage: "checkmark")
+                                } else {
+                                    Text(option.label)
+                                }
+                            }
+                        }
+                    } label: {
+                        HStack(spacing: 3) {
+                            Text(filterSourceName)
+                            Image(systemName: "chevron.up.chevron.down")
+                                .font(.system(size: 9, weight: .medium))
+                        }
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(filterSourceID == nil ? RelayPalette.muted : RelayPalette.accent)
+                    }
+                    .menuStyle(.borderlessButton)
+                    .fixedSize()
+                    .help("只看某个分支发出的待确认交接")
+                    .accessibilityLabel("待确认来源分支，当前\(filterSourceName)")
                 }
                 if groups.isEmpty {
                     VStack(spacing: 7) {
@@ -3585,6 +3759,8 @@ struct PendingOverviewSheet: View {
                             .accessibilityHidden(true)
                         Text(!query.trimmed.isEmpty
                              ? "没有匹配「\(query.trimmed)」的待确认交接"
+                             : filterSourceID != nil
+                             ? "这个分支发出的暂无符合筛选的待确认交接"
                              : filterTargetID != nil
                              ? "发给这个分支的暂无符合筛选的待确认交接"
                              : filterProjectID != nil
