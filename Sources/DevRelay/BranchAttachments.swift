@@ -30,7 +30,7 @@ struct BranchAttachmentEntry: Equatable, Sendable {
 enum BranchAttachments {
     /// 附件一览里的类型筛选（Slack 文件浏览的筛选思路）：图片和文件分开看，
     /// 找截图不用在文档里翻，找文档不用在截图里翻。
-    enum Kind: String, CaseIterable {
+    enum Kind: String, CaseIterable, Sendable {
         case all, images, files
 
         var title: String {
@@ -54,7 +54,7 @@ enum BranchAttachments {
     /// 附件一览里的发送者筛选（Slack 文件浏览按发送者筛的思路）：
     /// 自己发的需求截图和 AI 产出的文件混在一起，找 AI 给的那份
     /// 报告不用在自己的附件里翻。
-    enum Sender: String, CaseIterable {
+    enum Sender: String, CaseIterable, Sendable {
         case all, mine, ai
 
         var title: String {
@@ -87,7 +87,7 @@ enum BranchAttachments {
     /// 附件一览的排序（Finder 的排序思路）：默认按消息顺序，大文件多的
     /// 时候按大小找最大的、按名字找某个文件，比一条一条翻快；
     /// 大小相同时保持消息顺序，Swift 的 sorted 本来就是稳定的。
-    enum Sort: String, CaseIterable {
+    enum Sort: String, CaseIterable, Sendable {
         case messageOrder, size, name
 
         var title: String {
