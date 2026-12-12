@@ -63,6 +63,9 @@ enum QuickSwitch {
     /// 都关着时和以前一样。只看执行中同理（Linear / Slack 只看
     /// 进行中的思路）：好几个项目同时在跑时只列正在执行的，
     /// 跳过去看进度或停掉，不用在全部支里找“执行中”标记；三个
+    /// 开关可以叠加，都关着时和以前一样。只看草稿同理（Slack 草稿
+    /// 汇总的思路）：好几个分支都留着没发完的半句话时只列有草稿
+    /// 的，逐支回去写完发掉，不用在全部支里找“草稿”标记；四个
     /// 开关可以叠加，都关着时和以前一样。
     /// 顺序按项目分组：多个项目时先按项目排，段内未归档的在前、归档的
     /// 沉底，同组内按名字排；面板按这个顺序分段显示，键盘上下键走的
@@ -71,11 +74,13 @@ enum QuickSwitch {
     static func filter(_ items: [QuickSwitchItem], query: String,
                        unreadOnly: Bool = false,
                        pendingOnly: Bool = false,
-                       runningOnly: Bool = false) -> [QuickSwitchItem] {
+                       runningOnly: Bool = false,
+                       draftOnly: Bool = false) -> [QuickSwitchItem] {
         let needle = query.trimmed.lowercased()
         var scoped = unreadOnly ? items.filter { $0.unread > 0 } : items
         if pendingOnly { scoped = scoped.filter { $0.pending > 0 } }
         if runningOnly { scoped = scoped.filter { $0.running } }
+        if draftOnly { scoped = scoped.filter { $0.draft } }
         let filtered: [QuickSwitchItem]
         if needle.isEmpty {
             filtered = scoped
