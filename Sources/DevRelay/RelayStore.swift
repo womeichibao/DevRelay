@@ -160,6 +160,21 @@ final class RelayStore {
     /// 菜单的 ⌘⌥⇧Q 控制，对话视图看到次数变了就把最后一条回复
     /// 按引用块插进输入框，和点回复旁的引用按钮同一条路。
     var quoteLastReplyRequest = 0
+    /// 打开当前分支设置的请求次数（只记内存）：由应用“对话”
+    /// 菜单的 ⌘⌥, 控制，工作台看到次数变了就弹当前分支的
+    /// 设置表单，和侧边栏右键“分支设置…”同一张表单。
+    var showRoleSettingsRequest = 0
+
+    /// 请求打开当前分支设置（VS Code 打开当前文件设置的键盘
+    /// 思路）：改模型、提示词、备注时 ⌘⌥, 直接弹表单，不用
+    /// 回侧边栏右键找；没选分支时什么都不做、返回 false，
+    /// 菜单项跟着禁用。
+    @discardableResult
+    func requestRoleSettings() -> Bool {
+        guard role != nil else { return false }
+        showRoleSettingsRequest += 1
+        return true
+    }
     /// 全局搜索跳过去的那条消息：ConversationView 看到它就滚到那条消息，
     /// 滚完自己清掉；分支切换时先选分支再设它，免得旧对话里找不到。
     var jumpToMessageID: UUID? = nil
@@ -787,9 +802,30 @@ final class RelayStore {
         copy.note = role.note
         if update(project.id, { $0.roles.append(copy) }) {
             selectedRoleID = copy.id
+            // 复制完落到副本上也是一次切换：记进访问历史，⌘[
+            // 能退回刚复制的那支，不用在侧边栏重新找。
+            recordVisit()
             return true
         }
         return false
+    }
+
+    /// 当前分支能不能复制：「对话」菜单的禁用状态看它——
+    /// 主业务分支不能复制（每个项目只有一个主业务），正在
+    /// 执行的也不能（和侧边栏右键同一口径），已归档的先
+    /// 恢复再复制。
+    var canDuplicateCurrentRole: Bool {
+        guard let role else { return false }
+        return role.kind != .business && !role.archived && !isRunning(role.id)
+    }
+
+    /// 复制当前分支（VS Code 复制文件的键盘思路）：照着这支
+    /// 的配置再开一支时 ⌘⌥⇧N 直接复制并落到副本上，不用回
+    /// 侧边栏右键找；不能复制时什么都不做、返回 false。
+    @discardableResult
+    func duplicateCurrentRole() -> Bool {
+        guard canDuplicateCurrentRole, let role else { return false }
+        return duplicateRole(role.id)
     }
 
     func saveRole(_ role: RelayRole) -> Bool {
@@ -862,27 +898,47 @@ final class RelayStore {
         switchModel(next.selection, for: role.id)
     }
 
-    func archiveRole(_ id: UUID) {
+    @discardableResult
+    func archiveRole(_ id: UUID) -> Bool {
         // 归档分支（Slack / Linear 的归档思路）：做完的分支先收起来，不用删掉
         // 历史；主业务是项目的结构支柱，不能归档。正在执行或还有未完成交接
         // 时不能归档，先把卡处理完。
-        guard let project, let role = project.role(id), role.kind != .business else { return }
+        guard let project, let role = project.role(id), role.kind != .business else { return false }
         let unfinished: Set<CardStatus> = [.pending, .sending, .uncertain, .failed]
         if isRunning(id) || project.cards.contains(where: {
             ($0.source == id || $0.target == id) && unfinished.contains($0.status)
         }) {
             errorMessage = "请先处理这个对话的待确认或未完成交接。"
-            return
+            return false
         }
         var next = role
         next.archived = true
-        _ = update(project.id) { $0.roles.replaceByID(next) }
+        return update(project.id) { $0.roles.replaceByID(next) }
     }
 
-    func restoreRole(_ id: UUID) {
-        guard let project, var role = project.role(id) else { return }
+    @discardableResult
+    func restoreRole(_ id: UUID) -> Bool {
+        guard let project, var role = project.role(id) else { return false }
         role.archived = false
-        _ = update(project.id) { $0.roles.replaceByID(role) }
+        return update(project.id) { $0.roles.replaceByID(role) }
+    }
+
+    /// 当前分支能不能归档 / 恢复：「对话」菜单的禁用状态看
+    /// 它——主业务不能归档，正在执行的也不能；已经归档的
+    /// 随时能恢复。还有未完成交接时菜单不禁用，按下去走
+    /// archiveRole 的报错，和侧边栏右键同一口径。
+    var canToggleArchiveCurrentRole: Bool {
+        guard let role, role.kind != .business else { return false }
+        return role.archived || !isRunning(role.id)
+    }
+
+    /// 归档 / 恢复当前分支（Linear 归档任务的键盘思路）：
+    /// 这支做完了 ⌘⌥⇧A 直接收起来，归档错了再按一次恢复，
+    /// 不用回侧边栏右键找；主业务和正在执行的什么都不做。
+    @discardableResult
+    func toggleArchiveCurrentRole() -> Bool {
+        guard canToggleArchiveCurrentRole, let role else { return false }
+        return role.archived ? restoreRole(role.id) : archiveRole(role.id)
     }
 
     /// 删除一个对话分支（Slack / Linear 的删除确认思路）：删了就没了，所以
@@ -965,6 +1021,17 @@ final class RelayStore {
         guard let project, var role = project.role(roleID) else { return }
         role.pinned.toggle()
         _ = update(project.id) { $0.roles.replaceByID(role) }
+    }
+
+    /// 置顶 / 取消置顶当前分支（Slack 钉选频道的键盘入口）：
+    /// 正在看的这支想钉到侧边栏前面时 ⌘⌥⇧T 直接切换，不用
+    /// 回侧边栏右键找；没选分支或当前是已归档分支时什么都
+    /// 不做，菜单项跟着禁用。
+    @discardableResult
+    func togglePinCurrentRole() -> Bool {
+        guard let role, !role.archived else { return false }
+        togglePin(role.id)
+        return true
     }
 
     /// 拖拽调整分支顺序（Slack / Linear 的侧边栏拖拽）：把分支移到目标分支
@@ -1400,11 +1467,17 @@ final class RelayStore {
                   quoteID: next.quoteID)
     }
 
+    /// 本项目还没看的消息总数：「对话」菜单里写出来，清之前
+    /// 知道会清掉几条；没有项目时是 0，菜单项跟着禁用。
+    var currentProjectUnreadCount: Int { project?.unreadCount ?? 0 }
+
     /// 全部标为已读（Slack / Telegram 的思路）：回来一看好几个分支都有未读角标，
     /// 一个一个点开太烦，侧边栏一键全清掉；正在看的分支本来就是已读，不受影响。
-    func markAllRead() {
-        guard let project else { return }
-        _ = update(project.id) { current in
+    /// 本项目没有未读时什么都不做、返回 false，菜单项禁用口径一致。
+    @discardableResult
+    func markAllRead() -> Bool {
+        guard let project, project.unreadCount > 0 else { return false }
+        return update(project.id) { current in
             for index in current.roles.indices {
                 current.roles[index].readCount = current.roles[index].messages.count
             }
