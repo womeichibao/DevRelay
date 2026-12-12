@@ -63,6 +63,7 @@ struct WorkflowTests {
         try tests.projectExportIncludesProjectNote()
         try tests.codeBlockFileSuggestedFilename()
         try tests.replyFilenameUsesFirstLine()
+        try tests.promptFilenameUsesFirstLine()
         try tests.exportStarredMessagesOnly()
         try tests.mentionTargetSummaryListsRecipients()
         try tests.quickSwitchFiltersAndSorts()
@@ -206,6 +207,7 @@ struct WorkflowTests {
         try tests.pendingOverviewGroupsOverdueOnly()
         try tests.pendingOverviewGroupsFilterByQuery()
         try tests.pendingOverviewGroupsFilterByKind()
+        try tests.pendingOverviewFlattenedFollowsScreenOrder()
         try tests.pendingOverviewMarkdownExportsShownCards()
         try tests.pendingOverviewOverduePreferencePersists()
         try tests.pendingOverviewSectionsGroupByTargetRole()
@@ -215,6 +217,7 @@ struct WorkflowTests {
         try tests.starredOverviewGroupsAcrossProjects()
         try tests.starredOverviewSearchFiltersByKeyword()
         try tests.starredOverviewFilterBySender()
+        try tests.starredOverviewFlattenedFollowsScreenOrder()
         try tests.starredOverviewMarkdownExportsShownEntries()
         try await tests.toggleStarredAcrossProjects()
         try await tests.clearFinishedCardsKeepsAwaitingAndSent()
@@ -268,6 +271,7 @@ struct WorkflowTests {
         try tests.turnNotificationFindsFinishedRoles()
         try tests.turnNotificationTargetRoundTripsThroughPendingTarget()
         try tests.turnNotificationContentForSuccessAndFailure()
+        try tests.turnNotificationContentIncludesProjectName()
         try tests.turnNotificationPreferencePersists()
         try tests.turnNotificationFailureOnlyPreference()
         try await tests.recentTurnsRecordSuccessAndFailure()
@@ -284,7 +288,7 @@ struct WorkflowTests {
         try tests.appearancePreferenceMapsAndPersists()
         try tests.sidebarWidthClampsAndPersists()
         try tests.claudeSessionsCarryLastActive()
-        print("工作流、模型、项目设置、附件与 Markdown 278 项检查通过。")
+        print("工作流、模型、项目设置、附件与 Markdown 282 项检查通过。")
     }
 
     func routesApprovedTaskAndResult() async throws {
@@ -2004,6 +2008,18 @@ struct WorkflowTests {
         try check(MessageCopy.replyFilename(reply: "这是一句很长很长很长很长很长的回复开头更多内容", date: date)
             == "这是一句很长很长很长很长很长的回复开头更-20261212.md")
         try check(MessageCopy.replyFilename(reply: "  \n", date: date) == "AI 回复-20261212.md")
+    }
+
+    func promptFilenameUsesFirstLine() throws {
+        // 保存口令为文件：和保存回复同一条线，默认文件名取口令第一行
+        // 纯文本，太长截断、非法字符换成 -，没有正文时叫“我的口令”。
+        let date = try require(Calendar.current.date(
+            from: DateComponents(year: 2026, month: 12, day: 12, hour: 12)))
+        try check(MessageCopy.promptFilename(prompt: "请按 PRD 第一阶段派单\n\n附验收条件", date: date)
+            == "请按 PRD 第一阶段派单-20261212.md")
+        try check(MessageCopy.promptFilename(prompt: "路径 a/b: 先这样", date: date)
+            == "路径 a-b- 先这样-20261212.md")
+        try check(MessageCopy.promptFilename(prompt: "  \n", date: date) == "我的口令-20261212.md")
     }
 
     func exportStarredMessagesOnly() throws {
@@ -4740,6 +4756,41 @@ struct WorkflowTests {
             .first?.cards.count == 4)
     }
 
+    func pendingOverviewFlattenedFollowsScreenOrder() throws {
+        // 待处理总览键盘导航：扁平列按屏幕上的顺序排——项目、接收分支
+        // 段（按分支顺序，不是卡的创建时间交错）、段内最老优先；每行
+        // 带卡所在的项目，回车打开时不用再找。
+        let now = Date(timeIntervalSince1970: 1_700_000_000)
+        var projectA = RelayProject(name: "甲项目", directory: "/tmp/a")
+        let businessA = try require(projectA.business)
+        let developerA = try require(projectA.roles.first { $0.kind == .developer })
+        let testerA = try require(projectA.roles.first { $0.kind == .tester })
+        projectA.cards = [
+            RelayCard(source: businessA.id, target: testerA.id, title: "给测试旧",
+                      brief: "回归", created: now),
+            RelayCard(source: businessA.id, target: developerA.id, title: "给开发新",
+                      brief: "支付", created: now.addingTimeInterval(2 * 3600)),
+            RelayCard(source: businessA.id, target: developerA.id, title: "给开发旧",
+                      brief: "登录", created: now.addingTimeInterval(3600)),
+            RelayCard(source: businessA.id, target: testerA.id, title: "给测试新",
+                      brief: "冒烟", created: now.addingTimeInterval(3 * 3600)),
+        ]
+        var projectB = RelayProject(name: "乙项目", directory: "/tmp/b")
+        let businessB = try require(projectB.business)
+        let developerB = try require(projectB.roles.first { $0.kind == .developer })
+        projectB.cards = [
+            RelayCard(source: businessB.id, target: developerB.id, title: "乙项目卡",
+                      brief: "做事", created: now),
+        ]
+        let items = PendingOverview.flattened(
+            groups: PendingOverview.groups(projects: [projectA, projectB], now: now))
+        try check(items.map(\.card.title)
+                  == ["给开发旧", "给开发新", "给测试旧", "给测试新", "乙项目卡"])
+        try check(items.map(\.projectID)
+                  == [projectA.id, projectA.id, projectA.id, projectA.id, projectB.id])
+        try check(PendingOverview.flattened(groups: []).isEmpty)
+    }
+
     func pendingOverviewMarkdownExportsShownCards() throws {
         // 待处理总览导出 Markdown：按项目、接收分支分段，带路由、放了
         // 多久（超期标出来）、备注、口令和验收清单勾选状态；筛出来的
@@ -4988,6 +5039,42 @@ struct WorkflowTests {
         try check(aiByKeyword.first?.sections.first?.entries.first?.message.text == "接口定稿了")
         try check(StarredOverview.groups(projects: [project]).first?.count == 3)
         try check(StarredOverview.groups(projects: [project], sender: .all).first?.count == 3)
+    }
+
+    func starredOverviewFlattenedFollowsScreenOrder() throws {
+        // 收藏一览键盘导航：扁平列按屏幕上的顺序排——项目、分支段
+        // （按分支顺序，不是收藏时间交错）、段内最新在上；每行带
+        // 消息所在的项目和分支，回车跳过去时不用再找。
+        let now = Date(timeIntervalSince1970: 1_700_000_000)
+        var projectA = RelayProject(name: "甲项目", directory: "/tmp/a")
+        var businessA = try require(projectA.business)
+        businessA.messages = [
+            RelayMessage(isUser: true, text: "主业务旧要点", starred: true, created: now),
+            RelayMessage(isUser: false, text: "主业务新要点", starred: true,
+                         created: now.addingTimeInterval(3600)),
+            RelayMessage(isUser: false, text: "没收藏的别混进来",
+                         created: now.addingTimeInterval(2 * 3600)),
+        ]
+        projectA.roles.replaceByID(businessA)
+        var developerA = try require(projectA.roles.first { $0.kind == .developer })
+        developerA.messages = [
+            RelayMessage(isUser: false, text: "开发最新要点", starred: true,
+                         created: now.addingTimeInterval(3 * 3600)),
+        ]
+        projectA.roles.replaceByID(developerA)
+        var projectB = RelayProject(name: "乙项目", directory: "/tmp/b")
+        var businessB = try require(projectB.business)
+        businessB.messages = [
+            RelayMessage(isUser: false, text: "乙项目要点", starred: true, created: now),
+        ]
+        projectB.roles.replaceByID(businessB)
+        let items = StarredOverview.flattened(
+            groups: StarredOverview.groups(projects: [projectA, projectB]))
+        try check(items.map(\.message.text)
+                  == ["主业务新要点", "主业务旧要点", "开发最新要点", "乙项目要点"])
+        try check(items.map(\.projectID) == [projectA.id, projectA.id, projectA.id, projectB.id])
+        try check(items.map(\.roleID) == [businessA.id, businessA.id, developerA.id, businessB.id])
+        try check(StarredOverview.flattened(groups: []).isEmpty)
     }
 
     func starredOverviewMarkdownExportsShownEntries() throws {
@@ -6253,6 +6340,21 @@ struct WorkflowTests {
         try check(long.body.count == 80)
         let empty = TurnNotification.content(roleName: "测试", outcome: .failed, error: nil)
         try check(empty.body == "点击查看失败原因")
+    }
+
+    func turnNotificationContentIncludesProjectName() throws {
+        // 通知标题带项目名：每个项目都有“开发”“测试”分支，只写分支名
+        // 分不清是哪个项目跑完了；项目名为空或只有空格时退回只写分支名。
+        let success = TurnNotification.content(roleName: "开发", projectName: "大众三期",
+                                               outcome: .success)
+        try check(success.title == "大众三期 · 开发 已完成一轮")
+        let failed = TurnNotification.content(roleName: "测试", projectName: "埃泰克",
+                                              outcome: .failed, error: "连接超时")
+        try check(failed.title == "埃泰克 · 测试 执行失败")
+        try check(failed.body == "连接超时")
+        let blank = TurnNotification.content(roleName: "开发", projectName: "  ",
+                                             outcome: .success)
+        try check(blank.title == "开发 已完成一轮")
     }
 
     func turnNotificationPreferencePersists() throws {

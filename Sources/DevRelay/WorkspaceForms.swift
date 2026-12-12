@@ -1502,8 +1502,13 @@ struct CardReviewSheet: View {
                     Label("确认发送", systemImage: "arrow.up.right")
                 }
                 .relayAction(prominent: true)
+                // 键盘确认（Linear 收件箱键盘流的思路）：逐张审卡时看完
+                // 一张按 ⌘↩ 就确认并跳下一张，不用鼠标摸到按钮；只在
+                // 预览态有这个按钮，编辑态的 ⌘↩ 不会误发。禁用条件和
+                // 点按钮同一套，接收分支归档或执行中时按了也没反应。
+                .keyboardShortcut(.return, modifiers: .command)
                 .disabled(project.role(card.target)?.archived != false || store.isRunning(card.target))
-                .help("把口令发给当前接收分支")
+                .help("把口令发给当前接收分支（⌘↩）")
                 // 确认后直接看接收分支跑起来：确认完通常就想盯着目标分支
                 // 的执行，不用关掉详情页再去侧边栏找；接收分支正在执行或
                 // 已归档时不给，和“确认发送”是同一套禁用条件。
@@ -2900,10 +2905,30 @@ struct PendingOverviewSheet: View {
     // 按卡片类型筛（Linear 按议题类型过滤的思路）：和交接面板的类型
     // 菜单同一条线，只想先审回传时不用一张一张认；临时口径，不持久化。
     @State private var filterKind: CardKind?
+    // 键盘导航选中的行（Linear 收件箱键盘流的思路）：总览里几十张卡
+    // 时上下键移动、回车打开，不用鼠标一张一张点；和全局搜索同一条线。
+    @State private var selectedIndex = 0
 
     private var groups: [PendingOverview.Group] {
         PendingOverview.groups(projects: store.data.projects, overdueOnly: overdueOnly,
                                query: query, kind: filterKind)
+    }
+
+    /// 键盘导航用的扁平卡列：按屏幕上的顺序排，上下键走的顺序和
+    /// 眼睛看到的一致。
+    private var navigationItems: [PendingOverview.NavigationItem] {
+        PendingOverview.flattened(groups: groups)
+    }
+
+    /// 选中下标越界时夹回最后一行：筛着筛着卡变少了，旧下标别指到空行。
+    private var safeSelectedIndex: Int {
+        navigationItems.isEmpty ? 0 : min(selectedIndex, navigationItems.count - 1)
+    }
+
+    /// 当前选中的行是否就是这张卡：选中行加淡色底，鼠标没过去也知道
+    /// 回车会打开哪一张。
+    private func isSelected(_ card: RelayCard) -> Bool {
+        navigationItems.isEmpty ? false : navigationItems[safeSelectedIndex].card.id == card.id
     }
 
     /// 总览里现在列出来的卡数：不过滤时和 totalPending 一致，筛超期时
@@ -3007,6 +3032,7 @@ struct PendingOverviewSheet: View {
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 36)
                 } else {
+                    ScrollViewReader { proxy in
                     ScrollView {
                         LazyVStack(alignment: .leading, spacing: 16) {
                             ForEach(groups) { group in
@@ -3067,10 +3093,13 @@ struct PendingOverviewSheet: View {
                                                 .padding(.horizontal, 12)
                                                 .padding(.vertical, 9)
                                                 .frame(maxWidth: .infinity, alignment: .leading)
-                                                .background(RelayPalette.paper.opacity(0.75),
+                                                // 键盘选中行加淡色底：上下键移动时知道
+                                                // 回车会打开哪一张，和全局搜索同一条线。
+                                                .background(isSelected(card) ? RelayPalette.accentWash : RelayPalette.paper.opacity(0.75),
                                                             in: RoundedRectangle(cornerRadius: 10))
                                             }
                                             .buttonStyle(.plain)
+                                            .id(card.id)
                                             .accessibilityLabel("打开\(card.title)")
                                             // 右键快捷处理：同交接面板的卡片行，待确认卡在总览
                                             // 里也能直接确认或撤销，不用先跳过去再点开详情。
@@ -3093,9 +3122,45 @@ struct PendingOverviewSheet: View {
                     }
                     }
                     .frame(maxHeight: 380)
+                    // 键盘移动选中行时滚到那一行：卡多、滚出去了才选中，
+                    // 不跟过去就不知道回车会打开哪一张。
+                    .onChange(of: selectedIndex) { _, _ in
+                        guard !navigationItems.isEmpty else { return }
+                        withAnimation { proxy.scrollTo(navigationItems[safeSelectedIndex].id) }
+                    }
+                    HStack(spacing: 12) {
+                        Text("↑↓ 移动 · 回车 打开 · Esc 关闭")
+                            .font(.system(size: 11))
+                            .foregroundStyle(RelayPalette.muted)
+                        Spacer()
+                    }
+                    }
                 }
             }
             .padding(24)
+            // 筛选一变选中下标回到第一行，旧下标别指到不存在的行。
+            .onChange(of: query) { _, _ in selectedIndex = 0 }
+            .onChange(of: filterKind) { _, _ in selectedIndex = 0 }
+            .onChange(of: overdueOnly) { _, _ in selectedIndex = 0 }
+            // 键盘导航（全局搜索同款）：搜索框获焦时上下键在卡之间移动，
+            // 回车打开当前行；没卡时不拦截，免得挡住别的按键。
+            .onKeyPress(phases: .down) { press in
+                guard !navigationItems.isEmpty else { return .ignored }
+                switch press.key {
+                case .downArrow:
+                    selectedIndex = ConversationSearch.nextIndex(current: safeSelectedIndex, count: navigationItems.count)
+                    return .handled
+                case .upArrow:
+                    selectedIndex = ConversationSearch.previousIndex(current: safeSelectedIndex, count: navigationItems.count)
+                    return .handled
+                case .return:
+                    let item = navigationItems[safeSelectedIndex]
+                    store.jumpToCard(item.card.id, in: item.projectID, to: item.card.target)
+                    return .handled
+                default:
+                    return .ignored
+                }
+            }
         } actions: {
             // 导出总览（Linear 收件箱导出 / GitHub 清单贴汇报的思路）：
             // 审卡前把全部待确认清单发给别人或贴进周报，导的就是现在
@@ -3138,9 +3203,30 @@ struct StarredOverviewSheet: View {
     // 按发送者筛（和附件一览按发送者筛同一条线）：自己定的口径和
     // AI 给的结论分开看；临时口径，不持久化。
     @State private var sender: StarredOverview.Sender = .all
+    // 键盘导航选中的行（Slack Saved Items / Raycast 列表键盘流的思
+    // 路）：收藏攒多了上下键移动、回车跳到那条消息，不用鼠标一条
+    // 一条点；和待处理总览、全局搜索同一条线。
+    @State private var selectedIndex = 0
 
     private var groups: [StarredOverview.Group] {
         StarredOverview.groups(projects: store.data.projects, query: query, sender: sender)
+    }
+
+    /// 键盘导航用的扁平收藏列：按屏幕上的顺序排，上下键走的顺序和
+    /// 眼睛看到的一致。
+    private var navigationItems: [StarredOverview.Entry] {
+        StarredOverview.flattened(groups: groups)
+    }
+
+    /// 选中下标越界时夹回最后一行：筛着筛着收藏变少了，旧下标别指到空行。
+    private var safeSelectedIndex: Int {
+        navigationItems.isEmpty ? 0 : min(selectedIndex, navigationItems.count - 1)
+    }
+
+    /// 当前选中的行是否就是这条收藏：选中行加淡色底，鼠标没过去也
+    /// 知道回车会跳到哪一条。
+    private func isSelected(_ entry: StarredOverview.Entry) -> Bool {
+        navigationItems.isEmpty ? false : navigationItems[safeSelectedIndex].message.id == entry.message.id
     }
 
     private var total: Int { StarredOverview.totalStarred(in: store.data.projects) }
@@ -3224,6 +3310,7 @@ struct StarredOverviewSheet: View {
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 36)
                 } else {
+                    ScrollViewReader { proxy in
                     ScrollView {
                         LazyVStack(alignment: .leading, spacing: 16) {
                             ForEach(groups) { group in
@@ -3283,10 +3370,13 @@ struct StarredOverviewSheet: View {
                                                 .padding(.horizontal, 12)
                                                 .padding(.vertical, 9)
                                                 .frame(maxWidth: .infinity, alignment: .leading)
-                                                .background(RelayPalette.paper.opacity(0.75),
+                                                // 键盘选中行加淡色底：上下键移动时知道
+                                                // 回车会跳到哪一条，和待处理总览同一条线。
+                                                .background(isSelected(entry) ? RelayPalette.accentWash : RelayPalette.paper.opacity(0.75),
                                                             in: RoundedRectangle(cornerRadius: 10))
                                             }
                                             .buttonStyle(.plain)
+                                            .id(entry.message.id)
                                             .accessibilityLabel("跳到\(entry.roleName)的收藏消息")
                                             // 右键直接处理（Slack Saved Items 的思路）：
                                             // 过期的收藏在一览里取消，不用跳过去再
@@ -3313,9 +3403,45 @@ struct StarredOverviewSheet: View {
                         }
                     }
                     .frame(maxHeight: 380)
+                    // 键盘移动选中行时滚到那一行：收藏多、滚出去了才选中，
+                    // 不跟过去就不知道回车会跳到哪一条。
+                    .onChange(of: selectedIndex) { _, _ in
+                        guard !navigationItems.isEmpty else { return }
+                        withAnimation { proxy.scrollTo(navigationItems[safeSelectedIndex].message.id) }
+                    }
+                    HStack(spacing: 12) {
+                        Text("↑↓ 移动 · 回车 打开 · Esc 关闭")
+                            .font(.system(size: 11))
+                            .foregroundStyle(RelayPalette.muted)
+                        Spacer()
+                    }
+                    }
                 }
             }
             .padding(24)
+            // 筛选一变选中下标回到第一行，旧下标别指到不存在的行。
+            .onChange(of: query) { _, _ in selectedIndex = 0 }
+            .onChange(of: sender) { _, _ in selectedIndex = 0 }
+            // 键盘导航（待处理总览同款）：搜索框获焦时上下键在收藏之间
+            // 移动，回车跳到当前行；没收藏时不拦截，免得挡住别的按键。
+            .onKeyPress(phases: .down) { press in
+                guard !navigationItems.isEmpty else { return .ignored }
+                switch press.key {
+                case .downArrow:
+                    selectedIndex = ConversationSearch.nextIndex(current: safeSelectedIndex, count: navigationItems.count)
+                    return .handled
+                case .upArrow:
+                    selectedIndex = ConversationSearch.previousIndex(current: safeSelectedIndex, count: navigationItems.count)
+                    return .handled
+                case .return:
+                    let entry = navigationItems[safeSelectedIndex]
+                    store.jumpToMessage(entry.message.id, in: entry.roleID, to: entry.projectID)
+                    dismiss()
+                    return .handled
+                default:
+                    return .ignored
+                }
+            }
         } actions: {
             // 导出收藏（Slack Saved Items 导出 / Notion 把要点带走的思路）：
             // 星标攒的是要点，整份贴进复盘或文档时不用一条一条跳过去抄；
