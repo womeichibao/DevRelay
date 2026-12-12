@@ -139,15 +139,18 @@ enum GlobalSearch {
         /// 未读消息数：跳过去之前就知道这个分支有新消息没看，和 ⌘K 行
         /// 同一条线；待确认用暖橙，未读用灰字，不混在一起。
         let unread: Int
+        /// 有没有没发出去的草稿：切走的分支里还留着半句话，搜到时
+        /// 先标出来，和侧边栏分支行、⌘K 行的草稿标记同一条线。
+        let draft: Bool
 
         var id: UUID { roleID }
 
         /// 显式写出初始化：pending 和 running 是带默认值的 let，合成的
         /// memberwise 初始化不带它们（第二十八轮 QuickSwitchItem 的教训），
-        /// 旧的构造点不传时按 0 / false 算。unread 同款，默认 0。
+        /// 旧的构造点不传时按 0 / false 算。unread、draft 同款。
         init(roleID: UUID, roleName: String, model: String, note: String,
              projectID: UUID, projectName: String, pending: Int = 0, running: Bool = false,
-             unread: Int = 0) {
+             unread: Int = 0, draft: Bool = false) {
             self.roleID = roleID
             self.roleName = roleName
             self.model = model
@@ -157,6 +160,7 @@ enum GlobalSearch {
             self.pending = pending
             self.running = running
             self.unread = unread
+            self.draft = draft
         }
     }
 
@@ -164,7 +168,8 @@ enum GlobalSearch {
     /// 含查询词就算命中，不区分大小写；空查询返回空数组；已归档的分支
     /// 不搜，归档就是不想再被翻出来。和侧边栏分支搜索同一条匹配口径。
     static func searchRoles(in project: RelayProject, query: String,
-                            runningIDs: Set<UUID> = [], options: Options = Options()) -> [RoleHit] {
+                            runningIDs: Set<UUID> = [], draftIDs: Set<UUID> = [],
+                            options: Options = Options()) -> [RoleHit] {
         let needle = query.trimmed
         guard !needle.isEmpty else { return [] }
         return project.roles.filter { !$0.archived }.compactMap { role in
@@ -176,14 +181,19 @@ enum GlobalSearch {
                            note: role.note, projectID: project.id, projectName: project.name,
                            pending: project.pendingCardCount(for: role.id),
                            running: runningIDs.contains(role.id),
-                           unread: role.unreadCount)
+                           unread: role.unreadCount,
+                           draft: draftIDs.contains(role.id))
         }
     }
 
     /// 跨项目搜分支：按项目顺序返回命中，点一下切到那个项目、打开分支。
     static func searchRoles(in projects: [RelayProject], query: String,
-                            runningIDs: Set<UUID> = [], options: Options = Options()) -> [RoleHit] {
-        projects.flatMap { searchRoles(in: $0, query: query, runningIDs: runningIDs, options: options) }
+                            runningIDs: Set<UUID> = [], draftIDs: Set<UUID> = [],
+                            options: Options = Options()) -> [RoleHit] {
+        projects.flatMap {
+            searchRoles(in: $0, query: query, runningIDs: runningIDs,
+                        draftIDs: draftIDs, options: options)
+        }
     }
 
     /// 附件命中：点一下跳到它所在分支的那条消息。文件名是唯一能搜到的

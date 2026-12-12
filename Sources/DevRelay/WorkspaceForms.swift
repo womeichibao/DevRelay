@@ -137,6 +137,16 @@ struct ProjectSettingsSheet: View {
                         .font(.caption)
                         .foregroundStyle(RelayPalette.muted)
                 }
+                // 目录即时校验（VS Code 工作区文件夹丢失先警告的思路）：
+                // 手敲路径敲错一个字、目录被移动或删掉，以前保存时不吭声，
+                // 发送轮次时适配器才报错；输入框下面先写明，不拦保存，
+                // 目录之后建回来也能用。
+                if !directory.trimmed.isEmpty,
+                   !ProjectDirectory.exists((directory.trimmed as NSString).expandingTildeInPath) {
+                    Text("这个目录不存在，保存后发送轮次时会报错。")
+                        .font(.caption)
+                        .foregroundStyle(RelayPalette.warning)
+                }
 
                 FormLabel("项目名称")
                 TextField("留空时使用目录名称", text: $name)
@@ -146,6 +156,16 @@ struct ProjectSettingsSheet: View {
                 TextField("一句话说明这个项目是干嘛的", text: $note)
                     .relayInput()
                     .accessibilityLabel("项目备注")
+                if let project {
+                    // 项目概览：这个项目攒了多少分支、消息和交接卡，
+                    // 几张还等着审，设置里看一眼；新建项目时不显示。
+                    VStack(alignment: .leading, spacing: 7) {
+                        FormLabel("项目概览")
+                        Text(ProjectOverview.summary(for: project))
+                            .font(.system(size: 12))
+                            .foregroundStyle(RelayPalette.muted)
+                    }
+                }
                 if project != nil {
                     // 危险操作（Slack / Linear 的设置页危险区思路）：删项目不可逆，
                     // 集中放在底部，点之前先二次确认。新建项目时不显示。
@@ -349,6 +369,16 @@ struct RoleSettingsSheet: View {
                         Text(project.directory)
                             .font(.system(size: 12, design: .monospaced))
                             .textSelection(.enabled)
+                    }
+
+                    // 对话概览：这个分支攒了多少条消息、多少个附件、几条
+                    // 收藏，设置里看一眼；清空对话或删分支前不用等确认框
+                    // 才知道有多少东西。读的是打开设置那一刻的数。
+                    VStack(alignment: .leading, spacing: 7) {
+                        FormLabel("对话概览")
+                        Text(RoleOverview.summary(for: role))
+                            .font(.system(size: 12))
+                            .foregroundStyle(RelayPalette.muted)
                     }
 
                     // 轮次耗时统计（Linear / GitHub Actions 的运行耗时思路）：本分支
@@ -1755,6 +1785,14 @@ struct AttachmentsSheet: View {
                     NSPasteboard.general.clearContents()
                     NSPasteboard.general.writeObjects([url as NSURL])
                 }
+                // 另存为：已发附件条右键能另存，一览里也同款，图片和
+                // 非图片都给，要把原文件留一份到自己的文件夹不用先
+                // 跳回消息或去 Finder 里翻附件目录。
+                Button("另存为…") {
+                    AttachmentSave.save(entry.attachment, from: url) {
+                        store.errorMessage = $0
+                    }
+                }
                 Button("在 Finder 中显示") {
                     NSWorkspace.shared.activateFileViewerSelecting([url])
                 }
@@ -2105,7 +2143,13 @@ struct GlobalSearchSheet: View {
         let runningIDs = Set(store.data.projects.flatMap { project in
             project.roles.filter { store.isRunning($0.id) }.map(\.id)
         })
-        return GlobalSearch.searchRoles(in: store.data.projects, query: query, runningIDs: runningIDs, options: options)
+        // 有草稿的分支集合：面板打开时读一次，和 ⌘K 面板同一条线；
+        // 搜出来的分支行就能先看到哪句还留着半截。
+        let drafts = ComposerDrafts.load()
+        let draftIDs = Set(drafts.keys.filter { ComposerDrafts.hasDraft(for: $0, in: drafts) })
+        return GlobalSearch.searchRoles(in: store.data.projects, query: query,
+                                        runningIDs: runningIDs, draftIDs: draftIDs,
+                                        options: options)
     }
 
     /// 键盘导航用的扁平结果列：分支、卡片、消息、附件按面板顺序排。
@@ -2400,6 +2444,21 @@ struct GlobalSearchSheet: View {
                                                     .font(.system(size: 11, weight: .medium))
                                                     .foregroundStyle(RelayPalette.muted)
                                             }
+                                            // 草稿标记：切走的分支里还留着半句话，搜到时
+                                            // 先标出来，和侧边栏分支行、⌘K 行同一条线；
+                                            // 没草稿时不占地方。
+                                            if hit.draft {
+                                                HStack(spacing: 4) {
+                                                    Image(systemName: "pencil")
+                                                        .font(.system(size: 9, weight: .semibold))
+                                                        .foregroundStyle(RelayPalette.muted)
+                                                        .accessibilityHidden(true)
+                                                    Text("草稿")
+                                                        .font(.system(size: 11))
+                                                        .foregroundStyle(RelayPalette.muted)
+                                                }
+                                                .accessibilityLabel("该分支有未发送的草稿")
+                                            }
                                         }
                                         if !hit.note.trimmed.isEmpty {
                                             highlightedText(hit.note, query: query)
@@ -2586,6 +2645,13 @@ struct GlobalSearchSheet: View {
                                             NSPasteboard.general.clearContents()
                                             NSPasteboard.general.writeObjects([url as NSURL])
                                         }
+                                        // 另存为：和附件一览同款，搜到的文件直接
+                                        // 存一份到自己的文件夹，不用先跳到消息。
+                                        Button("另存为…") {
+                                            AttachmentSave.save(hit.attachment, from: url) {
+                                                store.errorMessage = $0
+                                            }
+                                        }
                                         Button("在 Finder 中显示") {
                                             NSWorkspace.shared.activateFileViewerSelecting([url])
                                         }
@@ -2736,6 +2802,14 @@ struct PendingOverviewSheet: View {
                                                             source: group.project.role(card.source)?.name ?? "来源分支",
                                                             target: group.project.role(card.target)?.name ?? "接收分支"
                                                         )
+                                                        // 有备注标记：卡片上写了自己的备注（为什么先
+                                                        // 不确认、要等谁）时，总览里先标出来，和
+                                                        // 交接面板、全局搜索卡片行同一条线。
+                                                        if !card.note.trimmed.isEmpty {
+                                                            Text("有备注")
+                                                                .font(.system(size: 11, weight: .medium))
+                                                                .foregroundStyle(RelayPalette.accent)
+                                                        }
                                                         Text(RelayTime.agoString(from: card.created))
                                                             .font(.system(size: 11))
                                                             // 超一天的待确认卡用警告色：和交接面板的卡片行

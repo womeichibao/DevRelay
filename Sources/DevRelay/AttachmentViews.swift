@@ -111,6 +111,17 @@ struct SentAttachmentStrip: View {
     /// 另存为：把附件原文件拷到用户选的位置，默认文件名就是附件名；
     /// 目标已存在时先删掉再拷（保存面板已经问过是否覆盖）。
     private func saveAttachment(_ attachment: RelayAttachment, from url: URL) {
+        AttachmentSave.save(attachment, from: url) { store.errorMessage = $0 }
+    }
+}
+
+/// 附件另存为（Preview / Finder 的思路）：已发附件条、附件一览和
+/// 全局搜索附件结果共用同一份保存逻辑，默认文件名就是附件名，
+/// 目标已存在时先删掉再拷（保存面板已经问过是否覆盖），失败时
+/// 把原因交回调用方报错，不静默吞掉。
+enum AttachmentSave {
+    static func save(_ attachment: RelayAttachment, from url: URL,
+                     onError: (String) -> Void) {
         let panel = NSSavePanel()
         panel.nameFieldStringValue = attachment.name
         panel.canCreateDirectories = true
@@ -121,7 +132,7 @@ struct SentAttachmentStrip: View {
             }
             try FileManager.default.copyItem(at: url, to: destination)
         } catch {
-            store.errorMessage = "另存为失败：\(error.localizedDescription)"
+            onError("另存为失败：\(error.localizedDescription)")
         }
     }
 }

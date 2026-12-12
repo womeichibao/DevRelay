@@ -29,3 +29,17 @@ enum RoleConfigText {
         return "\(safe)-分支配置.txt"
     }
 }
+
+/// 分支对话概览一行（Linear / GitHub 的统计行思路）：分支设置里有
+/// 轮次耗时和最近轮次，但这个分支攒了多少条消息、多少个附件、
+/// 几条收藏，要清空对话或删分支前才在确认框里看得到消息数。
+/// 纯函数，方便测试。
+enum RoleOverview {
+    static func summary(for role: RelayRole) -> String {
+        let attachmentCount = role.messages.reduce(0) { $0 + ($1.attachments?.count ?? 0) }
+        var parts = ["\(role.messages.count) 条消息", "\(attachmentCount) 个附件"]
+        let starred = role.messages.filter(\.starred).count
+        if starred > 0 { parts.append("\(starred) 条收藏") }
+        return parts.joined(separator: " · ")
+    }
+}
