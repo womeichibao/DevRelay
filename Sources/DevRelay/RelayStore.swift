@@ -1328,6 +1328,60 @@ final class RelayStore {
             groups: PendingOverview.groups(projects: [project], overdueOnly: true))
     }
 
+    /// 发给当前分支、已经超期的待确认卡数：「文件」
+    /// 菜单里写出来，复制清单前知道会抄走几张；没选
+    /// 分支时是 0。超期口径和卡片行警告色同一条线。
+    var currentRoleOverdueCount: Int {
+        guard let project, let role else { return 0 }
+        return CardOverdue.overdue(cards: project.cards).count { $0.target == role.id }
+    }
+
+    /// 当前分支的超期待确认清单 Markdown（Linear 逾
+    /// 期清单按接收分支收窄的键盘思路）：只想把发给
+    /// 这一支、被漏超过一天的卡贴进周报时 ⌃⌘K 直
+    /// 接进剪贴板，不用先开待处理总览按接收分支筛
+    /// 完再只看超期复制；和总览同一份
+    /// PendingOverview.markdown，只取当前项目、只留
+    /// 发给当前分支的超期卡。没有超期卡时为 nil，
+    /// 菜单项跟着禁用。⌃⌘N 是当前项目清单，这个键
+    /// 是当前分支。
+    var currentRoleOverdueMarkdown: String? {
+        guard let project, let role, currentRoleOverdueCount > 0 else { return nil }
+        return PendingOverview.markdown(
+            groups: PendingOverview.groups(projects: [project], overdueOnly: true,
+                                           targetID: role.id))
+    }
+
+    /// 全部项目里验收还没勾完的待确认卡总数：「文
+    /// 件」菜单里写出来，复制清单前知道会抄走几
+    /// 张；没写验收、全勾完的不算，和总览只看验收未
+    /// 完成同一条线。
+    var uncheckedAcceptanceTotal: Int {
+        data.projects.reduce(0) { total, project in
+            total + project.cards.count {
+                $0.status == .pending
+                    && AcceptanceChecklist.hasUnchecked(
+                        acceptance: $0.acceptance, checked: Set($0.checkedAcceptance))
+            }
+        }
+    }
+
+    /// 全部验收未完成清单 Markdown（Linear / GitHub
+    /// 任务清单只看未完成项贴汇报的键盘思路）：周报
+    /// 里要写几张卡验收还没勾完时 ⌃⌘V 直接进剪贴
+    /// 板，不用先开待处理总览只看验收未完成再点复
+    /// 制；和总览只看验收未完成复制同一份
+    /// PendingOverview.markdown，全部项目都写。没
+    /// 有验收未完成的卡时为 nil，菜单项跟着禁用。
+    /// ⌘⌥⇧' 是全部待确认清单，这个键只抄验收没勾
+    /// 完的。
+    var allUncheckedAcceptanceMarkdown: String? {
+        guard uncheckedAcceptanceTotal > 0 else { return nil }
+        return PendingOverview.markdown(
+            groups: PendingOverview.groups(projects: data.projects,
+                                           uncheckedAcceptanceOnly: true))
+    }
+
     /// 全部项目的收藏总数：「文件」菜单里写出来，复制
     /// 清单前知道会抄走几条；已归档分支的收藏也算，
     /// 和收藏一览同一口径。
@@ -1614,6 +1668,31 @@ final class RelayStore {
     func reviewNextOverdueCard() -> Bool {
         guard let target = nextOverdueCardTarget else { return false }
         select(projectID: target.projectID, roleID: target.roleID)
+        pendingCardJump = target.cardID
+        return true
+    }
+
+    /// 本项目下一张要审的超期待确认卡（Linear / Todoist
+    /// 逾期任务巡视按项目收窄的思路）：只取当前项目里
+    /// 放最久的一张超期卡，别项目更老的卡不混进来；
+    /// 本项目没有超期卡时为 nil，菜单项禁用。
+    var currentProjectNextOverdueCardTarget: (roleID: UUID, cardID: UUID)? {
+        guard let project else { return nil }
+        let overdue = CardOverdue.overdue(cards: project.cards)
+        guard let oldest = overdue.min(by: { $0.created < $1.created }) else { return nil }
+        return (oldest.target, oldest.id)
+    }
+
+    /// 审本项目下一张超期待确认卡（⌃⌘⇧I）：切到它
+    /// 所在的接收分支，记下要打开的卡，工作台看到
+    /// pendingCardJump 就弹详情；只想先清完手头项目
+    /// 被漏的卡时不用被别项目更老的卡带走。⌃⌘I 是
+    /// 全部项目放最久的一张，多按一个 ⇧ 只审本项
+    /// 目；没有时什么都不做、返回 false。
+    @discardableResult
+    func reviewNextOverdueCardInCurrentProject() -> Bool {
+        guard let project, let target = currentProjectNextOverdueCardTarget else { return false }
+        select(projectID: project.id, roleID: target.roleID)
         pendingCardJump = target.cardID
         return true
     }
