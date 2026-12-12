@@ -671,10 +671,19 @@ final class RelayStore {
 
     /// 收藏 / 取消收藏一条消息：好回复留着以后找，配合对话头的“只看收藏”筛出来。
     func toggleStarred(messageID: UUID, for roleID: UUID) {
-        guard let project, var role = project.role(roleID),
+        guard let project else { return }
+        toggleStarred(messageID: messageID, for: roleID, in: project.id)
+    }
+
+    /// 按消息所在的项目收藏 / 取消收藏：收藏一览汇了全部项目的星标，
+    /// 在一览里取消别的项目的收藏不用先切过去；以前只查当前项目，
+    /// 点了没反应也不报错，和跨项目交接卡是同一类问题。
+    func toggleStarred(messageID: UUID, for roleID: UUID, in projectID: UUID) {
+        guard let owner = data.projects.first(where: { $0.id == projectID }),
+              var role = owner.role(roleID),
               let index = role.messages.firstIndex(where: { $0.id == messageID }) else { return }
         role.messages[index].starred.toggle()
-        _ = update(project.id) { $0.roles.replaceByID(role) }
+        _ = update(owner.id) { $0.roles.replaceByID(role) }
     }
 
     /// 保存一条常用口令模板：标题和正文都要有，空的存不进去；同名标题允许，
@@ -805,6 +814,20 @@ final class RelayStore {
                              attachments: card.attachments, note: card.note)
         guard update(project.id, { $0.cards.append(copy) }) else { return nil }
         return copy.id
+    }
+
+    /// 清理已完成的交接卡（Linear 清理已完成议题的思路）：已回传和
+    /// 已撤销的卡只剩记录价值，攒多了记录列表越来越长；一次清掉，
+    /// 待确认、发送中、等待回传、失败和待核对的都不动——那些还要
+    /// 人处理。返回清掉的张数，没有可清的返回 0、不写盘。
+    @discardableResult
+    func clearFinishedCards(in projectID: UUID) -> Int {
+        guard let project = data.projects.first(where: { $0.id == projectID }) else { return 0 }
+        let finished = project.cards.filter { [.returned, .cancelled].contains($0.status) }
+        guard !finished.isEmpty else { return 0 }
+        let ids = Set(finished.map(\.id))
+        guard update(project.id, { $0.cards.removeAll { ids.contains($0.id) } }) else { return 0 }
+        return finished.count
     }
 
     /// 勾选 / 取消勾选卡片验收清单里的一项：验收条件按行拆成清单，
