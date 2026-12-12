@@ -183,6 +183,11 @@ struct WorkflowTests {
         try tests.toggleHandoffTabShortcut()
         try tests.copyProjectNoteShortcut()
         try tests.copyRoleNoteShortcut()
+        try await tests.starLastPromptShortcut()
+        try await tests.quoteLastPromptShortcut()
+        try await tests.saveLastReplyShortcut()
+        try await tests.editLastPromptShortcut()
+        try await tests.saveLastPromptAsTemplateShortcut()
         try tests.messageDaysJumpTargetsListDays()
         try tests.dayCollapseTogglesExceptToday()
         try tests.dayCollapseCollapseAllExcludesToday()
@@ -418,7 +423,7 @@ struct WorkflowTests {
         try tests.sidebarWidthClampsAndPersists()
         try tests.handoffPaneWidthClampsAndPersists()
         try tests.claudeSessionsCarryLastActive()
-        print("工作流、模型、项目设置、附件与 Markdown 1139 项检查通过。")
+        print("工作流、模型、项目设置、附件与 Markdown 1190 项检查通过。")
     }
 
     func routesApprovedTaskAndResult() async throws {
@@ -4472,6 +4477,133 @@ struct WorkflowTests {
         try check(store.currentRoleNote == nil)
         try check(KeyboardShortcuts.all.contains { $0.id == "copy-role-note" && $0.keys == "⌘⌥A" })
         try check(KeyboardShortcuts.filter(query: "分支备注").contains { $0.id == "copy-role-note" })
+    }
+
+    func starLastPromptShortcut() async throws {
+        // ⌘⌥F 收藏最后一条自己发的口令：还没发过口令时没有
+        // 可收藏的；发过一轮后按一次星标上、再按一次取消，
+        // AI 回复不跟着星标。快捷键已登记，敲“收藏最后一条
+        // 自己发的口令”能查到。
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = RelayStore(dataURL: directory.appending(path: "local.json")) { _, _, _, _, _ in
+            AgentReply(text: "退款规则核对完了。")
+        }
+        store.addProject(name: "示例", directory: directory.path)
+        try check(store.lastOwnPrompt == nil)
+        try check(!store.toggleStarLastPrompt())
+        try check(store.send("核对退款规则"))
+        try await waitForTurns(store)
+        try check(store.toggleStarLastPrompt())
+        try check(store.lastOwnPrompt?.starred == true)
+        try check(store.lastAssistantReply?.starred == false)
+        try check(store.toggleStarLastPrompt())
+        try check(store.lastOwnPrompt?.starred == false)
+        try check(KeyboardShortcuts.all.contains { $0.id == "star-last-prompt" && $0.keys == "⌘⌥F" })
+        try check(KeyboardShortcuts.filter(query: "收藏最后一条自己发的口令").contains { $0.id == "star-last-prompt" })
+    }
+
+    func quoteLastPromptShortcut() async throws {
+        // ⌘⌥Q 引用最后一条自己发的口令：还没发过口令时没有
+        // 可引用的、请求不发；发过一轮后请求发出去，引用块
+        // 按现成口径带上口令原文。快捷键已登记，敲“引用最后
+        // 一条自己发的口令”能查到。
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = RelayStore(dataURL: directory.appending(path: "local.json")) { _, _, _, _, _ in
+            AgentReply(text: "好的。")
+        }
+        store.addProject(name: "示例", directory: directory.path)
+        try check(!store.requestQuoteLastPrompt())
+        try check(store.lastMessageRequest.counter == 0)
+        try check(store.send("核对退款规则"))
+        try await waitForTurns(store)
+        try check(store.requestQuoteLastPrompt())
+        try check(store.lastMessageRequest.counter == 1)
+        try check(store.lastMessageRequest.action == .quoteLastPrompt)
+        let prompt = try require(store.lastOwnPrompt)
+        try check(MessageQuote.quote(prompt.text) == "> 核对退款规则")
+        try check(KeyboardShortcuts.all.contains { $0.id == "quote-last-prompt" && $0.keys == "⌘⌥Q" })
+        try check(KeyboardShortcuts.filter(query: "引用最后一条自己发的口令").contains { $0.id == "quote-last-prompt" })
+    }
+
+    func saveLastReplyShortcut() async throws {
+        // ⌘⌥X 保存最后一条 AI 回复为文件：还没发过口令时
+        // 没有可保存的、请求不发；发过一轮后请求发出去，
+        // 默认文件名取回复第一行。快捷键已登记，敲“保存最后
+        // 一条 AI 回复”能查到。
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = RelayStore(dataURL: directory.appending(path: "local.json")) { _, _, _, _, _ in
+            AgentReply(text: "退款方案\n先核对订单。")
+        }
+        store.addProject(name: "示例", directory: directory.path)
+        try check(!store.requestSaveLastReply())
+        try check(store.lastMessageRequest.counter == 0)
+        try check(store.send("给退款方案"))
+        try await waitForTurns(store)
+        try check(store.requestSaveLastReply())
+        try check(store.lastMessageRequest.counter == 1)
+        try check(store.lastMessageRequest.action == .saveLastReply)
+        let reply = try require(store.lastAssistantReply)
+        try check(MessageCopy.replyFilename(reply: reply.text).hasPrefix("退款方案"))
+        try check(KeyboardShortcuts.all.contains { $0.id == "save-last-reply" && $0.keys == "⌘⌥X" })
+        try check(KeyboardShortcuts.filter(query: "保存最后一条 AI 回复").contains { $0.id == "save-last-reply" })
+    }
+
+    func editLastPromptShortcut() async throws {
+        // ⌘⌥L 编辑最后一条自己发的口令：还没发过口令时不能
+        // 编辑、请求不发；发过纯文本口令后能编辑、请求发
+        // 出去；最后一条带附件时不能编辑，免得改了文字附件
+        // 丢了。快捷键已登记，敲“编辑最后一条自己发的口令”
+        // 能查到。
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = RelayStore(dataURL: directory.appending(path: "local.json")) { _, _, _, _, _ in
+            AgentReply(text: "好的。")
+        }
+        store.addProject(name: "示例", directory: directory.path)
+        try check(!store.canEditLastPrompt)
+        try check(!store.requestEditLastPrompt())
+        try check(store.send("核对退款规责"))
+        try await waitForTurns(store)
+        try check(store.canEditLastPrompt)
+        try check(store.requestEditLastPrompt())
+        try check(store.lastMessageRequest.action == .editLastPrompt)
+        let roleID = try require(store.selectedRoleID)
+        try store.addAttachment(to: roleID) { try AttachmentDraft(name: "日志.txt", data: Data("日志".utf8)) }
+        try check(store.send("看这份日志"))
+        try await waitForTurns(store)
+        try check(!store.canEditLastPrompt)
+        try check(!store.requestEditLastPrompt())
+        try check(KeyboardShortcuts.all.contains { $0.id == "edit-last-prompt" && $0.keys == "⌘⌥L" })
+        try check(KeyboardShortcuts.filter(query: "编辑最后一条自己发的口令").contains { $0.id == "edit-last-prompt" })
+    }
+
+    func saveLastPromptAsTemplateShortcut() async throws {
+        // ⌘⌥K 把最后一条口令存为常用口令：还没发过口令时
+        // 不能存；发过带引用块的口令后能存，存进去的正文
+        // 剥掉引用块、标题用正文首行；存过之后不能再存
+        // 同一句。快捷键已登记，敲“存为常用口令”能查到。
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = RelayStore(dataURL: directory.appending(path: "local.json")) { _, _, _, _, _ in
+            AgentReply(text: "好的。")
+        }
+        store.addProject(name: "示例", directory: directory.path)
+        try check(!store.canSaveLastPromptAsTemplate)
+        try check(!store.saveLastPromptAsTemplate())
+        try check(store.send("> 旧回复\n核对退款规则"))
+        try await waitForTurns(store)
+        try check(store.canSaveLastPromptAsTemplate)
+        try check(store.saveLastPromptAsTemplate())
+        try check(store.data.promptTemplates.count == 1)
+        try check(store.data.promptTemplates.first?.title == "核对退款规则")
+        try check(store.data.promptTemplates.first?.body == "核对退款规则")
+        try check(!store.canSaveLastPromptAsTemplate)
+        try check(!store.saveLastPromptAsTemplate())
+        try check(KeyboardShortcuts.all.contains { $0.id == "save-last-prompt-template" && $0.keys == "⌘⌥K" })
+        try check(KeyboardShortcuts.filter(query: "存为常用口令").contains { $0.id == "save-last-prompt-template" })
     }
 
     func dayCollapseTogglesExceptToday() throws {

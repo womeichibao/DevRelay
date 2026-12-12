@@ -104,6 +104,28 @@ struct ComposerRequest: Equatable, Sendable {
     }
 }
 
+/// 最后一条消息操作（Slack / ChatGPT 最后一条消息动作的键盘
+/// 入口）：引用口令、编辑口令、保存回复这类动作要碰输入框
+/// 或保存面板，状态在对话视图里，菜单快捷键只能经 store
+/// 发请求；几项共用一个请求通道，对话视图只多一个
+/// onChange 分发。counter 每请求一次加一，同一动作连按
+/// 两次也能触发；action 为 nil 表示还没请求过。
+enum LastMessageAction: Equatable, Sendable {
+    case quoteLastPrompt
+    case saveLastReply
+    case editLastPrompt
+}
+
+struct LastMessageRequest: Equatable, Sendable {
+    var counter: Int
+    var action: LastMessageAction?
+
+    init(counter: Int = 0, action: LastMessageAction? = nil) {
+        self.counter = counter
+        self.action = action
+    }
+}
+
 @MainActor @Observable
 final class RelayStore {
     private(set) var data = RelayData()
@@ -231,6 +253,10 @@ final class RelayStore {
     /// 菜单的 ⌘⌥⇧Q 控制，对话视图看到次数变了就把最后一条回复
     /// 按引用块插进输入框，和点回复旁的引用按钮同一条路。
     var quoteLastReplyRequest = 0
+    /// 最后一条消息操作的请求（只记内存）：由应用“对话”菜单的
+    /// ⌘⌥Q 等快捷键控制，对话视图看到请求变了就做对应动作，
+    /// 和点消息旁的按钮同一条路。
+    var lastMessageRequest = LastMessageRequest()
     /// 对话头操作的请求（只记内存）：由应用“对话”菜单的
     /// ⌘⌥⇧F 等快捷键控制，对话视图看到请求变了就切换对应
     /// 状态，和点对话头按钮同一条路。
@@ -2078,10 +2104,101 @@ final class RelayStore {
     /// ⌘⌥⇧C 直接进剪贴板，不用滚上去找那条消息右键复制；
     /// 交接消息不算口令，空口令跳过。还没发过时为 nil，
     /// 「对话」菜单项跟着禁用。
-    var lastOwnPromptText: String? {
+    /// 当前分支最后一条自己发的口令：复制、收藏、引用、编辑、
+    /// 存为常用口令都从这里取，口径一致（交接消息不算、空
+    /// 口令跳过）。
+    var lastOwnPrompt: RelayMessage? {
         role?.messages.last {
             $0.isUser && $0.handoffCardIDs == nil && !$0.text.trimmed.isEmpty
-        }?.text
+        }
+    }
+
+    var lastOwnPromptText: String? {
+        lastOwnPrompt?.text
+    }
+
+    /// 收藏 / 取消收藏最后一条自己发的口令（Slack 星标消息的
+    /// 键盘入口）：刚下的口令想星标留着复盘时 ⌘⌥F 直接切换，
+    /// 不用滚上去找那条消息的星标按钮；还没发过口令时什么
+    /// 都不做。⌘F 是对话内搜索，多按一个 ⌥ 是收藏口令。
+    @discardableResult
+    func toggleStarLastPrompt() -> Bool {
+        guard let roleID = selectedRoleID, let prompt = lastOwnPrompt else { return false }
+        toggleStarred(messageID: prompt.id, for: roleID)
+        return true
+    }
+
+    /// 请求引用最后一条自己发的口令（Slack / ChatGPT 引用
+    /// 消息的键盘入口）：接着自己刚下的口令补一句时 ⌘⌥Q
+    /// 把引用块插进输入框，不用滚上去点那条消息的引用
+    /// 按钮；还没发过口令时什么都不做、返回 false。
+    /// ⌘⌥⇧Q 是引用最后一条 AI 回复，少按一个 ⇧ 是口令。
+    @discardableResult
+    func requestQuoteLastPrompt() -> Bool {
+        guard lastOwnPrompt != nil else { return false }
+        lastMessageRequest = LastMessageRequest(
+            counter: lastMessageRequest.counter + 1, action: .quoteLastPrompt)
+        return true
+    }
+
+    /// 请求保存最后一条 AI 回复为文件（ChatGPT / Notion 把
+    /// 回复带走的键盘入口）：整段方案想留一份到项目文档里
+    /// 时 ⌘⌥X 直接弹保存面板，不用滚到那条回复上右键；
+    /// 还没有回复时什么都不做、返回 false。⌘⇧X 是导出
+    /// 当前对话，多按一个 ⌥ 是只存最后一条回复。
+    @discardableResult
+    func requestSaveLastReply() -> Bool {
+        guard lastAssistantReply != nil else { return false }
+        lastMessageRequest = LastMessageRequest(
+            counter: lastMessageRequest.counter + 1, action: .saveLastReply)
+        return true
+    }
+
+    /// 最后一条自己发的口令能不能填回输入框编辑：带附件的
+    /// 口令改了文字附件就丢了，和右键“编辑后重新发送”同一
+    /// 口径，只对纯文本口令开；没发过口令时不能编辑。
+    var canEditLastPrompt: Bool {
+        lastOwnPrompt.map { ($0.attachments ?? []).isEmpty } ?? false
+    }
+
+    /// 请求编辑最后一条自己发的口令（Slack / ChatGPT 改
+    /// 口令的键盘入口）：口令里有个错别字或想换个说法时
+    /// ⌘⌥L 把原文填回输入框改几个字就能发，不用滚上去
+    /// 右键；带附件或没发过口令时什么都不做、返回 false。
+    /// 填回会覆盖输入框现有草稿，和右键编辑同一口径。
+    @discardableResult
+    func requestEditLastPrompt() -> Bool {
+        guard canEditLastPrompt else { return false }
+        lastMessageRequest = LastMessageRequest(
+            counter: lastMessageRequest.counter + 1, action: .editLastPrompt)
+        return true
+    }
+
+    /// 最后一条自己发的口令能不能存为常用口令：开头的引用
+    /// 块先剥掉，只剩引用块时不给存；已经存过的同一句也
+    /// 不给存，和右键“存为常用口令”同一口径。
+    var canSaveLastPromptAsTemplate: Bool {
+        guard let project, let role, let prompt = lastOwnPrompt else { return false }
+        let body = PromptTemplates.bodyForSaving(
+            from: ConversationExport.displayText(for: prompt, from: role, in: project))
+        return !body.isEmpty
+            && !PromptTemplates.alreadySaved(body: body, in: data.promptTemplates)
+    }
+
+    /// 把最后一条自己发的口令存为常用口令（Raycast Snippets
+    /// 从现成文本存的键盘入口）：这句口令以后还要反复发时
+    /// ⌘⌥K 直接存成模板，标题先用正文首行，不用滚上去
+    /// 右键；存不了时什么都不做、返回 false。没有已保存
+    /// 反馈，和右键存为常用口令同一口径。
+    @discardableResult
+    func saveLastPromptAsTemplate() -> Bool {
+        guard let project, let role, let prompt = lastOwnPrompt,
+              canSaveLastPromptAsTemplate else { return false }
+        let body = PromptTemplates.bodyForSaving(
+            from: ConversationExport.displayText(for: prompt, from: role, in: project))
+        saveTemplate(PromptTemplate(
+            title: PromptTemplates.suggestedTitle(from: body), body: body))
+        return true
     }
 
     func isRunning(_ roleID: UUID) -> Bool { runningRoles.contains(roleID) }

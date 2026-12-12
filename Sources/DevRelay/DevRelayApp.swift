@@ -402,6 +402,15 @@ struct DevRelayApp: App {
                        : "收藏最后一条 AI 回复") { store.toggleStarLastReply() }
                     .keyboardShortcut("s", modifiers: [.command, .option, .shift])
                     .disabled(store.lastAssistantReply == nil)
+                // 收藏最后一条自己发的口令（Slack 星标消息的键盘
+                // 入口）：刚下的口令想星标留着复盘时 ⌘⌥F 直接
+                // 切换，不用滚上去找那条消息的星标按钮；已经
+                // 收藏时菜单写取消收藏，还没发过口令时禁用。
+                Button(store.lastOwnPrompt?.starred == true
+                       ? "取消收藏最后一条自己发的口令"
+                       : "收藏最后一条自己发的口令") { store.toggleStarLastPrompt() }
+                    .keyboardShortcut("f", modifiers: [.command, .option])
+                    .disabled(store.lastOwnPrompt == nil)
                 // 引用最后一条 AI 回复（Slack / ChatGPT 引用回复的
                 // 键盘入口）：接着上一条回复往下问时 ⌘⌥⇧Q 把引用
                 // 块插进输入框，不用滚到那条回复上点引用按钮；
@@ -409,12 +418,41 @@ struct DevRelayApp: App {
                 Button("引用最后一条 AI 回复") { store.quoteLastReplyRequest += 1 }
                     .keyboardShortcut("q", modifiers: [.command, .option, .shift])
                     .disabled(store.lastAssistantReply == nil)
+                // 引用最后一条自己发的口令（Slack / ChatGPT 引用
+                // 消息的键盘入口）：接着自己刚下的口令补一句时
+                // ⌘⌥Q 把引用块插进输入框，不用滚上去点那条
+                // 消息的引用按钮；还没发过口令时禁用。
+                Button("引用最后一条自己发的口令") { store.requestQuoteLastPrompt() }
+                    .keyboardShortcut("q", modifiers: [.command, .option])
+                    .disabled(store.lastOwnPrompt == nil)
+                // 编辑最后一条自己发的口令（Slack / ChatGPT 改
+                // 口令的键盘入口）：口令里有个错别字或想换个
+                // 说法时 ⌘⌥L 把原文填回输入框改几个字就能
+                // 发，不用滚上去右键；带附件或没发过口令时
+                // 禁用。填回会覆盖现有草稿。
+                Button("编辑最后一条自己发的口令") { store.requestEditLastPrompt() }
+                    .keyboardShortcut("l", modifiers: [.command, .option])
+                    .disabled(!store.canEditLastPrompt)
+                // 存最后一条口令为常用口令（Raycast Snippets 从
+                // 现成文本存的键盘入口）：这句口令以后还要反复
+                // 发时 ⌘⌥K 直接存成模板，不用滚上去右键；
+                // 已经存过或只剩引用块时禁用。
+                Button("把最后一条口令存为常用口令") { store.saveLastPromptAsTemplate() }
+                    .keyboardShortcut("k", modifiers: [.command, .option])
+                    .disabled(!store.canSaveLastPromptAsTemplate)
                 // 导出当前对话为 Markdown（ChatGPT / Slack 导出对话
                 // 的键盘入口）：整份对话存文件归档不用摸到对话头的
                 // 导出菜单；没选分支时禁用。
                 Button("导出对话为 Markdown…") { store.exportConversationRequest += 1 }
                     .keyboardShortcut("x", modifiers: [.command, .shift])
                     .disabled(store.selectedRoleID == nil)
+                // 保存最后一条 AI 回复为文件（ChatGPT / Notion 把
+                // 回复带走的键盘入口）：整段方案想留一份到项目
+                // 文档里时 ⌘⌥X 直接弹保存面板，不用滚到那条
+                // 回复上右键；还没有回复时禁用。
+                Button("保存最后一条 AI 回复为文件…") { store.requestSaveLastReply() }
+                    .keyboardShortcut("x", modifiers: [.command, .option])
+                    .disabled(store.lastAssistantReply == nil)
                 // 只看收藏（Slack 星标筛选的键盘入口）：长对话里
                 // 只想看星标过的要点时 ⌘⌥⇧F 直接切换，不用摸到
                 // 对话头的星标按钮；⌘⇧F 是全局搜索，多按一个

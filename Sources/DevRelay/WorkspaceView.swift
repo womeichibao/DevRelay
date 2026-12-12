@@ -1901,6 +1901,12 @@ private struct ConversationView: View {
                     .onChange(of: store.composerRequest) { _, request in
                         handleComposerAction(request.action)
                     }
+                    // 最后一条消息操作快捷键（⌘⌥Q 引用口令等）：
+                    // 菜单经 store 发请求，这里分发到消息旁按钮
+                    // 同一套动作；几项共用一个 onChange。
+                    .onChange(of: store.lastMessageRequest) { _, request in
+                        handleLastMessageAction(request.action)
+                    }
                     .onChange(of: outer.size.height) { _, height in viewportHeight = height }
                     .onPreferenceChange(ScrollEndKey.self) { maxY in
                         isNearBottom = ConversationScroll.isNearBottom(
@@ -1972,6 +1978,35 @@ private struct ConversationView: View {
             if !sendingAttachments { store.clearAttachments(for: role.id) }
         case .refreshSession:
             if !refreshing, !store.isRunning(role.id) { historyReload += 1 }
+        case nil:
+            break
+        }
+    }
+
+    /// 最后一条消息操作快捷键的分发：和点消息旁的按钮同一套
+    /// 动作，只是入口换成菜单快捷键；action 为 nil 时什么
+    /// 都不做。引用口令插的是显示口径正文，和点那条消息的
+    /// 引用按钮同一口径，原文 id 也跟着记。
+    private func handleLastMessageAction(_ action: LastMessageAction?) {
+        switch action {
+        case .quoteLastPrompt:
+            if let prompt = store.lastOwnPrompt {
+                insertQuote(messageText(prompt), messageID: prompt.id)
+            }
+        case .saveLastReply:
+            if let reply = store.lastAssistantReply {
+                saveLastReplyFile(messageText(reply))
+            }
+        case .editLastPrompt:
+            // 填回显示口径正文、光标停末尾、焦点交回输入框，
+            // 和右键“编辑后重新发送”同一条路；覆盖现有草稿。
+            if let promptMessage = store.lastOwnPrompt,
+               (promptMessage.attachments ?? []).isEmpty {
+                let text = messageText(promptMessage)
+                prompt = text
+                cursor = NSRange(location: text.utf16.count, length: 0)
+                focusRequest += 1
+            }
         case nil:
             break
         }
@@ -3393,6 +3428,17 @@ private struct ConversationView: View {
     private func savePrompt(_ text: String) {
         let panel = NSSavePanel()
         panel.nameFieldStringValue = MessageCopy.promptFilename(prompt: text)
+        panel.canCreateDirectories = true
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        try? text.write(to: url, atomically: true, encoding: .utf8)
+    }
+
+    /// 保存最后一条 AI 回复为文件：默认文件名取回复第一行，
+    /// 存的是显示口径正文，和右键“保存回复为文件”同一份；
+    /// 写盘失败静默忽略，和保存口令同一口径。
+    private func saveLastReplyFile(_ text: String) {
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = MessageCopy.replyFilename(reply: text)
         panel.canCreateDirectories = true
         guard panel.runModal() == .OK, let url = panel.url else { return }
         try? text.write(to: url, atomically: true, encoding: .utf8)
