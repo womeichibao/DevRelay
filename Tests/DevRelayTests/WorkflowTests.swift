@@ -273,6 +273,11 @@ struct WorkflowTests {
         try tests.exportRoleOverduePendingShortcut()
         try tests.copyAllUncheckedAcceptanceShortcut()
         try tests.exportAllUncheckedAcceptanceShortcut()
+        try tests.copyProjectUncheckedAcceptanceShortcut()
+        try tests.exportProjectUncheckedAcceptanceShortcut()
+        try tests.copyRoleUncheckedAcceptanceShortcut()
+        try tests.exportRoleUncheckedAcceptanceShortcut()
+        try tests.reviewNextUncheckedAcceptanceCardShortcut()
         try tests.copyDiagnosticsShortcut()
         try tests.exportDiagnosticsShortcut()
         try tests.copyRolePromptShortcut()
@@ -518,7 +523,7 @@ struct WorkflowTests {
         try tests.sidebarWidthClampsAndPersists()
         try tests.handoffPaneWidthClampsAndPersists()
         try tests.claudeSessionsCarryLastActive()
-        print("工作流、模型、项目设置、附件与 Markdown 2203 项检查通过。")
+        print("工作流、模型、项目设置、附件与 Markdown 2248 项检查通过。")
     }
 
     func routesApprovedTaskAndResult() async throws {
@@ -7275,6 +7280,234 @@ struct WorkflowTests {
             .hasPrefix("验收未完成清单-"))
         try check(KeyboardShortcuts.all.contains { $0.id == "export-all-unchecked-acceptance" && $0.keys == "⌃⌘⇧V" })
         try check(KeyboardShortcuts.filter(query: "导出全部验收未完成").contains { $0.id == "export-all-unchecked-acceptance" })
+    }
+
+    func copyProjectUncheckedAcceptanceShortcut() throws {
+        // ⌃⌘G 复制当前项目验收未完成清单：没建项目、
+        // 或本项目只有没写验收和全勾完的卡时没有可
+        // 复制的、菜单项禁用；甲乙各有一张验收没勾
+        // 完的、甲还有一张全勾完和一张没写验收的
+        // 时，站在甲只抄甲没勾完的那张，乙的和其余
+        // 不混进来。快捷键已登记，敲“当前项目验收
+        // 未完成”能查到。
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let other = directory.appending(path: "other")
+        try FileManager.default.createDirectory(at: other, withIntermediateDirectories: true)
+        let store = RelayStore(dataURL: directory.appending(path: "local.json")) { _, _, _, _, _ in
+            AgentReply(text: "好的。")
+        }
+        try check(store.currentProjectUncheckedAcceptanceCount == 0)
+        try check(store.currentProjectUncheckedAcceptanceMarkdown == nil)
+        store.addProject(name: "甲", directory: directory.path)
+        let projectA = try require(store.project)
+        let businessA = try require(projectA.business)
+        let developerA = try require(projectA.roles.first { $0.kind == .developer })
+        store.saveCard(RelayCard(source: businessA.id, target: developerA.id,
+                                 title: "甲没写验收的", brief: "先派了再说"))
+        store.saveCard(RelayCard(source: businessA.id, target: developerA.id,
+                                 title: "甲全勾完的", brief: "验收都过了",
+                                 acceptance: "登录成功跳首页\n密码错有提示",
+                                 checkedAcceptance: [0, 1]))
+        try check(store.currentProjectUncheckedAcceptanceMarkdown == nil)
+        store.saveCard(RelayCard(source: businessA.id, target: developerA.id,
+                                 title: "甲没勾完的", brief: "还差一项",
+                                 acceptance: "登录成功跳首页\n密码错有提示",
+                                 checkedAcceptance: [0]))
+        store.addProject(name: "乙", directory: other.path)
+        let projectB = try require(store.project)
+        let businessB = try require(projectB.business)
+        let developerB = try require(projectB.roles.first { $0.kind == .developer })
+        store.saveCard(RelayCard(source: businessB.id, target: developerB.id,
+                                 title: "乙没勾完的", brief: "一项都没勾",
+                                 acceptance: "列表能翻页"))
+        store.selectProject(projectA.id)
+        try check(store.currentProjectUncheckedAcceptanceCount == 1)
+        let markdown = try require(store.currentProjectUncheckedAcceptanceMarkdown)
+        try check(markdown.contains("甲没勾完的"))
+        try check(!markdown.contains("乙没勾完的"))
+        try check(!markdown.contains("甲全勾完的"))
+        try check(!markdown.contains("甲没写验收的"))
+        try check(KeyboardShortcuts.all.contains { $0.id == "copy-project-unchecked-acceptance" && $0.keys == "⌃⌘G" })
+        try check(KeyboardShortcuts.filter(query: "当前项目验收未完成").contains { $0.id == "copy-project-unchecked-acceptance" })
+    }
+
+    func exportProjectUncheckedAcceptanceShortcut() throws {
+        // ⌃⌘⇧G 导出当前项目验收未完成清单：导出的
+        // 就是 ⌃⌘G 复制的同一份清单、只含当前项目
+        // 一段，默认文件名带日期；本项目只有全勾完
+        // 的卡时没有可导出的、菜单项禁用，别项目的
+        // 没勾完不算进来。快捷键已登记，敲“导出当
+        // 前项目验收未完成”能查到。
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let other = directory.appending(path: "other")
+        try FileManager.default.createDirectory(at: other, withIntermediateDirectories: true)
+        let store = RelayStore(dataURL: directory.appending(path: "local.json")) { _, _, _, _, _ in
+            AgentReply(text: "好的。")
+        }
+        store.addProject(name: "甲", directory: directory.path)
+        let projectA = try require(store.project)
+        let businessA = try require(projectA.business)
+        let developerA = try require(projectA.roles.first { $0.kind == .developer })
+        store.saveCard(RelayCard(source: businessA.id, target: developerA.id,
+                                 title: "甲全勾完的", brief: "验收都过了",
+                                 acceptance: "登录成功跳首页",
+                                 checkedAcceptance: [0]))
+        store.addProject(name: "乙", directory: other.path)
+        let projectB = try require(store.project)
+        let businessB = try require(projectB.business)
+        let developerB = try require(projectB.roles.first { $0.kind == .developer })
+        store.saveCard(RelayCard(source: businessB.id, target: developerB.id,
+                                 title: "乙没勾完的", brief: "一项都没勾",
+                                 acceptance: "列表能翻页"))
+        store.selectProject(projectA.id)
+        try check(store.currentProjectUncheckedAcceptanceMarkdown == nil)
+        store.saveCard(RelayCard(source: businessA.id, target: developerA.id,
+                                 title: "甲没勾完的", brief: "一项都没勾",
+                                 acceptance: "导出带日期"))
+        try check(store.currentProjectUncheckedAcceptanceCount == 1)
+        let markdown = try require(store.currentProjectUncheckedAcceptanceMarkdown)
+        try check(markdown.contains("甲没勾完的"))
+        try check(!markdown.contains("乙没勾完的"))
+        try check(ConversationExport.filename(base: "验收未完成清单", fileExtension: "md").hasPrefix("验收未完成清单-"))
+        try check(KeyboardShortcuts.all.contains { $0.id == "export-project-unchecked-acceptance" && $0.keys == "⌃⌘⇧G" })
+        try check(KeyboardShortcuts.filter(query: "导出当前项目验收未完成").contains { $0.id == "export-project-unchecked-acceptance" })
+    }
+
+    func copyRoleUncheckedAcceptanceShortcut() throws {
+        // ⌃⌘X 复制当前分支验收未完成清单：没建项
+        // 目、或派给这一支的只有全勾完的卡时没有可
+        // 复制的、菜单项禁用；开发和测试各有一张验
+        // 收没勾完的、开发还有一张全勾完的时，站在
+        // 开发只抄派给开发没勾完的那张，测试的和全
+        // 勾完的不混进来。快捷键已登记，敲“当前分
+        // 支验收未完成”能查到。
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = RelayStore(dataURL: directory.appending(path: "local.json")) { _, _, _, _, _ in
+            AgentReply(text: "好的。")
+        }
+        try check(store.currentRoleUncheckedAcceptanceCount == 0)
+        try check(store.currentRoleUncheckedAcceptanceMarkdown == nil)
+        store.addProject(name: "甲", directory: directory.path)
+        let project = try require(store.project)
+        let business = try require(project.business)
+        let developer = try require(project.roles.first { $0.kind == .developer })
+        let tester = try require(project.roles.first { $0.kind == .tester })
+        store.saveCard(RelayCard(source: business.id, target: developer.id,
+                                 title: "开发全勾完的", brief: "验收都过了",
+                                 acceptance: "登录成功跳首页",
+                                 checkedAcceptance: [0]))
+        store.selectRole(developer.id)
+        try check(store.currentRoleUncheckedAcceptanceMarkdown == nil)
+        store.saveCard(RelayCard(source: business.id, target: developer.id,
+                                 title: "开发没勾完的", brief: "还差一项",
+                                 acceptance: "登录成功跳首页\n密码错有提示",
+                                 checkedAcceptance: [0]))
+        store.saveCard(RelayCard(source: business.id, target: tester.id,
+                                 title: "测试没勾完的", brief: "一项都没勾",
+                                 acceptance: "回归跑一遍"))
+        try check(store.currentRoleUncheckedAcceptanceCount == 1)
+        let markdown = try require(store.currentRoleUncheckedAcceptanceMarkdown)
+        try check(markdown.contains("开发没勾完的"))
+        try check(!markdown.contains("测试没勾完的"))
+        try check(!markdown.contains("开发全勾完的"))
+        try check(KeyboardShortcuts.all.contains { $0.id == "copy-role-unchecked-acceptance" && $0.keys == "⌃⌘X" })
+        try check(KeyboardShortcuts.filter(query: "当前分支验收未完成").contains { $0.id == "copy-role-unchecked-acceptance" })
+    }
+
+    func exportRoleUncheckedAcceptanceShortcut() throws {
+        // ⌃⌘⇧X 导出当前分支验收未完成清单：导出的
+        // 就是 ⌃⌘X 复制的同一份清单、只留派给这一
+        // 支且验收没勾完的卡，默认文件名带日期；这
+        // 一支只有全勾完的卡时没有可导出的、菜单项
+        // 禁用，派给别的分支的没勾完不算进来。快捷
+        // 键已登记，敲“导出当前分支验收未完成”能
+        // 查到。
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = RelayStore(dataURL: directory.appending(path: "local.json")) { _, _, _, _, _ in
+            AgentReply(text: "好的。")
+        }
+        store.addProject(name: "甲", directory: directory.path)
+        let project = try require(store.project)
+        let business = try require(project.business)
+        let developer = try require(project.roles.first { $0.kind == .developer })
+        let tester = try require(project.roles.first { $0.kind == .tester })
+        store.saveCard(RelayCard(source: business.id, target: developer.id,
+                                 title: "开发全勾完的", brief: "验收都过了",
+                                 acceptance: "登录成功跳首页",
+                                 checkedAcceptance: [0]))
+        store.saveCard(RelayCard(source: business.id, target: tester.id,
+                                 title: "测试没勾完的", brief: "一项都没勾",
+                                 acceptance: "回归跑一遍"))
+        store.selectRole(developer.id)
+        try check(store.currentRoleUncheckedAcceptanceMarkdown == nil)
+        store.saveCard(RelayCard(source: business.id, target: developer.id,
+                                 title: "开发没勾完的", brief: "一项都没勾",
+                                 acceptance: "导出带日期"))
+        try check(store.currentRoleUncheckedAcceptanceCount == 1)
+        let markdown = try require(store.currentRoleUncheckedAcceptanceMarkdown)
+        try check(markdown.contains("开发没勾完的"))
+        try check(!markdown.contains("测试没勾完的"))
+        try check(ConversationExport.filename(base: "验收未完成清单", fileExtension: "md").hasPrefix("验收未完成清单-"))
+        try check(KeyboardShortcuts.all.contains { $0.id == "export-role-unchecked-acceptance" && $0.keys == "⌃⌘⇧X" })
+        try check(KeyboardShortcuts.filter(query: "导出当前分支验收未完成").contains { $0.id == "export-role-unchecked-acceptance" })
+    }
+
+    func reviewNextUncheckedAcceptanceCardShortcut() throws {
+        // ⌃⌘Z 审下一张验收未完成卡：没有卡、或只有
+        // 没写验收和全勾完的卡时没有落点、菜单项禁
+        // 用；甲有一张放了三天验收没勾完的、乙有一张
+        // 放了两天的时，先审甲放最久的那张并切到甲的
+        // 开发，没写验收和全勾完的不混进来。快捷键已
+        // 登记，敲“验收未完成卡”能查到。
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let other = directory.appending(path: "other")
+        try FileManager.default.createDirectory(at: other, withIntermediateDirectories: true)
+        let store = RelayStore(dataURL: directory.appending(path: "local.json")) { _, _, _, _, _ in
+            AgentReply(text: "好的。")
+        }
+        try check(store.uncheckedAcceptanceTotal == 0)
+        try check(store.nextUncheckedAcceptanceCardTarget == nil)
+        try check(!store.reviewNextUncheckedAcceptanceCard())
+        store.addProject(name: "甲", directory: directory.path)
+        let projectA = try require(store.project)
+        let businessA = try require(projectA.business)
+        let developerA = try require(projectA.roles.first { $0.kind == .developer })
+        store.saveCard(RelayCard(source: businessA.id, target: developerA.id,
+                                 title: "甲没写验收的", brief: "先派了再说",
+                                 created: Date().addingTimeInterval(-4 * 86400)))
+        store.saveCard(RelayCard(source: businessA.id, target: developerA.id,
+                                 title: "甲全勾完的", brief: "验收都过了",
+                                 acceptance: "登录成功跳首页",
+                                 created: Date().addingTimeInterval(-4 * 86400),
+                                 checkedAcceptance: [0]))
+        try check(store.uncheckedAcceptanceTotal == 0)
+        try check(store.nextUncheckedAcceptanceCardTarget == nil)
+        let oldest = RelayCard(source: businessA.id, target: developerA.id,
+                               title: "甲放了三天的", brief: "验收还没勾完",
+                               acceptance: "登录成功跳首页\n密码错有提示",
+                               created: Date().addingTimeInterval(-3 * 86400),
+                               checkedAcceptance: [0])
+        store.saveCard(oldest)
+        store.addProject(name: "乙", directory: other.path)
+        let projectB = try require(store.project)
+        let businessB = try require(projectB.business)
+        let developerB = try require(projectB.roles.first { $0.kind == .developer })
+        store.saveCard(RelayCard(source: businessB.id, target: developerB.id,
+                                 title: "乙放了两天的", brief: "验收也没勾完",
+                                 acceptance: "列表能翻页",
+                                 created: Date().addingTimeInterval(-2 * 86400)))
+        try check(store.uncheckedAcceptanceTotal == 2)
+        try check(store.reviewNextUncheckedAcceptanceCard())
+        try check(store.selectedProjectID == projectA.id)
+        try check(store.selectedRoleID == developerA.id)
+        try check(store.pendingCardJump == oldest.id)
+        try check(KeyboardShortcuts.all.contains { $0.id == "review-next-unchecked-acceptance-card" && $0.keys == "⌃⌘Z" })
+        try check(KeyboardShortcuts.filter(query: "验收未完成卡").contains { $0.id == "review-next-unchecked-acceptance-card" })
     }
 
     func exportProjectAttachmentsShortcut() async throws {

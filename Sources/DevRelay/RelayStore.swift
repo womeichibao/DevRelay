@@ -1382,6 +1382,66 @@ final class RelayStore {
                                            uncheckedAcceptanceOnly: true))
     }
 
+    /// 当前项目里验收还没勾完的待确认卡数：「文件」
+    /// 菜单里写出来，复制清单前知道会抄走几张；没
+    /// 选项目时是 0。没写验收、全勾完的不算，和总
+    /// 览只看验收未完成同一条线。
+    var currentProjectUncheckedAcceptanceCount: Int {
+        guard let project else { return 0 }
+        return project.cards.count {
+            $0.status == .pending
+                && AcceptanceChecklist.hasUnchecked(
+                    acceptance: $0.acceptance, checked: Set($0.checkedAcceptance))
+        }
+    }
+
+    /// 当前项目的验收未完成清单 Markdown（Linear /
+    /// GitHub 任务清单未完成项按项目收窄的键盘思
+    /// 路）：只想把手头项目验收还没勾完的卡贴进周
+    /// 报时 ⌃⌘G 直接进剪贴板，不用先开待处理总览
+    /// 按项目筛完再只看验收未完成复制；和总览同一
+    /// 份 PendingOverview.markdown，只取当前项目
+    /// 一段、只留验收没勾完的。没有这样的卡时为
+    /// nil，菜单项跟着禁用。⌃⌘V 是全部项目清单，
+    /// 这个键是当前项目。
+    var currentProjectUncheckedAcceptanceMarkdown: String? {
+        guard let project, currentProjectUncheckedAcceptanceCount > 0 else { return nil }
+        return PendingOverview.markdown(
+            groups: PendingOverview.groups(projects: [project],
+                                           uncheckedAcceptanceOnly: true))
+    }
+
+    /// 派给当前分支、验收还没勾完的待确认卡数：
+    /// 「文件」菜单里写出来，复制清单前知道会抄走
+    /// 几张；没选分支时是 0。没写验收、全勾完的
+    /// 不算，和总览只看验收未完成同一条线。
+    var currentRoleUncheckedAcceptanceCount: Int {
+        guard let project, let role else { return 0 }
+        return project.cards.count {
+            $0.status == .pending && $0.target == role.id
+                && AcceptanceChecklist.hasUnchecked(
+                    acceptance: $0.acceptance, checked: Set($0.checkedAcceptance))
+        }
+    }
+
+    /// 当前分支的验收未完成清单 Markdown（Linear /
+    /// GitHub 任务清单未完成项按接收方收窄的键盘
+    /// 思路）：只想把派给这一支、验收还没勾完的卡
+    /// 贴进交接说明时 ⌃⌘X 直接进剪贴板，不用先开
+    /// 待处理总览按接收分支筛完再只看验收未完成
+    /// 复制；和总览同一份 PendingOverview
+    /// .markdown，只留派给这一支且验收没勾完的。
+    /// 没有这样的卡时为 nil，菜单项跟着禁用。⌃⌘G
+    /// 是当前项目清单，这个键是当前分支。
+    var currentRoleUncheckedAcceptanceMarkdown: String? {
+        guard let project, let role,
+              currentRoleUncheckedAcceptanceCount > 0 else { return nil }
+        return PendingOverview.markdown(
+            groups: PendingOverview.groups(projects: [project],
+                                           targetID: role.id,
+                                           uncheckedAcceptanceOnly: true))
+    }
+
     /// 全部项目的收藏总数：「文件」菜单里写出来，复制
     /// 清单前知道会抄走几条；已归档分支的收藏也算，
     /// 和收藏一览同一口径。
@@ -1693,6 +1753,43 @@ final class RelayStore {
     func reviewNextOverdueCardInCurrentProject() -> Bool {
         guard let project, let target = currentProjectNextOverdueCardTarget else { return false }
         select(projectID: project.id, roleID: target.roleID)
+        pendingCardJump = target.cardID
+        return true
+    }
+
+    /// 下一张要审的验收未完成卡（Linear / GitHub 任
+    /// 务清单未完成项巡视的思路）：全部项目里验收还
+    /// 没勾完的待确认卡放最久的一张先审，没写验
+    /// 收、全勾完的不混进来；没有时为 nil，菜单项
+    /// 禁用。口径和总览只看验收未完成同一条线。
+    var nextUncheckedAcceptanceCardTarget: (projectID: UUID, roleID: UUID, cardID: UUID)? {
+        var best: (projectID: UUID, roleID: UUID, cardID: UUID, created: Date)?
+        for project in data.projects {
+            for card in project.cards
+            where card.status == .pending
+                && AcceptanceChecklist.hasUnchecked(
+                    acceptance: card.acceptance, checked: Set(card.checkedAcceptance)) {
+                if best == nil || card.created < best!.created {
+                    best = (project.id, card.target, card.id, card.created)
+                }
+            }
+        }
+        guard let best else { return nil }
+        return (best.projectID, best.roleID, best.cardID)
+    }
+
+    /// 审下一张验收未完成卡（⌃⌘Z）：切到它所在的项
+    /// 目和接收分支，记下要打开的卡，工作台看到
+    /// pendingCardJump 就弹详情；审完关掉再按一
+    /// 次，接着审下一张放最久的验收没勾完的卡，不
+    /// 用先开总览只看验收未完成再点。⌘⇧P 是全部待
+    /// 确认最老的一张，⌃⌘I 只审超期的，这个键只审
+    /// 验收没勾完的；没有时什么都不做、返回
+    /// false。
+    @discardableResult
+    func reviewNextUncheckedAcceptanceCard() -> Bool {
+        guard let target = nextUncheckedAcceptanceCardTarget else { return false }
+        select(projectID: target.projectID, roleID: target.roleID)
         pendingCardJump = target.cardID
         return true
     }

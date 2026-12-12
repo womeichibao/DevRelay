@@ -212,6 +212,11 @@ enum KeyboardShortcuts {
         KeyboardShortcutItem(id: "export-role-overdue-pending", keys: "⌃⌘⇧K", action: "导出当前分支超期待确认清单为 Markdown 文件"),
         KeyboardShortcutItem(id: "copy-all-unchecked-acceptance", keys: "⌃⌘V", action: "复制全部验收未完成清单"),
         KeyboardShortcutItem(id: "export-all-unchecked-acceptance", keys: "⌃⌘⇧V", action: "导出全部验收未完成清单为 Markdown 文件"),
+        KeyboardShortcutItem(id: "copy-project-unchecked-acceptance", keys: "⌃⌘G", action: "复制当前项目验收未完成清单"),
+        KeyboardShortcutItem(id: "export-project-unchecked-acceptance", keys: "⌃⌘⇧G", action: "导出当前项目验收未完成清单为 Markdown 文件"),
+        KeyboardShortcutItem(id: "copy-role-unchecked-acceptance", keys: "⌃⌘X", action: "复制当前分支验收未完成清单"),
+        KeyboardShortcutItem(id: "export-role-unchecked-acceptance", keys: "⌃⌘⇧X", action: "导出当前分支验收未完成清单为 Markdown 文件"),
+        KeyboardShortcutItem(id: "review-next-unchecked-acceptance-card", keys: "⌃⌘Z", action: "审下一张验收未完成卡"),
     ]
 
     /// 按按键或动作筛（Raycast 命令面板的搜索思路）：快捷键攒到二十多条，
