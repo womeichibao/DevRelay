@@ -45,11 +45,20 @@ struct SentAttachmentStrip: View {
                                                 .truncationMode(.middle)
                                             // 复制图片（Slack / Telegram 的思路）：AI 返回的截图、
                                             // 流程图想贴到别处时，不用先存到磁盘再找文件，直接进剪贴板。
-                                            Button("复制图片") { copyImage(image) }
-                                                .buttonStyle(.bordered)
-                                                .controlSize(.small)
-                                                .help("把这张图片复制到剪贴板")
-                                                .accessibilityLabel("复制图片")
+                                            // 另存为（Preview 的思路）：要把原图留一份到自己的
+                                            // 文件夹时，不用先去 Finder 里翻附件目录。
+                                            HStack(spacing: 8) {
+                                                Button("复制图片") { copyImage(image) }
+                                                    .buttonStyle(.bordered)
+                                                    .controlSize(.small)
+                                                    .help("把这张图片复制到剪贴板")
+                                                    .accessibilityLabel("复制图片")
+                                                Button("另存为…") { saveAttachment(attachment, from: url) }
+                                                    .buttonStyle(.bordered)
+                                                    .controlSize(.small)
+                                                    .help("把这张图片的原文件存到别处")
+                                                    .accessibilityLabel("另存为")
+                                            }
                                         }
                                         .padding(10)
                                         .accessibilityLabel(attachment.name)
@@ -78,6 +87,7 @@ struct SentAttachmentStrip: View {
                         .contextMenu {
                             if attachment.isImage, let url, let image = NSImage(contentsOf: url) {
                                 Button("复制图片") { copyImage(image) }
+                                Button("另存为…") { saveAttachment(attachment, from: url) }
                             }
                             if let url {
                                 Button("在 Finder 中显示") {
@@ -96,6 +106,23 @@ struct SentAttachmentStrip: View {
         let board = NSPasteboard.general
         board.clearContents()
         board.writeObjects([image])
+    }
+
+    /// 另存为：把附件原文件拷到用户选的位置，默认文件名就是附件名；
+    /// 目标已存在时先删掉再拷（保存面板已经问过是否覆盖）。
+    private func saveAttachment(_ attachment: RelayAttachment, from url: URL) {
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = attachment.name
+        panel.canCreateDirectories = true
+        guard panel.runModal() == .OK, let destination = panel.url else { return }
+        do {
+            if FileManager.default.fileExists(atPath: destination.path) {
+                try FileManager.default.removeItem(at: destination)
+            }
+            try FileManager.default.copyItem(at: url, to: destination)
+        } catch {
+            store.errorMessage = "另存为失败：\(error.localizedDescription)"
+        }
     }
 }
 
