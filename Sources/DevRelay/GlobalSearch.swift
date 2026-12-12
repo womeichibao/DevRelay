@@ -323,6 +323,33 @@ enum GlobalSearch {
         }
     }
 
+    /// 是否有筛选动过默认（Linear 清除筛选的思路，和待处理总览、
+    /// 收藏一览一键清除同一条线）：全局搜索的筛选叠了十几处，
+    /// 还有几处记进偏好下次打开接着上次口径，搜完一轮想回到
+    /// 全看时一个一个点回去太绕；任一处不是默认就给“清除筛选”
+    /// 入口，点一下全回默认、偏好跟着存盘。查询词有自己的清空
+    /// 按钮，不算在这里，清除筛选也不动查询词。纯函数，方便测试。
+    static func hasActiveFilter(sort: Sort = .branchOrder, kind: Kind = .all,
+                                timeRange: TimeRange = .all,
+                                options: Options = Options(),
+                                currentProjectOnly: Bool = false,
+                                speaker: MessageSpeaker = .all,
+                                starredOnly: Bool = false,
+                                attachmentsOnly: Bool = false,
+                                model: String? = nil,
+                                cardNotedOnly: Bool = false,
+                                cardAttachmentsOnly: Bool = false,
+                                cardUncheckedAcceptanceOnly: Bool = false,
+                                cancelledOnly: Bool = false,
+                                attachmentKind: AttachmentKind = .all) -> Bool {
+        sort != .branchOrder || kind != .all || timeRange != .all
+            || options != Options() || currentProjectOnly || speaker != .all
+            || starredOnly || attachmentsOnly || model != nil
+            || cardNotedOnly || cardAttachmentsOnly
+            || cardUncheckedAcceptanceOnly || cancelledOnly
+            || attachmentKind != .all
+    }
+
     /// 按类型筛结果分区：选了某一类时其余分区为空，计数行与键盘导航
     /// 自动跟着走（面板里四区都走同一份计算属性）；全部时原样返回。
     static func sections(roles: [RoleHit], cards: [CardHit], messages: [Hit],
