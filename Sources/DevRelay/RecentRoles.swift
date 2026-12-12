@@ -31,4 +31,10 @@ enum RecentRoles {
     static func recentItems(_ items: [QuickSwitchItem], ids: [UUID]) -> [QuickSwitchItem] {
         ids.compactMap { id in items.first { $0.id == id } }
     }
+
+    /// 单条移除（Raycast 最近列表可删单条的思路）：一次性的分支占着最近
+    /// 位置时，只拿掉这一条，其余顺序不变；不在列表里时原样返回。
+    static func removing(_ ids: [UUID], id: UUID) -> [UUID] {
+        ids.filter { $0 != id }
+    }
 }
