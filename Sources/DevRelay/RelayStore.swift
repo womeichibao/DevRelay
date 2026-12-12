@@ -28,6 +28,24 @@ enum SidebarVisibility {
     }
 }
 
+/// 发送键偏好（Slack / Telegram 的发送键设置思路）：默认回车发送，
+/// 和一直以来的行为一致；写长口令多、怕回车误发的人可以关掉，
+/// 关掉后回车只换行、⌘+回车发送。偏好存在 UserDefaults，重启后
+/// 还在；没存过或存的值读不懂时回默认的回车发送。
+enum SendKeyPreference {
+    static let defaultsKey = "DevRelay.enterSends"
+
+    static func decode(_ raw: String?) -> Bool { raw != "commandEnter" }
+
+    static func load() -> Bool {
+        decode(UserDefaults.standard.string(forKey: defaultsKey))
+    }
+
+    static func save(_ enterSends: Bool) {
+        UserDefaults.standard.set(enterSends ? "enter" : "commandEnter", forKey: defaultsKey)
+    }
+}
+
 /// 轮次完成时要不要提醒（Slack / Mail 的后台提醒思路）：轮次跑完应用
 /// 不在前台时 Dock 图标跳一下，免得切出去干别的就忘了回来看；应用
 /// 在前台时不用提醒，人正看着。纯函数，方便测试；真正跳 Dock 的
@@ -84,6 +102,8 @@ final class RelayStore {
     var showGlobalSearch = false
     /// 待处理总览是否打开：由侧边栏按钮和“前往”菜单的 ⌘⇧T 控制。
     var showPendingOverview = false
+    /// 收藏一览是否打开：由侧边栏按钮和“前往”菜单的 ⌘⇧S 控制。
+    var showStarredOverview = false
     /// 右侧交接面板是否显示（VS Code / Slack 的面板开关思路）：14 英寸屏幕上
     /// 302 宽的面板一直占着，对话区就窄了；藏起来专心看对话，要审卡时再打开。
     /// 偏好存在 UserDefaults，重启后还在。
@@ -101,6 +121,15 @@ final class RelayStore {
     func toggleSidebar() {
         showSidebar.toggle()
         SidebarVisibility.save(showSidebar)
+    }
+    /// 回车是否发送（Slack / Telegram 的发送键设置思路）：默认回车发送；
+    /// 关掉后回车只换行、⌘+回车发送，写长口令怕误发时用。偏好存在
+    /// UserDefaults，重启后还在；“显示”菜单里切。
+    var enterSends = SendKeyPreference.load()
+
+    func setEnterSends(_ value: Bool) {
+        enterSends = value
+        SendKeyPreference.save(value)
     }
     /// 聚焦输入框的请求次数（只记内存）：由应用“对话”菜单的 ⌘L 控制，
     /// 对话视图看到次数变了就把键盘焦点交回输入框，不用鼠标点回去。
@@ -720,7 +749,16 @@ final class RelayStore {
     }
 
     func cancelCard(_ id: UUID) {
-        guard let project, var card = project.cards.first(where: { $0.id == id }),
+        guard let project else { return }
+        cancelCard(id, in: project.id)
+    }
+
+    /// 跨项目撤销（Linear 收件箱在总览里直接处理的思路）：待处理总览和
+    /// 全局搜索汇了全部项目的卡，右键撤销以前只查当前项目，别的项目的
+    /// 卡点了没反应、也不报错；现在按卡所在的项目撤销，不用先切过去。
+    func cancelCard(_ id: UUID, in projectID: UUID) {
+        guard let project = data.projects.first(where: { $0.id == projectID }),
+              var card = project.cards.first(where: { $0.id == id }),
               card.status == .pending || card.status == .failed || card.status == .uncertain else { return }
         card.status = .cancelled
         card.updated = Date()
@@ -732,12 +770,41 @@ final class RelayStore {
     /// 只恢复没送出去过的卡（撤销只发生在待确认/失败/待核对时），来源或
     /// 接收分支已经被删掉时不恢复，免得恢复出一张发不出去的卡。
     func restoreCard(_ id: UUID) {
-        guard let project, var card = project.cards.first(where: { $0.id == id }),
+        guard let project else { return }
+        restoreCard(id, in: project.id)
+    }
+
+    /// 跨项目恢复：全局搜索搜到别的项目里已撤销的卡，右键恢复不用先切
+    /// 过去；校验和当前项目版同一条线。
+    func restoreCard(_ id: UUID, in projectID: UUID) {
+        guard let project = data.projects.first(where: { $0.id == projectID }),
+              var card = project.cards.first(where: { $0.id == id }),
               card.status == .cancelled,
               project.role(card.source) != nil, project.role(card.target) != nil else { return }
         card.status = .pending
         card.updated = Date()
         _ = update(project.id) { $0.cards.replaceByID(card) }
+    }
+
+    /// 复制一张任务卡为新卡（Linear 复制议题的思路）：同类任务反复派
+    /// （每阶段一张复查卡、同一口令再发一次）时，不用让 AI 重新生成、
+    /// 也不用手敲一遍口令验收；副本是新的待确认卡，来源、接收、标题、
+    /// 口令、验收、备注和附件照搬，验收勾选清零、状态回待确认，仍要
+    /// 用户审核后才发送。只复制任务卡：回传卡和子需求卡绑着原任务的
+    /// 关联，复制出来会串账。来源或接收分支已被删掉时不复制，免得
+    /// 复制出一张发不出去的卡。返回新卡 id，复制不了时为 nil。
+    @discardableResult
+    func duplicateCard(_ id: UUID, in projectID: UUID) -> UUID? {
+        guard let project = data.projects.first(where: { $0.id == projectID }),
+              let card = project.cards.first(where: { $0.id == id }),
+              card.kind == .task,
+              project.role(card.source) != nil, project.role(card.target) != nil else { return nil }
+        let copy = RelayCard(source: card.source, target: card.target,
+                             title: card.title, brief: card.brief,
+                             acceptance: card.acceptance, kind: .task,
+                             attachments: card.attachments, note: card.note)
+        guard update(project.id, { $0.cards.append(copy) }) else { return nil }
+        return copy.id
     }
 
     /// 勾选 / 取消勾选卡片验收清单里的一项：验收条件按行拆成清单，
@@ -776,7 +843,18 @@ final class RelayStore {
     }
 
     func confirmCard(_ id: UUID) {
-        guard let project, var card = project.cards.first(where: { $0.id == id }), card.status == .pending else { return }
+        guard let project else { return }
+        confirmCard(id, in: project.id)
+    }
+
+    /// 跨项目确认（Linear 收件箱在总览里直接处理的思路）：待处理总览和
+    /// 全局搜索汇了全部项目的待确认卡，右键确认以前只查当前项目，别的
+    /// 项目的卡点了没反应、也不报错；现在按卡所在的项目确认，接收分支
+    /// 在那个项目里跑，不用先切过去。确认仍由用户亲手点，审核后才
+    /// 发送不变；接收分支正在执行或模型不可用时照样报错。
+    func confirmCard(_ id: UUID, in projectID: UUID) {
+        guard let project = data.projects.first(where: { $0.id == projectID }),
+              var card = project.cards.first(where: { $0.id == id }), card.status == .pending else { return }
         do {
             let target = try recipient(of: card, in: project)
             guard !isRunning(target.id) else { throw RelayError("接收角色正在处理另一条消息。") }

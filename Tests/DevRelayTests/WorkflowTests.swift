@@ -202,6 +202,11 @@ struct WorkflowTests {
         try tests.pendingOverviewSectionsGroupByTargetRole()
         try tests.pendingOverviewSectionsFallbackForMissingTarget()
         try tests.pendingOverviewJumpSwitchesProjectAndOpensCard()
+        try await tests.confirmCancelRestoreCardAcrossProjects()
+        try tests.starredOverviewGroupsAcrossProjects()
+        try tests.quickSwitchFiltersByNote()
+        try await tests.duplicateCardCopiesTaskAsPending()
+        try tests.sendKeyPreferencePersists()
         try tests.cardGroupingSortsOldestAndNewestFirst()
         try await tests.cancelCurrentTurnStopsRunningTurn()
         try tests.dataBackupRoundTripPreservesData()
@@ -262,7 +267,7 @@ struct WorkflowTests {
         try tests.appearancePreferenceMapsAndPersists()
         try tests.sidebarWidthClampsAndPersists()
         try tests.claudeSessionsCarryLastActive()
-        print("工作流、模型、项目设置、附件与 Markdown 256 项检查通过。")
+        print("工作流、模型、项目设置、附件与 Markdown 261 项检查通过。")
     }
 
     func routesApprovedTaskAndResult() async throws {
@@ -4594,6 +4599,163 @@ struct WorkflowTests {
         try check(store.selectedRoleID == developer.id)
         try check(store.pendingCardJump == card.id)
         try check(!store.showPendingOverview)
+    }
+
+    func confirmCancelRestoreCardAcrossProjects() async throws {
+        // 待处理总览和全局搜索汇了全部项目的卡：右键确认/撤销/恢复以前
+        // 只查当前项目，别的项目的卡点了没反应也不报错；现在按卡所在的
+        // 项目处理，不用先切过去，当前项目也不被切走。
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = RelayStore(dataURL: directory.appending(path: "local.json")) { _, _, _, _, _ in
+            AgentReply(text: "已处理。")
+        }
+        store.addProject(name: "甲", directory: directory.path)
+        let projectA = try require(store.project)
+        let dirB = directory.appending(path: "b")
+        try FileManager.default.createDirectory(at: dirB, withIntermediateDirectories: true)
+        store.addProject(name: "乙", directory: dirB.path)
+        let projectB = try require(store.project)
+        let businessB = try require(projectB.business)
+        let developerB = try require(projectB.roles.first { $0.kind == .developer })
+        store.saveCard(RelayCard(source: businessB.id, target: developerB.id,
+                                 title: "乙的任务", brief: "做乙的事"))
+        store.saveCard(RelayCard(source: businessB.id, target: developerB.id,
+                                 title: "乙的另一张", brief: "先放着"))
+        let cardsB = try require(store.data.projects.first { $0.id == projectB.id }).cards
+        try check(cardsB.count == 2)
+        func statusB(_ id: UUID) -> CardStatus? {
+            store.data.projects.first { $0.id == projectB.id }?.cards.first { $0.id == id }?.status
+        }
+        // 切回项目甲，再处理项目乙的卡。
+        store.selectProject(projectA.id)
+        store.cancelCard(cardsB[1].id, in: projectB.id)
+        try check(statusB(cardsB[1].id) == .cancelled)
+        store.restoreCard(cardsB[1].id, in: projectB.id)
+        try check(statusB(cardsB[1].id) == .pending)
+        store.confirmCard(cardsB[0].id, in: projectB.id)
+        var waited = 0
+        while statusB(cardsB[0].id) == .sending, waited < 200 {
+            try await Task.sleep(for: .milliseconds(10))
+            waited += 1
+        }
+        // 任务卡轮次结束置为已送达（.sent），回传卡另生成一张待确认。
+        try check(statusB(cardsB[0].id) == .sent)
+        try check(store.project?.id == projectA.id)
+    }
+
+    func starredOverviewGroupsAcrossProjects() throws {
+        // 收藏一览：全部项目的星标消息按项目、分支分段，段内最新在上面；
+        // 没收藏的分支不成段、没收藏的项目不成组，已归档分支的收藏也列。
+        let now = Date()
+        var projectA = RelayProject(name: "甲", directory: "/tmp/a")
+        let businessA = try require(projectA.business)
+        let developerA = try require(projectA.roles.first { $0.kind == .developer })
+        var business = businessA
+        business.messages = [
+            RelayMessage(isUser: false, text: "旧收藏", starred: true,
+                         created: now.addingTimeInterval(-86400)),
+            RelayMessage(isUser: true, text: "没收藏", created: now),
+            RelayMessage(isUser: false, text: "新收藏", starred: true, created: now),
+        ]
+        projectA.roles.replaceByID(business)
+        var developer = developerA
+        developer.archived = true
+        developer.messages = [RelayMessage(isUser: false, text: "归档分支的收藏", starred: true, created: now)]
+        projectA.roles.replaceByID(developer)
+        let projectB = RelayProject(name: "乙", directory: "/tmp/b")
+        let groups = StarredOverview.groups(projects: [projectA, projectB])
+        try check(groups.count == 1)
+        try check(groups.first?.project.id == projectA.id)
+        try check(groups.first?.count == 3)
+        try check(groups.first?.sections.map(\.roleName) == ["主业务", "开发"])
+        try check(groups.first?.sections.first?.entries.map(\.message.text) == ["新收藏", "旧收藏"])
+        try check(groups.first?.sections.last?.archived == true)
+        try check(StarredOverview.totalStarred(in: [projectA, projectB]) == 3)
+        try check(StarredOverview.groups(projects: [projectB]).isEmpty)
+    }
+
+    func quickSwitchFiltersByNote() throws {
+        // ⌘K 按备注找分支：备注写着负责什么，只记得负责什么、忘了分支
+        // 叫什么时敲备注里的词也能跳过去；和侧边栏分支搜索同一口径。
+        let projectID = UUID()
+        let items = [
+            QuickSwitchItem(id: UUID(), name: "开发", project: "示例", projectID: projectID,
+                            model: "gpt-5", pending: 0, archived: false, note: "只管登录和支付"),
+            QuickSwitchItem(id: UUID(), name: "测试", project: "示例", projectID: projectID,
+                            model: "claude", pending: 0, archived: false, note: "回归和冒烟"),
+            QuickSwitchItem(id: UUID(), name: "主业务", project: "示例", projectID: projectID,
+                            model: "gpt-5", pending: 0, archived: false),
+        ]
+        try check(QuickSwitch.filter(items, query: "支付").map(\.name) == ["开发"])
+        try check(QuickSwitch.filter(items, query: "冒烟").map(\.name) == ["测试"])
+        try check(QuickSwitch.filter(items, query: "不存在的备注").isEmpty)
+        // 名字、项目名、模型名的老口径不变。
+        try check(QuickSwitch.filter(items, query: "开发").map(\.name) == ["开发"])
+        try check(QuickSwitch.filter(items, query: "").count == 3)
+    }
+
+    func duplicateCardCopiesTaskAsPending() async throws {
+        // 复制一张任务卡：副本是新的待确认卡，口令、验收、备注照搬，
+        // 验收勾选清零，原卡不动；回传卡不复制，绑着原任务关联会串账。
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = RelayStore(dataURL: directory.appending(path: "local.json")) { _, _, _, _, _ in
+            AgentReply(text: "已处理。")
+        }
+        store.addProject(name: "样本", directory: directory.path)
+        let project = try require(store.project)
+        let business = try require(project.business)
+        let developer = try require(project.roles.first { $0.kind == .developer })
+        store.saveCard(RelayCard(source: business.id, target: developer.id,
+                                 title: "复查登录", brief: "按验收条件复查",
+                                 acceptance: "- 能登录\n- 有报错提示", note: "等开发回传"))
+        let original = try require(store.project?.cards.first)
+        store.toggleAcceptanceItem(cardID: original.id, index: 0)
+        let copyID = try require(store.duplicateCard(original.id, in: project.id))
+        try check(copyID != original.id)
+        let cards = try require(store.project).cards
+        try check(cards.count == 2)
+        let copy = try require(cards.first { $0.id == copyID })
+        try check(copy.status == .pending)
+        try check(copy.source == business.id && copy.target == developer.id)
+        try check(copy.title == "复查登录" && copy.brief == "按验收条件复查")
+        try check(copy.acceptance == "- 能登录\n- 有报错提示" && copy.note == "等开发回传")
+        try check(copy.checkedAcceptance.isEmpty)
+        try check(copy.original == nil)
+        // 原卡的勾选还在，没被副本带走或清掉。
+        try check(cards.first { $0.id == original.id }?.checkedAcceptance == [0])
+        // 回传卡不复制：确认原卡跑完生成的回传卡绑着原任务关联。
+        store.confirmCard(original.id)
+        try await waitForTurns(store)
+        let result = try require(store.project?.cards.first { $0.kind == .result })
+        try check(store.duplicateCard(result.id, in: project.id) == nil)
+        try check(store.project?.cards.count == 3)
+        // 不存在的卡不复制、不报错。
+        try check(store.duplicateCard(UUID(), in: project.id) == nil)
+    }
+
+    func sendKeyPreferencePersists() throws {
+        // 发送键偏好：默认回车发送；关掉后回车只换行、⌘+回车发送；
+        // 偏好存在 UserDefaults，重启后还在；读不懂的值回默认。
+        try check(SendKeyPreference.decode(nil) == true)
+        try check(SendKeyPreference.decode("enter") == true)
+        try check(SendKeyPreference.decode("commandEnter") == false)
+        try check(SendKeyPreference.decode("乱写的") == true)
+        let previous = UserDefaults.standard.string(forKey: SendKeyPreference.defaultsKey)
+        defer {
+            if let previous {
+                UserDefaults.standard.set(previous, forKey: SendKeyPreference.defaultsKey)
+            } else {
+                UserDefaults.standard.removeObject(forKey: SendKeyPreference.defaultsKey)
+            }
+        }
+        UserDefaults.standard.removeObject(forKey: SendKeyPreference.defaultsKey)
+        try check(SendKeyPreference.load() == true)
+        SendKeyPreference.save(false)
+        try check(SendKeyPreference.load() == false)
+        SendKeyPreference.save(true)
+        try check(SendKeyPreference.load() == true)
     }
 
     func cardGroupingSortsOldestAndNewestFirst() throws {
