@@ -121,6 +121,28 @@ enum BranchAttachments {
         return "共 \(entries.count) 个附件 · 合计 \(AttachmentSize.string(bytes: known.reduce(0, +)))"
     }
 
+    /// 把现在列出来的附件写成 Markdown 清单（Slack 文件浏览复制
+    /// 清单 / GitHub 清单贴汇报的思路）：汇报里列这支发过哪些
+    /// 文件时，以前只能导出原文件或一条一条抄名字；复制的就是
+    /// 筛出来的这几条，名字、大小、谁发的、多久前和所在消息
+    /// 首行一起带上。旧数据没有大小或时间时那一段不写，不编造。
+    static func markdown(entries: [BranchAttachmentEntry], roleName: String,
+                         now: Date = Date()) -> String {
+        var lines = ["# \(roleName) — 附件清单", "", summary(entries: entries), ""]
+        for entry in entries {
+            var details: [String] = []
+            if let size = entry.attachment.size {
+                details.append(AttachmentSize.string(bytes: size))
+            }
+            details.append(entry.isUserMessage ? "我发的" : "AI 发的")
+            if let created = entry.messageCreated {
+                details.append(RelayTime.agoString(from: created, now: now))
+            }
+            lines.append("- \(entry.attachment.name)（\(details.joined(separator: " · "))）— \(entry.snippet)")
+        }
+        return lines.joined(separator: "\n") + "\n"
+    }
+
     /// 附件所在消息的 id：条目只记了第几条消息，按下标取 id，越界返回 nil；
     /// 附件一览的“定位到消息”靠它跳回对话。
     static func messageID(of entry: BranchAttachmentEntry, in messages: [RelayMessage]) -> UUID? {
