@@ -75,52 +75,10 @@ struct WorkspaceView: View {
     // unable to type-check in reasonable time）：把主内容抽成单独的
     // workspaceContent，body 只留 sheet / onChange / alert 一层。
     private var workspaceContent: some View {
-        HStack(spacing: 0) {
-            if store.showSidebar {
-                sidebar.frame(width: displayedSidebarWidth)
-                    .task(id: store.project?.directory) {
-                        gitBranch = store.project.flatMap { GitBranch.current(in: $0.directory) }
-                        directoryMissing = store.project.map { !ProjectDirectory.exists($0.directory) } ?? false
-                    }
-                sidebarResizeHandle
-            }
-            if let project = store.project {
-                ZStack {
-                    if let role = store.role {
-                        ConversationView(
-                            store: store,
-                            project: project,
-                            role: role,
-                            prompt: Binding(
-                                get: { composerDrafts[role.id] ?? "" },
-                                set: { composerDrafts[role.id] = $0 }
-                            ),
-                            settings: { sheet = .settings(role) },
-                            draft: { newDraft(source: role) },
-                            openCard: { sheet = .review($0) }
-                        )
-                        .id(role.id)
-                        .transition(reduceMotion ? .identity : .relayRise)
-                    } else {
-                        ContentUnavailableView("选择一个对话分支", systemImage: "sidebar.left")
-                    }
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .animation(reduceMotion ? nil : .easeOut(duration: 0.24), value: store.selectedRoleID)
-                // 交接面板可以藏起来：14 英寸屏幕上对话区窄了就把面板收掉，
-                // 要审卡时从对话头或“显示”菜单再打开，偏好存在 UserDefaults。
-                // 面板宽度也能拖：审长口令时往左拖宽一点，看对话时收窄。
-                if store.showHandoffPane {
-                    handoffPaneResizeHandle
-                    HandoffPane(store: store, project: project, openCard: { sheet = .review($0) }, newCard: {
-                        if let role = store.role ?? project.business, !role.archived { newDraft(source: role) }
-                    }, canCreate: store.role.map { !$0.archived } ?? (project.business != nil))
-                    .frame(width: displayedHandoffPaneWidth)
-                }
-            } else {
-                emptyWorkspace
-            }
+        GeometryReader { geometry in
+            workspaceColumns(availableWidth: geometry.size.width)
         }
+        .coordinateSpace(name: "workspace")
         .foregroundStyle(RelayPalette.ink)
         .navigationTitle(windowTitle)
         .onAppear { composerDrafts = ComposerDrafts.load() }
@@ -231,6 +189,81 @@ struct WorkspaceView: View {
                 Text("会删除这个项目的全部分支、对话和交接记录。")
             } else {
                 Text("会删除这个分支的全部消息，并撤销它名下未完成的交接。")
+            }
+        }
+    }
+
+    private func workspaceColumns(availableWidth: CGFloat) -> some View {
+        let dividerWidth: CGFloat = 7
+        let hasSidebar = store.showSidebar
+        let hasHandoffPane = store.showHandoffPane && store.project != nil
+        let dividerSpace = (hasSidebar ? dividerWidth : 0) + (hasHandoffPane ? dividerWidth : 0)
+        // 对话区保留 480 宽；窗口缩小时先压缩两侧面板。
+        let panelBudget = availableWidth - dividerSpace - 480
+        let minimumHandoffWidth = hasHandoffPane ? HandoffPaneWidth.minimum : 0
+        let maximumSidebarWidth = min(SidebarWidth.maximum, panelBudget - minimumHandoffWidth)
+        let fittedSidebarWidth = hasSidebar
+            ? SidebarWidth.clamped(min(sidebarWidth, maximumSidebarWidth)) : 0
+        let sidebarWidth = hasSidebar
+            ? SidebarWidth.clamped(min(fittedSidebarWidth + sidebarDragOffset, maximumSidebarWidth)) : 0
+        let maximumHandoffWidth = min(HandoffPaneWidth.maximum, panelBudget - sidebarWidth)
+        let fittedHandoffWidth = hasHandoffPane
+            ? HandoffPaneWidth.clamped(min(handoffPaneWidth, maximumHandoffWidth)) : 0
+        let handoffWidth = hasHandoffPane
+            ? HandoffPaneWidth.clamped(min(fittedHandoffWidth - handoffPaneDragOffset, maximumHandoffWidth)) : 0
+        let conversationWidth = max(0, availableWidth - dividerSpace - sidebarWidth - handoffWidth)
+
+        return HStack(spacing: 0) {
+            if store.showSidebar {
+                sidebar.frame(width: sidebarWidth)
+                    .task(id: store.project?.directory) {
+                        gitBranch = store.project.flatMap { GitBranch.current(in: $0.directory) }
+                        directoryMissing = store.project.map { !ProjectDirectory.exists($0.directory) } ?? false
+                    }
+                sidebarResizeHandle(width: fittedSidebarWidth, maximumWidth: maximumSidebarWidth)
+            }
+            if let project = store.project {
+                ZStack {
+                    if let role = store.role {
+                        ConversationView(
+                            store: store,
+                            project: project,
+                            role: role,
+                            compactComposer: conversationWidth < 610,
+                            prompt: Binding(
+                                get: { composerDrafts[role.id] ?? "" },
+                                set: { composerDrafts[role.id] = $0 }
+                            ),
+                            settings: { sheet = .settings(role) },
+                            draft: draftRecipient(in: project, from: role).map { _ in
+                                { newDraft(source: role) }
+                            },
+                            openCard: { sheet = .review($0) }
+                        )
+                        .id(role.id)
+                        .transition(reduceMotion ? .identity : .opacity)
+                    } else {
+                        ContentUnavailableView("选择一个对话分支", systemImage: "sidebar.left")
+                    }
+                }
+                .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity)
+                .frame(width: conversationWidth)
+                .clipped()
+                .animation(reduceMotion ? nil : RelayMotion.navigation, value: store.selectedRoleID)
+                // 交接面板可以藏起来：14 英寸屏幕上对话区窄了就把面板收掉，
+                // 要审卡时从对话头或“显示”菜单再打开，偏好存在 UserDefaults。
+                // 面板宽度也能拖：审长口令时往左拖宽一点，看对话时收窄。
+                if store.showHandoffPane {
+                    handoffPaneResizeHandle(width: fittedHandoffWidth, maximumWidth: maximumHandoffWidth)
+                    let source = store.role ?? project.business
+                    HandoffPane(store: store, project: project, openCard: { sheet = .review($0) },
+                                newCard: {
+                                    if let source { newDraft(source: source) }
+                                }, canCreate: source.flatMap { draftRecipient(in: project, from: $0) } != nil)
+                    .frame(width: handoffWidth)
+                }
+            } else {
+                emptyWorkspace
             }
         }
     }
@@ -427,7 +460,7 @@ struct WorkspaceView: View {
     }
 
     private var sidebar: some View {
-        VStack(alignment: .leading, spacing: 24) {
+        VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 10) {
                 Image(systemName: "point.topleft.down.to.point.bottomright.curvepath")
                     .font(.system(size: 16, weight: .semibold))
@@ -630,7 +663,6 @@ struct WorkspaceView: View {
                             let visibleArchived = RoleSearch.filter(roles: project.roles.filter(\.archived), query: roleQuery)
                             ForEach(RoleOrdering.sorted(visible)) { role in
                                 roleButton(role)
-                                    .opacity(draggingRoleID == role.id ? 0.5 : 1)
                                     .overlay(alignment: .top) {
                                         if dropTargetRoleID == role.id {
                                             Rectangle().fill(RelayPalette.accent).frame(height: 2)
@@ -779,15 +811,11 @@ struct WorkspaceView: View {
 
     /// 拖拽中显示的侧边栏宽度：起始宽度加手势偏移，夹在 180 到 320 之间；
     /// 没拖的时候就是存下来的宽度。
-    private var displayedSidebarWidth: CGFloat {
-        SidebarWidth.clamped(sidebarWidth + sidebarDragOffset)
-    }
-
     /// 侧边栏和对话区之间的拖拽手柄（VS Code / Finder 的分隔线拖拽思路）：
     /// 7 宽的透明热区好抓，中间 1 宽的线就是原来的分隔线，悬停时变暖橙加粗；
     /// 拖的过程中只改显示宽度，松手才写盘。光标不改，避免 NSCursor 的
     /// push/pop 配对在悬停进出时失衡。
-    private var sidebarResizeHandle: some View {
+    private func sidebarResizeHandle(width: CGFloat, maximumWidth: CGFloat) -> some View {
         Rectangle()
             .fill(Color.clear)
             .frame(width: 7)
@@ -799,12 +827,13 @@ struct WorkspaceView: View {
             .contentShape(Rectangle())
             .onHover { hovering in sidebarHovering = hovering }
             .gesture(
-                DragGesture()
+                DragGesture(coordinateSpace: .named("workspace"))
                     .updating($sidebarDragOffset) { value, state, _ in
                         state = value.translation.width
                     }
                     .onEnded { value in
-                        let next = SidebarWidth.clamped(sidebarWidth + value.translation.width)
+                        let next = SidebarWidth.clamped(min(width + value.translation.width, maximumWidth))
+                        guard next != width else { return }
                         sidebarWidth = next
                         SidebarWidth.save(next)
                     }
@@ -812,18 +841,11 @@ struct WorkspaceView: View {
             .accessibilityLabel("拖拽调整侧边栏宽度")
     }
 
-    /// 拖拽中显示的交接面板宽度：面板在右边，往左拖（偏移为负）是
-    /// 变宽，所以起始宽度减偏移，夹在 240 到 460 之间；没拖的时候
-    /// 就是存下来的宽度。
-    private var displayedHandoffPaneWidth: CGFloat {
-        HandoffPaneWidth.clamped(handoffPaneWidth - handoffPaneDragOffset)
-    }
-
     /// 对话区和交接面板之间的拖拽手柄（VS Code / Finder 的分隔线
     /// 拖拽思路）：和侧边栏手柄同一款，7 宽透明热区、中间 1 宽的线，
     /// 悬停时变暖橙加粗；拖的过程中只改显示宽度，松手才写盘。光标
     /// 不改，避免 NSCursor 的 push/pop 配对失衡。
-    private var handoffPaneResizeHandle: some View {
+    private func handoffPaneResizeHandle(width: CGFloat, maximumWidth: CGFloat) -> some View {
         Rectangle()
             .fill(Color.clear)
             .frame(width: 7)
@@ -835,13 +857,13 @@ struct WorkspaceView: View {
             .contentShape(Rectangle())
             .onHover { hovering in handoffPaneHovering = hovering }
             .gesture(
-                DragGesture()
+                DragGesture(coordinateSpace: .named("workspace"))
                     .updating($handoffPaneDragOffset) { value, state, _ in
                         state = value.translation.width
                     }
                     .onEnded { value in
-                        let next = HandoffPaneWidth.clamped(
-                            handoffPaneWidth - value.translation.width)
+                        let next = HandoffPaneWidth.clamped(min(width - value.translation.width, maximumWidth))
+                        guard next != width else { return }
                         handoffPaneWidth = next
                         HandoffPaneWidth.save(next)
                     }
@@ -1004,12 +1026,10 @@ struct WorkspaceView: View {
                                 .font(.system(size: 9, weight: .semibold))
                                 .foregroundStyle(RelayPalette.muted)
                                 .accessibilityHidden(true)
-                                // Liquid Glass 透镜的弹簧思路：置顶状态切换时小图钉弹一下。
-                                .transition(.scale)
+                                .transition(reduceMotion ? .identity : .opacity)
                         }
                     }
-                    .animation(reduceMotion ? nil : .spring(response: 0.34, dampingFraction: 0.55),
-                               value: role.pinned)
+                    .animation(reduceMotion ? nil : RelayMotion.feedback, value: role.pinned)
                     Text(role.model.isEmpty ? role.provider.title : role.model)
                         .font(.system(size: 11))
                         .foregroundStyle(RelayPalette.muted)
@@ -1087,6 +1107,11 @@ struct WorkspaceView: View {
                                 .foregroundStyle(RelayPalette.muted)
                         }
                     case .idle:
+                        if store.lastTurnError[role.id] != nil {
+                            Label("上次执行失败", systemImage: "exclamationmark.circle")
+                                .font(.system(size: 11))
+                                .foregroundStyle(RelayPalette.warning)
+                        }
                         // 超期待确认（Linear 的逾期提醒思路）：空闲时也不用点进交接列表，
                         // 分支行上直接写最老一张待确认等了几天，漏掉的卡一眼看到。
                         if let days = CardOverdue.oldestDays(for: role.id, in: store.project?.cards ?? []) {
@@ -1277,17 +1302,16 @@ struct WorkspaceView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
     }
 
+    private func draftRecipient(in project: RelayProject, from source: RelayRole) -> RelayRole? {
+        guard !source.archived else { return nil }
+        let recipients = ConversationMentions.eligible(in: project, excluding: source.id)
+        let business = recipients.first { $0.kind == .business }
+        return source.kind == .requirement ? business : business ?? recipients.first
+    }
+
     private func newDraft(source: RelayRole) {
-        guard let project = store.project else { return }
+        guard let project = store.project, let target = draftRecipient(in: project, from: source) else { return }
         let kind: CardKind = source.kind == .requirement ? .requirements : .task
-        let recipients = project.roles.filter { !$0.archived && $0.id != source.id }
-        let target = kind == .requirements
-            ? recipients.first { $0.kind == .business }
-            : recipients.first { $0.kind == .business } ?? recipients.first
-        guard let target else {
-            store.errorMessage = "请先添加一个接收分支。"
-            return
-        }
         sheet = .draft(RelayCard(source: source.id, target: target.id, title: "", brief: "", kind: kind))
     }
 }
@@ -1311,7 +1335,8 @@ private struct RelayRowStyle: ButtonStyle {
             .contentShape(RoundedRectangle(cornerRadius: 13))
             .opacity(configuration.isPressed ? 0.76 : 1)
             .onHover { hovering = $0 }
-            .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: hovering)
+            .animation(reduceMotion ? nil : RelayMotion.feedback, value: hovering)
+            .animation(reduceMotion ? nil : RelayMotion.feedback, value: configuration.isPressed)
     }
 }
 
@@ -1364,15 +1389,17 @@ private struct ConversationView: View {
     let store: RelayStore
     let project: RelayProject
     let role: RelayRole
+    let compactComposer: Bool
     // 输入框文本由父视图按分支保存：切分支不丢草稿，回来继续写。
     @Binding var prompt: String
     let settings: () -> Void
-    let draft: () -> Void
+    let draft: (() -> Void)?
     let openCard: (UUID) -> Void
 
     @State private var sendingAttachments = false
     @State private var editorDragTarget = false
     @State private var attachmentLoads = 0
+    @State private var attachmentIssue: String?
     @State private var composerDragTarget = false
     @State private var cursor: NSRange? = NSRange(location: 0, length: 0)
     @State private var focusRequest = 0
@@ -1389,6 +1416,7 @@ private struct ConversationView: View {
     // 回来 ↑ 还能找回，不用同一句口令重新敲。
     @State private var sentHistory: [String] = []
     @State private var historyIndex: Int?
+    @State private var confirmClearQueue = false
     @State private var remote: [RelayMessage] = []
     @State private var loadedConversation: ConversationIdentity?
     @State private var historyError: String?
@@ -1401,20 +1429,10 @@ private struct ConversationView: View {
     // 用户是否在底部附近：在底部附近时新消息才自动滚到底，上翻后不自动滚，改由“回到最新”按钮。
     @State private var isNearBottom = true
     @State private var viewportHeight: CGFloat = 0
-    // 对话内搜索（ChatGPT / Linear 的 ⌘F）：输入后只看匹配的消息，上下键在匹配之间跳。
     @State private var searching = false
     @State private var searchText = ""
     @State private var matchIndex = 0
-    // 对话内搜索选项：区分大小写 / 全词匹配，默认都关着，和以前的行为一致。
-    @State private var searchCaseSensitive = false
-    @State private var searchWholeWord = false
-    // 对话内搜索只看有附件：记得某句话是跟着截图或文件一起
-    // 发的时，只在带了附件的消息里找，默认关着。
-    @State private var searchAttachmentsOnly = false
-    // 对话内搜索只看已中止：一轮跑一半中止后只留了半截回复，
-    // 复盘时想找当时中止在哪一句，只在中止过的消息里找，
-    // 默认关着。
-    @State private var searchCancelledOnly = false
+    @State private var searchOptions = ConversationSearch.Options()
     // 跳转目标高亮：全局搜索、未读分隔线、按日期跳转、附件定位跳过来时，
     // 只滚到那条消息还不够，长对话里一眼找不到它；⌘F 的当前匹配有淡色底，
     // 跳过来的目标也一样给三秒淡色底，找得到再消失。
@@ -1465,14 +1483,6 @@ private struct ConversationView: View {
     // ConversationView 按分支建，切分支就清掉。
     @State private var expandAllLongMessages = false
 
-    private var searchMatches: [RelayMessage] {
-        ConversationSearch.matches(in: displayedMessages, query: searchText, text: searchableMessageText,
-                                   options: ConversationSearch.Options(caseSensitive: searchCaseSensitive,
-                                                                       wholeWord: searchWholeWord,
-                                                                       attachmentsOnly: searchAttachmentsOnly,
-                                                                       cancelledOnly: searchCancelledOnly))
-    }
-
     /// 对话内搜索用的正文：正文加附件名；复制和引用仍用 messageText，
     /// 不把文件名拼进引用块和剪贴板。
     private func searchableMessageText(_ message: RelayMessage) -> String {
@@ -1504,23 +1514,6 @@ private struct ConversationView: View {
     /// 点一下把这批天全展开；没有旧日子时为 false，按钮禁用。
     private var allOldDaysCollapsed: Bool {
         !oldDayDates.isEmpty && oldDayDates.allSatisfy(collapsedDays.contains)
-    }
-
-    private var searchMatchIDs: Set<UUID> {
-        Set(searchMatches.map(\.id))
-    }
-
-    /// 当前跳到的那条匹配（GitHub / Linear 搜索定位的思路）：上下键在匹配
-    /// 之间跳时，只靠“不匹配的变淡”不够，当前这条要一眼看出来，
-    /// 所以给它加一层淡色底；没在搜索时没有当前匹配。
-    private var currentMatchID: UUID? {
-        guard searching, !searchText.trimmed.isEmpty, !searchMatches.isEmpty else { return nil }
-        return searchMatches[min(matchIndex, searchMatches.count - 1)].id
-    }
-
-    private func searchDim(for message: RelayMessage) -> Double {
-        guard searching, !searchText.trimmed.isEmpty else { return 1 }
-        return searchMatchIDs.contains(message.id) ? 1 : 0.35
     }
 
     private struct ScrollEndKey: PreferenceKey {
@@ -1597,6 +1590,15 @@ private struct ConversationView: View {
             }
             conversation
             if !role.archived { composer }
+        }
+        .confirmationDialog("撤回全部排队消息？", isPresented: $confirmClearQueue) {
+            Button("撤回全部", role: .destructive) { store.clearQueue(for: role.id) }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("这会移除待发的消息和附件。")
+        }
+        .onChange(of: store.clearQueueRequest) { _, _ in
+            if !queued.isEmpty { confirmClearQueue = true }
         }
         .task(id: historyKey) { await loadHistory() }
         // 跳转高亮三秒后自己消失：一直留着会和 ⌘F 的当前匹配混淆，
@@ -1679,136 +1681,80 @@ private struct ConversationView: View {
             }
             Spacer(minLength: 6)
 
-            if role.kind == .requirement, !role.archived {
-                Menu {
-                    Button("生成子需求交接") { prepareHandoff() }
-                        .disabled(store.isRunning(role.id))
-                    Button("手动创建交接", action: draft)
-                    Button("归档子需求") { confirmArchive = true }
-                        .disabled(store.isRunning(role.id))
-                } label: {
-                    Label("子需求操作", systemImage: "ellipsis")
-                        .labelStyle(.iconOnly)
-                }
-                .menuStyle(.borderlessButton)
-                .menuIndicator(.hidden)
-                .frame(width: 30, height: 30)
-                .relayGlass(in: Circle(), interactive: true)
-                .help("子需求操作")
-                .accessibilityLabel("子需求操作")
-            }
-
-            if role.sessionID != nil && role.provider != .compatible {
-                Button { historyReload += 1 } label: {
-                    Label("刷新会话", systemImage: "arrow.clockwise").labelStyle(.iconOnly)
-                }
-                .relayAction()
-                .disabled(refreshing || store.isRunning(role.id))
-                .help("刷新会话 (⌘⌥R)")
-            }
-            Button { showingStarredOnly.toggle() } label: {
-                Label("只看收藏", systemImage: showingStarredOnly ? "star.fill" : "star").labelStyle(.iconOnly)
-            }
-            .relayAction()
-            .help("只看收藏的消息")
-            .accessibilityLabel("只看收藏的消息")
-            Menu {
-                ForEach(MessageSpeaker.allCases, id: \.self) { speaker in
-                    Button { speakerFilter = speaker } label: {
-                        if speakerFilter == speaker {
-                            Label(speaker.title, systemImage: "checkmark")
-                        } else {
-                            Text(speaker.title)
-                        }
-                    }
-                }
-            } label: {
-                Label("按发言人筛选", systemImage: "line.3.horizontal.decrease.circle").labelStyle(.iconOnly)
-            }
-            .relayAction()
-            .help("只看一类消息：我的消息、AI 回复或交接消息")
-            .accessibilityLabel("按发言人筛选")
-            // 按日期跳转（Slack / Telegram 的日期跳转思路）：长对话按天列出来，
-            // 点哪天就滚到那天第一条消息，不用一直滚滚轮翻；每行写清那天几条
-            // 消息，翻到冷清的那天不用猜；被筛选藏起来的消息滚不到，和全局
-            // 搜索跳转是同一个限制。
-            Menu {
-                ForEach(dateTargets, id: \.messageID) { target in
-                    Button("\(target.label) · \(target.count) 条") { store.jumpToMessage(target.messageID, in: role.id) }
-                }
-            } label: {
-                Label("按日期跳转", systemImage: "calendar").labelStyle(.iconOnly)
-            }
-            .relayAction()
-            .help("跳到某一天的第一条消息")
-            .accessibilityLabel("按日期跳转")
-            .disabled(dateTargets.isEmpty)
             Button { searching.toggle() } label: {
                 Label("搜索对话", systemImage: "magnifyingglass").labelStyle(.iconOnly)
             }
             .relayAction()
             .keyboardShortcut("f", modifiers: .command)
             .help("在对话内搜索 (⌘F)")
-            // 展开全部长消息：超 1200 字的回复默认只看开头，逐条点开太费事，
-            // 这里一次全展开；没有长消息时不给入口，免得点了没反应。
-            Button { expandAllLongMessages.toggle() } label: {
-                Label(expandAllLongMessages ? "收起长消息" : "展开全部长消息",
-                      systemImage: expandAllLongMessages ? "rectangle.compress.vertical" : "rectangle.expand.vertical")
-                    .labelStyle(.iconOnly)
-            }
-            .relayAction()
-            .disabled(!hasFoldableMessage)
-            .help(expandAllLongMessages ? "把长消息收回只看开头" : "把当前对话里的长消息一次展开完")
-            .accessibilityLabel(expandAllLongMessages ? "收起长消息" : "展开全部长消息")
-            // 一键折起全部旧日子：长对话跨了好几天时，逐条点日期分隔线太费事，
-            // 这里一次把今天以外的天全折起来，只留日期和条数；已经全折起来
-            // 时再点一下全展开。只留今天一天时不给入口，免得点了没反应。
-            Button { toggleCollapseOldDays() } label: {
-                Label(allOldDaysCollapsed ? "展开全部天" : "折起全部旧日子",
-                      systemImage: allOldDaysCollapsed ? "rectangle.expand.vertical" : "rectangle.compress.vertical")
-                    .labelStyle(.iconOnly)
-            }
-            .relayAction()
-            .disabled(oldDayDates.isEmpty)
-            .help(allOldDaysCollapsed ? "把折起来的旧日子一次展开完" : "把今天以外的天一次折起来，只留日期和条数")
-            .accessibilityLabel(allOldDaysCollapsed ? "展开全部天" : "折起全部旧日子")
+
             Menu {
-                Button("导出为 Markdown") { exportConversation(format: .markdown) }
-                Button("导出为纯文本") { exportConversation(format: .plainText) }
-                Button("导出为 JSON") { exportConversation(format: .json) }
-                Button("导出为 HTML") { exportConversation(format: .html) }
-                Button("导出为 PDF") { exportConversation(format: .pdf) }
-                // 只导出收藏的消息（Notion / ChatGPT 的思路）：星标是对话里
-                // 的要点，复盘或汇报时只想要这几条，不用整段导出来再删；
-                // 一条收藏都没有时不给入口，免得导个空文件。
-                Button("导出收藏的消息为 Markdown…") { exportStarred() }
-                    .disabled(!messages.contains(where: \.starred))
-                // 导出当前筛选（Notion / ChatGPT 的筛选后导出思路）：按发言人
-                // 筛了只看 AI 回复、或开了只看收藏时，整段导出会把筛掉的也带
-                // 上；筛着的时候多一个入口，只导屏幕上这几条。没筛选时不显示。
-                if speakerFilter != .all || showingStarredOnly {
-                    Button("导出当前筛选（\(displayedMessages.count) 条）为 Markdown…") { exportFiltered() }
-                        .disabled(displayedMessages.isEmpty)
+                if role.kind == .requirement, !role.archived {
+                    Section("子需求") {
+                        if let draft {
+                            Button("手动创建交接", action: draft)
+                        }
+                        Button("归档子需求") { confirmArchive = true }
+                            .disabled(running)
+                    }
+                }
+
+                Section("会话") {
+                    if role.sessionID != nil && role.provider != .compatible {
+                        Button("刷新会话") { historyReload += 1 }
+                            .disabled(refreshing || running)
+                    }
+                    Button(copiedConversation ? "已复制" : "复制对话全文") { copyConversation() }
+                    Button("附件") { store.showAttachments = true }
+                    Button("分支设置", action: settings)
+                }
+
+                Section("阅读") {
+                    Toggle("只看收藏", isOn: $showingStarredOnly)
+                    Picker("按发言人筛选", selection: $speakerFilter) {
+                        ForEach(MessageSpeaker.allCases, id: \.self) { speaker in
+                            Text(speaker.title).tag(speaker)
+                        }
+                    }
+                    Menu("按日期跳转") {
+                        ForEach(dateTargets, id: \.messageID) { target in
+                            Button("\(target.label) · \(target.count) 条") {
+                                store.jumpToMessage(target.messageID, in: role.id)
+                            }
+                        }
+                    }
+                    .disabled(dateTargets.isEmpty)
+                    Button(expandAllLongMessages ? "收起长消息" : "展开全部长消息") {
+                        expandAllLongMessages.toggle()
+                    }
+                    .disabled(!hasFoldableMessage)
+                    Button(allOldDaysCollapsed ? "展开全部天" : "折起全部旧日子", action: toggleCollapseOldDays)
+                        .disabled(oldDayDates.isEmpty)
+                }
+
+                Menu("导出对话") {
+                    Button("导出为 Markdown") { exportConversation(format: .markdown) }
+                    Button("导出为纯文本") { exportConversation(format: .plainText) }
+                    Button("导出为 JSON") { exportConversation(format: .json) }
+                    Button("导出为 HTML") { exportConversation(format: .html) }
+                    Button("导出为 PDF") { exportConversation(format: .pdf) }
+                    Button("导出收藏的消息为 Markdown…", action: exportStarred)
+                        .disabled(!messages.contains(where: \.starred))
+                    if speakerFilter != .all || showingStarredOnly {
+                        Button("导出当前筛选（\(displayedMessages.count) 条）为 Markdown…", action: exportFiltered)
+                            .disabled(displayedMessages.isEmpty)
+                    }
                 }
             } label: {
-                Label("导出对话", systemImage: "square.and.arrow.up").labelStyle(.iconOnly)
+                Label("更多对话操作", systemImage: "ellipsis")
+                    .labelStyle(.iconOnly)
+                    .frame(width: 30, height: 30)
             }
-            .relayAction()
-            .help("把当前对话导出成 Markdown、纯文本、JSON、HTML 或 PDF 文件")
-            // 复制对话全文（ChatGPT 桌面端的复制对话）：导出要走保存面板选文件，
-            // 只是想贴到别处核对时，点一下直接进剪贴板更快。
-            Button { copyConversation() } label: {
-                Label(copiedConversation ? "已复制" : "复制对话",
-                      systemImage: copiedConversation ? "checkmark" : "doc.on.doc").labelStyle(.iconOnly)
-            }
-            .relayAction()
-            .help("把当前对话全文（Markdown，带时间与交接卡）复制到剪贴板")
-            .accessibilityLabel("复制对话全文")
-            Button { store.showAttachments = true } label: {
-                Label("附件", systemImage: "paperclip").labelStyle(.iconOnly)
-            }
-            .relayAction()
-            .help("查看本分支发过的所有附件 (⌘⇧A)")
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .relayGlass(in: Circle(), interactive: true)
+            .help("更多对话操作")
+
             // 隐藏/显示左侧边栏（VS Code / Slack 的侧边栏开关）：14 英寸屏幕上
             // 对话区窄了就把侧边栏也藏起来，只留对话和交接面板，⌘B 也能切；
             // 藏起来后切项目、切分支走 ⌘K、⌘⌥←/→ 或待处理总览。
@@ -1828,11 +1774,6 @@ private struct ConversationView: View {
             .relayAction()
             .help(store.showHandoffPane ? "隐藏右侧交接面板 (⌘⌥I)" : "显示右侧交接面板 (⌘⌥I)")
             .accessibilityLabel(store.showHandoffPane ? "隐藏交接面板" : "显示交接面板")
-            Button(action: settings) {
-                Label("分支设置", systemImage: "slider.horizontal.3").labelStyle(.iconOnly)
-            }
-            .relayAction()
-            .help("分支设置")
         }
         .controlSize(.regular)
         .padding(.horizontal, 18)
@@ -1840,272 +1781,254 @@ private struct ConversationView: View {
     }
 
     private var conversation: some View {
-        GeometryReader { outer in
-            ScrollViewReader { proxy in
-                ZStack(alignment: .bottom) {
-                    ScrollView {
-                        LazyVStack(spacing: 20) {
-                            if messages.isEmpty && !store.isRunning(role.id) && !refreshing {
-                                conversationIntro
-                            }
-                            if displayedMessages.isEmpty && showingStarredOnly && !messages.isEmpty {
-                                Text("暂无收藏消息")
-                                    .font(.system(size: 12, weight: .medium))
-                                    .foregroundStyle(RelayPalette.muted)
-                                    .frame(maxWidth: .infinity)
-                                    .padding(.vertical, 36)
-                            }
-                            if displayedMessages.isEmpty && !showingStarredOnly && speakerFilter != .all
-                                && !messages.isEmpty {
-                                Text("没有\(speakerFilter.title)")
-                                    .font(.system(size: 12, weight: .medium))
-                                    .foregroundStyle(RelayPalette.muted)
-                                    .frame(maxWidth: .infinity)
-                                    .padding(.vertical, 36)
-                            }
-                            // 按天分组（Slack / Telegram 的日期分隔线）：同一天只有一条药丸，
-                            // 今天和昨天写中文，翻长对话时知道这句话是哪天的。
-                            // 旧的天点一下分隔线能折起来，只留日期和条数。
-                            ForEach(MessageDays.groups(for: displayedMessages)) { group in
-                                daySeparator(group)
-                                if !collapsedDays.contains(group.date) {
-                                    ForEach(group.messages) { message in
-                                    // “N 条未读”分隔线：点开分支时第一条没看过的消息上面
-                                    // 画一条线，写几条未读，从哪开始是新的、不用猜。
-                                    if message.id == store.unreadDividerID {
-                                        unreadDivider(count: store.unreadDividerCount)
-                                    }
-                                    Group {
-                                        if let ids = message.handoffCardIDs {
-                                            handoffMessage(message, cardIDs: ids)
-                                        } else if message.isUser {
-                                            userMessage(message)
-                                        } else {
-                                            AssistantMessage(role: role, message: message, reply: messageText(message),
-                                                             retry: message.id == messages.last?.id && !store.isRunning(role.id)
-                                                                ? { store.retryLastTurn(for: role.id) } : nil,
-                                                             quote: { insertQuote($0, messageID: $1) },
-                                                             starred: message.starred,
-                                                             toggleStar: { store.toggleStarred(messageID: message.id, for: role.id) },
-                                                             turnDuration: message.id == messages.last?.id
-                                                                ? store.lastTurnDuration[role.id] : nil,
-                                                             forceExpanded: expandAllLongMessages)
-                                        }
-                                    }
-                                    .id(message.id)
-                                    .opacity(searchDim(for: message))
-                                    .background {
-                                        if currentMatchID == message.id || jumpHighlightID == message.id {
-                                            RoundedRectangle(cornerRadius: 12)
-                                                .fill(RelayPalette.accentWash)
-                                        }
-                                    }
-                                }
-                            }
-                            }
-                            // 轮次失败留在对话里（Slack / ChatGPT 的行内失败态）：失败原因只弹一次
-                            // alert 很容易错过，这里留一条横幅，原因和重新生成都在眼前，下一轮开始才消失。
-                            if let failure = store.lastTurnError[role.id], !store.isRunning(role.id) {
-                                HStack(alignment: .top, spacing: 8) {
-                                    Image(systemName: "exclamationmark.circle.fill")
-                                        .font(.system(size: 13, weight: .semibold))
-                                        .foregroundStyle(RelayPalette.warning)
-                                        .accessibilityHidden(true)
-                                    VStack(alignment: .leading, spacing: 2) {
-                                        Text("执行失败")
-                                            .font(.system(size: 12, weight: .semibold))
-                                        Text(failure)
-                                            .font(.system(size: 12))
-                                            .foregroundStyle(RelayPalette.muted)
-                                            .lineLimit(3)
-                                    }
-                                    Spacer(minLength: 8)
-                                    // 复制失败原因（VS Code 错误通知复制的思路，
-                                    // 和错误提示框复制错误信息同一条线）：横幅
-                                    // 里原因只露三行，整段贴进 issue 或对话里
-                                    // 问别的分支不用逐字敲。
-                                    Button("复制原因") { _ = copyMessageText(failure) }
-                                        .buttonStyle(.bordered)
-                                        .controlSize(.small)
-                                        .help("复制整段失败原因")
-                                        .accessibilityLabel("复制失败原因")
-                                    if store.canRetry(for: role.id) {
-                                        Button("重新生成") { store.retryLastTurn(for: role.id) }
-                                            .buttonStyle(.bordered)
-                                            .controlSize(.small)
-                                            .help("用同一条口令再生成一次")
-                                            .accessibilityLabel("重新生成回复")
-                                    }
-                                }
-                                .padding(12)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .background(RelayPalette.warning.opacity(0.12), in: RoundedRectangle(cornerRadius: 12))
-                            }
-                            if store.isRunning(role.id) || refreshing {
-                                HStack(alignment: .top, spacing: 10) {
-                                    if store.isRunning(role.id) {
-                                        RelayRoleAvatar(kind: role.kind, size: 31, presence: .working)
-                                    } else {
-                                        ProgressView().controlSize(.small).frame(width: 31)
-                                    }
-                                    VStack(alignment: .leading, spacing: 3) {
-                                        // 执行中显示已用时间：跑了多久一眼看到，跑得久了就知道该等还是该停。
-                                        if store.isRunning(role.id), let started = store.turnStartedAt[role.id] {
-                                            TimelineView(.periodic(from: started, by: 1)) { context in
-                                                Text("执行中 · \(RelayTime.elapsedString(from: started, now: context.date))")
-                                                    .font(.system(size: 12))
-                                                    .foregroundStyle(RelayPalette.muted)
-                                            }
-                                        } else {
-                                            Text(store.isRunning(role.id) ? "执行中" : "读取会话历史")
-                                                .font(.system(size: 12))
-                                                .foregroundStyle(RelayPalette.muted)
-                                        }
-                                        if store.isRunning(role.id) {
-                                            ForEach(store.turnActivity[role.id] ?? ["AI 正在思考…"], id: \.self) { step in
-                                                Text(step)
-                                                    .font(.system(size: 11))
-                                                    .foregroundStyle(RelayPalette.muted)
-                                            }
-                                            // 流式进行中的部分回复：轮次结束或中止后由正式回复或保留的部分文本接替。
-                                            if let partial = store.streamingText[role.id], !partial.trimmed.isEmpty {
-                                                MarkdownMessageView(source: partial)
-                                                    .equatable()
-                                                    .padding(.top, 4)
-                                            }
-                                            Button("停止") { store.cancelTurn(for: role.id) }
-                                                .buttonStyle(.bordered)
-                                                .controlSize(.small)
-                                                .padding(.top, 4)
-                                                .help("中止本轮执行，已流出的回复会保留")
-                                                .accessibilityLabel("停止执行")
-                                        }
-                                    }
-                                }
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                            }
-                            if let historyError {
-                                Text(historyError)
-                                    .font(.system(size: 12))
-                                    .foregroundStyle(RelayPalette.warning)
-                                    .textSelection(.enabled)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                            }
-                            Color.clear.frame(height: 1).id("end-of-conversation")
-                        }
-                        .background(GeometryReader { geo in
-                            // 量整个内容容器的底端位置：LazyVStack 底部的锚点视图在上翻很远时
-                            // 会被懒加载卸载，量容器本身则任何滚动位置都有值。
-                            Color.clear.preference(
-                                key: ScrollEndKey.self,
-                                value: geo.frame(in: .named("conversation-scroll")).maxY)
-                        })
-                        .frame(maxWidth: 680)
-                        .padding(.horizontal, 22)
-                        .padding(.vertical, 22)
-                        .frame(maxWidth: .infinity)
-                    }
-                    .coordinateSpace(name: "conversation-scroll")
-                    .onAppear {
-                        // 进对话默认看到最新消息；只在进入时无条件滚到底部。
-                        viewportHeight = outer.size.height
-                        proxy.scrollTo("end-of-conversation", anchor: .bottom)
-                    }
-                    .onAppear { jumpIfNeeded(proxy: proxy) }
-                    .onChange(of: store.jumpToMessageID) { _, _ in jumpIfNeeded(proxy: proxy) }
-                    // ⌘↑ / ⌘↓ 跳到对话顶部 / 底部：顶部滚到第一条显示的消息，
-                    // 底部直接滚到对话末尾；被筛选藏起来的消息滚不到，和全局
-                    // 搜索跳转是同一个限制。
-                    .onChange(of: store.scrollConversationTopRequest) { _, _ in
-                        if let first = displayedMessages.first { proxy.scrollTo(first.id, anchor: .top) }
-                    }
-                    .onChange(of: store.scrollConversationBottomRequest) { _, _ in
-                        proxy.scrollTo("end-of-conversation", anchor: .bottom)
-                    }
-                    // 导出当前对话快捷键（⌘⇧X Markdown、⌘⌥⇧Y PDF、
-                    // ⌘⇧W HTML、⌘⇧V 纯文本、⌘⇧K JSON）：走现成的
-                    // 导出保存面板，和对话头导出菜单同一份内容；
-                    // 五档共用一个 onChange，不拉长修饰链（链太长
-                    // 类型检查超时）。
-                    .onChange(of: [store.exportConversationRequest,
-                                   store.exportConversationPDFRequest,
-                                   store.exportConversationHTMLRequest,
-                                   store.exportConversationPlainTextRequest,
-                                   store.exportConversationJSONRequest]) { old, new in
-                        if new[0] != old[0] {
-                            exportConversation(format: .markdown)
-                        } else if new[1] != old[1] {
-                            exportConversation(format: .pdf)
-                        } else if new[2] != old[2] {
-                            exportConversation(format: .html)
-                        } else if new[3] != old[3] {
-                            exportConversation(format: .plainText)
-                        } else if new[4] != old[4] {
-                            exportConversation(format: .json)
-                        }
-                    }
-                    // ⌘⇧O 导出全部交接记录：走现成的交接
-                    // 导出保存面板，和交接面板“导出全部交接
-                    // 记录”同一份内容，面板藏着时也能导。
-                    .onChange(of: store.exportHandoffRecordsRequest) { _, _ in
-                        exportHandoffRecords()
-                    }
-                    // ⌘⌥⇧Q 引用最后一条 AI 回复：引用块插进输入框
-                    // 光标处接着写，和点回复旁的引用按钮同一条路，
-                    // 原文 id 也跟着记，发送后能点引用跳回去。
-                    .onChange(of: store.quoteLastReplyRequest) { _, _ in
-                        if let reply = store.lastAssistantReply {
-                            insertQuote(reply.text, messageID: reply.id)
-                        }
-                    }
-                    // 对话头操作快捷键（⌘⌥⇧F 只看收藏等）：菜单
-                    // 经 store 发请求，这里分发到对话头按钮同一套
-                    // 状态；五项共用一个 onChange，不拉长修饰链。
-                    .onChange(of: store.conversationHeaderRequest) { _, request in
-                        handleConversationHeaderAction(request.action)
-                    }
-                    // 输入框与会话操作快捷键（⌘⌥⇧B 添加附件等）：
-                    // 菜单经 store 发请求，这里分发到输入框按钮
-                    // 同一套动作；几项共用一个 onChange。
-                    .onChange(of: store.composerRequest) { _, request in
-                        handleComposerAction(request.action)
-                    }
-                    // 最后一条消息操作快捷键（⌘⌥Q 引用口令等）：
-                    // 菜单经 store 发请求，这里分发到消息旁按钮
-                    // 同一套动作；几项共用一个 onChange。
-                    .onChange(of: store.lastMessageRequest) { _, request in
-                        handleLastMessageAction(request.action)
-                    }
-                    .onChange(of: outer.size.height) { _, height in viewportHeight = height }
-                    .onPreferenceChange(ScrollEndKey.self) { maxY in
-                        isNearBottom = ConversationScroll.isNearBottom(
-                            endMaxY: Double(maxY), viewportHeight: Double(viewportHeight))
-                    }
-                    .onChange(of: historyKey) { _, _ in
-                        if isNearBottom { proxy.scrollTo("end-of-conversation", anchor: .bottom) }
-                    }
-                    .onChange(of: messages.count) { _, _ in
-                        if isNearBottom { proxy.scrollTo("end-of-conversation", anchor: .bottom) }
-                    }
-                    .onChange(of: store.isRunning(role.id)) { _, running in
-                        if running, isNearBottom { proxy.scrollTo("end-of-conversation", anchor: .bottom) }
-                    }
-                    if !isNearBottom {
-                        Button { proxy.scrollTo("end-of-conversation", anchor: .bottom) } label: {
-                            Label("回到最新", systemImage: "arrow.down.to.line")
-                                .font(.system(size: 12, weight: .medium))
-                        }
-                        .buttonStyle(.bordered)
-                        .background(RelayPalette.pane, in: Capsule())
-                        .padding(.bottom, 12)
-                        .help("回到最新消息")
-                        .accessibilityLabel("回到最新消息")
-                    }
+        let activeSearch = searching && !searchText.trimmed.isEmpty
+        let matches = activeSearch
+            ? ConversationSearch.matches(in: displayedMessages, query: searchText,
+                                         text: searchableMessageText, options: searchOptions)
+            : []
+        let matchIDs: Set<UUID>? = activeSearch ? Set(matches.map(\.id)) : nil
+        let currentMatchID = matches.isEmpty ? nil : matches[min(matchIndex, matches.count - 1)].id
+        return ScrollViewReader { proxy in
+            VStack(spacing: 0) {
+                if searching { searchBar(proxy: proxy, found: matches) }
+                GeometryReader { outer in
+                    conversationMessages(proxy: proxy, viewport: outer, matchIDs: matchIDs, currentMatchID: currentMatchID)
                 }
-                .overlay(alignment: .top) {
-                    if searching { searchBar(proxy: proxy) }
+                if !isNearBottom {
+                    Button { proxy.scrollTo("end-of-conversation", anchor: .bottom) } label: {
+                        Label("回到最新", systemImage: "arrow.down.to.line")
+                            .font(.system(size: 12, weight: .medium))
+                    }
+                    .buttonStyle(.bordered)
+                    .padding(.vertical, 6)
+                    .help("回到最新消息")
                 }
             }
+        }
+    }
+
+    private func conversationMessages(proxy: ScrollViewProxy, viewport outer: GeometryProxy,
+                                      matchIDs: Set<UUID>?, currentMatchID: UUID?) -> some View {
+        let lastMessageID = messages.last?.id
+        return ScrollView {
+            LazyVStack(spacing: 20) {
+                if messages.isEmpty && !store.isRunning(role.id) && !refreshing {
+                    conversationIntro
+                }
+                if displayedMessages.isEmpty && showingStarredOnly && !messages.isEmpty {
+                    Text("暂无收藏消息")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(RelayPalette.muted)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 36)
+                }
+                if displayedMessages.isEmpty && !showingStarredOnly && speakerFilter != .all
+                    && !messages.isEmpty {
+                    Text("没有\(speakerFilter.title)")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(RelayPalette.muted)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 36)
+                }
+                // 按天分组（Slack / Telegram 的日期分隔线）：同一天只有一条药丸，
+                // 今天和昨天写中文，翻长对话时知道这句话是哪天的。
+                // 旧的天点一下分隔线能折起来，只留日期和条数。
+                ForEach(MessageDays.groups(for: displayedMessages)) { group in
+                    daySeparator(group)
+                    if !collapsedDays.contains(group.date) {
+                        ForEach(group.messages) { message in
+                        // “N 条未读”分隔线：点开分支时第一条没看过的消息上面
+                        // 画一条线，写几条未读，从哪开始是新的、不用猜。
+                        if message.id == store.unreadDividerID {
+                            unreadDivider(count: store.unreadDividerCount)
+                        }
+                        Group {
+                            if let ids = message.handoffCardIDs {
+                                handoffMessage(message, cardIDs: ids)
+                            } else if message.isUser {
+                                userMessage(message)
+                            } else {
+                                AssistantMessage(role: role, message: message, reply: messageText(message),
+                                                 retry: message.id == lastMessageID && !store.isRunning(role.id)
+                                                    ? { store.retryLastTurn(for: role.id) } : nil,
+                                                 quote: { insertQuote($0, messageID: $1) },
+                                                 starred: message.starred,
+                                                 toggleStar: { store.toggleStarred(messageID: message.id, for: role.id) },
+                                                 turnDuration: message.id == lastMessageID
+                                                    ? store.lastTurnDuration[role.id] : nil,
+                                                 forceExpanded: expandAllLongMessages)
+                            }
+                        }
+                        .id(message.id)
+                        .opacity(matchIDs?.contains(message.id) == false ? 0.35 : 1)
+                        .background {
+                            if currentMatchID == message.id || jumpHighlightID == message.id {
+                                RoundedRectangle(cornerRadius: 12)
+                                    .fill(RelayPalette.accentWash)
+                            }
+                        }
+                    }
+                }
+                }
+                // 轮次失败留在对话里（Slack / ChatGPT 的行内失败态）：失败原因只弹一次
+                // alert 很容易错过，这里留一条横幅，原因和重新生成都在眼前，下一轮开始才消失。
+                if let failure = store.lastTurnError[role.id], !store.isRunning(role.id) {
+                    HStack(alignment: .top, spacing: 8) {
+                        Image(systemName: "exclamationmark.circle.fill")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(RelayPalette.warning)
+                            .accessibilityHidden(true)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("执行失败")
+                                .font(.system(size: 12, weight: .semibold))
+                            Text(failure)
+                                .font(.system(size: 12))
+                                .foregroundStyle(RelayPalette.muted)
+                                .lineLimit(3)
+                        }
+                        Spacer(minLength: 8)
+                        // 复制失败原因（VS Code 错误通知复制的思路，
+                        // 和错误提示框复制错误信息同一条线）：横幅
+                        // 里原因只露三行，整段贴进 issue 或对话里
+                        // 问别的分支不用逐字敲。
+                        Button("复制原因") { _ = copyMessageText(failure) }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                            .help("复制整段失败原因")
+                            .accessibilityLabel("复制失败原因")
+                        if store.canRetry(for: role.id) {
+                            Button("重新生成") { store.retryLastTurn(for: role.id) }
+                                .buttonStyle(.bordered)
+                                .controlSize(.small)
+                                .help("用同一条口令再生成一次")
+                                .accessibilityLabel("重新生成回复")
+                        }
+                    }
+                    .padding(12)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(RelayPalette.warning.opacity(0.12), in: RoundedRectangle(cornerRadius: 12))
+                }
+                if store.isRunning(role.id) {
+                    StreamingReply(store: store, roleID: role.id, kind: role.kind)
+                } else if refreshing {
+                    HStack(alignment: .top, spacing: 10) {
+                        ProgressView().controlSize(.small).frame(width: 31)
+                        Text("读取会话历史")
+                            .font(.system(size: 12))
+                            .foregroundStyle(RelayPalette.muted)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                if let historyError {
+                    Text(historyError)
+                        .font(.system(size: 12))
+                        .foregroundStyle(RelayPalette.warning)
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                Color.clear.frame(height: 1).id("end-of-conversation")
+            }
+            .background(GeometryReader { geo in
+                // 量整个内容容器的底端位置：LazyVStack 底部的锚点视图在上翻很远时
+                // 会被懒加载卸载，量容器本身则任何滚动位置都有值。
+                Color.clear.preference(
+                    key: ScrollEndKey.self,
+                    value: geo.frame(in: .named("conversation-scroll")).maxY)
+            })
+            .frame(maxWidth: 680)
+            .padding(.horizontal, 22)
+            .padding(.vertical, 22)
+            .frame(maxWidth: .infinity)
+        }
+        .coordinateSpace(name: "conversation-scroll")
+        .onAppear {
+            // 进对话默认看到最新消息；只在进入时无条件滚到底部。
+            viewportHeight = outer.size.height
+            proxy.scrollTo("end-of-conversation", anchor: .bottom)
+        }
+        .onAppear { jumpIfNeeded(proxy: proxy) }
+        .onChange(of: store.jumpToMessageID) { _, _ in jumpIfNeeded(proxy: proxy) }
+        // ⌘↑ / ⌘↓ 跳到对话顶部 / 底部：顶部滚到第一条显示的消息，
+        // 底部直接滚到对话末尾；被筛选藏起来的消息滚不到，和全局
+        // 搜索跳转是同一个限制。
+        .onChange(of: store.scrollConversationTopRequest) { _, _ in
+            if let first = displayedMessages.first { proxy.scrollTo(first.id, anchor: .top) }
+        }
+        .onChange(of: store.scrollConversationBottomRequest) { _, _ in
+            proxy.scrollTo("end-of-conversation", anchor: .bottom)
+        }
+        // 导出当前对话快捷键（⌘⇧X Markdown、⌘⌥⇧Y PDF、
+        // ⌘⇧W HTML、⌘⇧V 纯文本、⌘⇧K JSON）：走现成的
+        // 导出保存面板，和对话头导出菜单同一份内容；
+        // 五档共用一个 onChange，不拉长修饰链（链太长
+        // 类型检查超时）。
+        .onChange(of: [store.exportConversationRequest,
+                       store.exportConversationPDFRequest,
+                       store.exportConversationHTMLRequest,
+                       store.exportConversationPlainTextRequest,
+                       store.exportConversationJSONRequest]) { old, new in
+            if new[0] != old[0] {
+                exportConversation(format: .markdown)
+            } else if new[1] != old[1] {
+                exportConversation(format: .pdf)
+            } else if new[2] != old[2] {
+                exportConversation(format: .html)
+            } else if new[3] != old[3] {
+                exportConversation(format: .plainText)
+            } else if new[4] != old[4] {
+                exportConversation(format: .json)
+            }
+        }
+        // ⌘⇧O 导出全部交接记录：走现成的交接
+        // 导出保存面板，和交接面板“导出全部交接
+        // 记录”同一份内容，面板藏着时也能导。
+        .onChange(of: store.exportHandoffRecordsRequest) { _, _ in
+            exportHandoffRecords()
+        }
+        // ⌘⌥⇧Q 引用最后一条 AI 回复：引用块插进输入框
+        // 光标处接着写，和点回复旁的引用按钮同一条路，
+        // 原文 id 也跟着记，发送后能点引用跳回去。
+        .onChange(of: store.quoteLastReplyRequest) { _, _ in
+            if let reply = store.lastAssistantReply {
+                insertQuote(reply.text, messageID: reply.id)
+            }
+        }
+        // 对话头操作快捷键（⌘⌥⇧F 只看收藏等）：菜单
+        // 经 store 发请求，这里分发到对话头按钮同一套
+        // 状态；五项共用一个 onChange，不拉长修饰链。
+        .onChange(of: store.conversationHeaderRequest) { _, request in
+            handleConversationHeaderAction(request.action)
+        }
+        // 输入框与会话操作快捷键（⌘⌥⇧B 添加附件等）：
+        // 菜单经 store 发请求，这里分发到输入框按钮
+        // 同一套动作；几项共用一个 onChange。
+        .onChange(of: store.composerRequest) { _, request in
+            handleComposerAction(request.action)
+        }
+        // 最后一条消息操作快捷键（⌘⌥Q 引用口令等）：
+        // 菜单经 store 发请求，这里分发到消息旁按钮
+        // 同一套动作；几项共用一个 onChange。
+        .onChange(of: store.lastMessageRequest) { _, request in
+            handleLastMessageAction(request.action)
+        }
+        .onChange(of: outer.size.height) { _, height in
+            viewportHeight = height
+            if isNearBottom, !searching {
+                proxy.scrollTo("end-of-conversation", anchor: .bottom)
+            }
+        }
+        .onPreferenceChange(ScrollEndKey.self) { maxY in
+            isNearBottom = ConversationScroll.isNearBottom(
+                endMaxY: Double(maxY), viewportHeight: Double(viewportHeight))
+        }
+        .onChange(of: historyKey) { _, _ in
+            if isNearBottom { proxy.scrollTo("end-of-conversation", anchor: .bottom) }
+        }
+        .onChange(of: messages.count) { _, _ in
+            if isNearBottom { proxy.scrollTo("end-of-conversation", anchor: .bottom) }
+        }
+        .onChange(of: store.isRunning(role.id)) { _, running in
+            if running, isNearBottom { proxy.scrollTo("end-of-conversation", anchor: .bottom) }
         }
     }
 
@@ -2177,14 +2100,9 @@ private struct ConversationView: View {
                 saveLastReplyFile(messageText(reply))
             }
         case .editLastPrompt:
-            // 填回显示口径正文、光标停末尾、焦点交回输入框，
-            // 和右键“编辑后重新发送”同一条路；覆盖现有草稿。
             if let promptMessage = store.lastOwnPrompt,
                (promptMessage.attachments ?? []).isEmpty {
-                let text = messageText(promptMessage)
-                prompt = text
-                cursor = NSRange(location: text.utf16.count, length: 0)
-                focusRequest += 1
+                insertPromptForEditing(messageText(promptMessage))
             }
         case nil:
             break
@@ -2215,9 +2133,8 @@ private struct ConversationView: View {
 
     /// 对话内搜索条（Grokbot 的满胶囊形态）：敲字即筛，上下键在匹配之间跳，
     /// 不匹配的消息变淡，Esc 或叉号关闭并恢复原样。
-    private func searchBar(proxy: ScrollViewProxy) -> some View {
-        let found = searchMatches
-        return HStack(spacing: 8) {
+    private func searchBar(proxy: ScrollViewProxy, found: [RelayMessage]) -> some View {
+        HStack(spacing: 8) {
             Image(systemName: "magnifyingglass")
                 .font(.system(size: 12, weight: .medium))
                 .foregroundStyle(RelayPalette.muted)
@@ -2226,24 +2143,10 @@ private struct ConversationView: View {
                 .textFieldStyle(.plain)
                 .font(.system(size: 13))
                 .focused($searchFocused)
-                .onSubmit { jumpToMatch(proxy: proxy, direction: 1) }
+                .onSubmit { jumpToMatch(in: found, proxy: proxy, direction: 1) }
                 .onExitCommand { searching = false }
-                .onChange(of: searchText) { _, newValue in
-                    matchIndex = 0
-                    // 跳转和计数同一口径：只在屏幕上显示的消息里找，
-                    // 带上区分大小写、全词、只看有附件、只看已中止
-                    // 四个选项；以前这里搜全部消息又不带选项，计数
-                    // 说第一条在这、却滚到另一条被筛掉的消息上。
-                    let found = ConversationSearch.matches(
-                        in: displayedMessages, query: newValue, text: searchableMessageText,
-                        options: ConversationSearch.Options(caseSensitive: searchCaseSensitive,
-                                                            wholeWord: searchWholeWord,
-                                                            attachmentsOnly: searchAttachmentsOnly,
-                                                            cancelledOnly: searchCancelledOnly))
-                    if let first = found.first { scrollToMessage(first.id, proxy: proxy) }
-                }
             if !searchText.trimmed.isEmpty {
-                Text(found.isEmpty ? "无匹配" : "\(matchIndex + 1) / \(found.count)")
+                Text(found.isEmpty ? "无匹配消息" : "\(min(matchIndex + 1, found.count)) / \(found.count)")
                     .font(.system(size: 11, weight: .medium))
                     .foregroundStyle(RelayPalette.muted)
                     .monospacedDigit()
@@ -2256,98 +2159,34 @@ private struct ConversationView: View {
                 }
                 .buttonStyle(.plain)
                 .help("清空搜索")
-                // 搜索选项（VS Code / Xcode 的搜索选项思路）：搜代码标识符时
-                // “Card” 和 “card” 是两个东西，“卡” 不该命中 “卡片”；两个
-                // 开关都关着时和以前的行为一致。切选项后匹配变了，从第一条重数。
-                Button { searchCaseSensitive.toggle() } label: {
-                    Text("Aa")
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(searchCaseSensitive ? RelayPalette.paper : RelayPalette.muted)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 3)
-                        .background(searchCaseSensitive ? RelayPalette.ink : Color.clear, in: Capsule())
-                }
-                .buttonStyle(.plain)
-                .help("区分大小写")
-                .accessibilityLabel("区分大小写")
-                Button { searchWholeWord.toggle() } label: {
-                    Text("全词")
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(searchWholeWord ? RelayPalette.paper : RelayPalette.muted)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 3)
-                        .background(searchWholeWord ? RelayPalette.ink : Color.clear, in: Capsule())
-                }
-                .buttonStyle(.plain)
-                .help("全词匹配：只找独立成词的命中")
-                .accessibilityLabel("全词匹配")
-                // 只看有附件（Slack 搜索按内容类型筛的思路，和
-                // 全局搜索、收藏一览只看有附件同一条线）：记得
-                // 某句话是跟着截图或文件一起发的时，只在带了
-                // 附件的消息里找，匹配计数跟着走。
-                Button { searchAttachmentsOnly.toggle() } label: {
-                    HStack(spacing: 3) {
-                        Image(systemName: "paperclip")
-                            .font(.system(size: 9, weight: .semibold))
-                        Text("附件")
+                Menu {
+                    Toggle("区分大小写", isOn: $searchOptions.caseSensitive)
+                    Toggle("全词匹配", isOn: $searchOptions.wholeWord)
+                    Toggle("只看有附件", isOn: $searchOptions.attachmentsOnly)
+                    Toggle("只看已中止", isOn: $searchOptions.cancelledOnly)
+                    if searchOptions.hasActiveOption {
+                        Divider()
+                        Button("清除选项") {
+                            searchOptions = .init()
+                        }
                     }
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(searchAttachmentsOnly ? RelayPalette.paper : RelayPalette.muted)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 3)
-                    .background(searchAttachmentsOnly ? RelayPalette.ink : Color.clear, in: Capsule())
+                } label: {
+                    Label("搜索选项", systemImage: "line.3.horizontal.decrease.circle")
+                        .labelStyle(.iconOnly)
+                        .foregroundStyle(searchOptions.hasActiveOption ? RelayPalette.accent : RelayPalette.muted)
                 }
-                .buttonStyle(.plain)
-                .help("只在带了附件的消息里找")
-                .accessibilityLabel("只看有附件的消息")
-                // 只看已中止药丸：一轮跑一半中止后只留了半截回复，
-                // 复盘时只在中止过的消息里找，和区分大小写、全词、
-                // 只看有附件叠加，计数、跳转、高亮都跟着走；开关
-                // 状态写在药丸上。
-                Button { searchCancelledOnly.toggle() } label: {
-                    HStack(spacing: 3) {
-                        Image(systemName: "stop.circle")
-                            .font(.system(size: 9, weight: .semibold))
-                        Text("已中止")
-                    }
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(searchCancelledOnly ? RelayPalette.paper : RelayPalette.muted)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 3)
-                    .background(searchCancelledOnly ? RelayPalette.ink : Color.clear, in: Capsule())
-                }
-                .buttonStyle(.plain)
-                .help("只在中止过的消息里找")
-                .accessibilityLabel("只看已中止的消息")
-                // 一键清除搜索选项（Linear 清除筛选的思路，和待处理
-                // 总览、全局搜索、⌘K 一键清除筛选同一条线）：四个选项
-                // 叠着开时想回到全看，点一下全关，不用一个一个点回去；
-                // 搜索词不动。切选项的 onChange 会把匹配下标归零并滚到
-                // 新的第一条，清除后自动跟着走。
-                if ConversationSearch.Options(caseSensitive: searchCaseSensitive,
-                                              wholeWord: searchWholeWord,
-                                              attachmentsOnly: searchAttachmentsOnly,
-                                              cancelledOnly: searchCancelledOnly).hasActiveOption {
-                    Button("清除选项") {
-                        searchCaseSensitive = false
-                        searchWholeWord = false
-                        searchAttachmentsOnly = false
-                        searchCancelledOnly = false
-                    }
-                    .buttonStyle(.plain)
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(RelayPalette.accent)
-                    .help("清除全部搜索选项，搜索词不动")
-                    .accessibilityLabel("清除搜索选项")
-                }
-                Button { jumpToMatch(proxy: proxy, direction: -1) } label: {
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .fixedSize()
+                .help("搜索选项")
+                Button { jumpToMatch(in: found, proxy: proxy, direction: -1) } label: {
                     Label("上一个匹配", systemImage: "chevron.up").labelStyle(.iconOnly)
                 }
                 .buttonStyle(.plain)
                 .disabled(found.isEmpty)
                 .keyboardShortcut("g", modifiers: [.command, .shift])
                 .help("上一个匹配 (⇧⌘G)")
-                Button { jumpToMatch(proxy: proxy, direction: 1) } label: {
+                Button { jumpToMatch(in: found, proxy: proxy, direction: 1) } label: {
                     Label("下一个匹配", systemImage: "chevron.down").labelStyle(.iconOnly)
                 }
                 .buttonStyle(.plain)
@@ -2366,35 +2205,24 @@ private struct ConversationView: View {
         .background(RelayPalette.pane, in: Capsule())
         .overlay { Capsule().strokeBorder(RelayPalette.line).allowsHitTesting(false) }
         .padding(.horizontal, 18)
-        .padding(.top, 10)
+        .padding(.vertical, 8)
         .onAppear { searchFocused = true }
-        // 切搜索选项后匹配变了，从第一条重数并滚到新的第一条，
-        // 和改搜索词是同一条路；以前只归零不滚动，计数变了
-        // 画面还停在旧匹配上。
-        .onChange(of: searchCaseSensitive) { _, _ in
+        .onChange(of: searchText) { _, _ in
             matchIndex = 0
-            if let first = searchMatches.first { scrollToMessage(first.id, proxy: proxy) }
+            if let first = found.first { scrollToMessage(first.id, proxy: proxy) }
         }
-        .onChange(of: searchWholeWord) { _, _ in
+        .onChange(of: searchOptions) { _, _ in
             matchIndex = 0
-            if let first = searchMatches.first { scrollToMessage(first.id, proxy: proxy) }
-        }
-        .onChange(of: searchAttachmentsOnly) { _, _ in
-            matchIndex = 0
-            if let first = searchMatches.first { scrollToMessage(first.id, proxy: proxy) }
-        }
-        .onChange(of: searchCancelledOnly) { _, _ in
-            matchIndex = 0
-            if let first = searchMatches.first { scrollToMessage(first.id, proxy: proxy) }
+            if let first = found.first { scrollToMessage(first.id, proxy: proxy) }
         }
     }
 
-    private func jumpToMatch(proxy: ScrollViewProxy, direction: Int) {
-        let found = searchMatches
+    private func jumpToMatch(in found: [RelayMessage], proxy: ScrollViewProxy, direction: Int) {
         guard !found.isEmpty else { return }
+        let current = min(matchIndex, found.count - 1)
         matchIndex = direction > 0
-            ? ConversationSearch.nextIndex(current: matchIndex, count: found.count)
-            : ConversationSearch.previousIndex(current: matchIndex, count: found.count)
+            ? ConversationSearch.nextIndex(current: current, count: found.count)
+            : ConversationSearch.previousIndex(current: current, count: found.count)
         scrollToMessage(found[matchIndex].id, proxy: proxy)
     }
 
@@ -2703,11 +2531,7 @@ private struct ConversationView: View {
             // 或想换个说法，不用整条重敲，原文填回输入框改几个字就能发；
             // 只对纯文本消息开这个口，带附件的消息改了文字附件就丢了，先不给。
             if (message.attachments ?? []).isEmpty {
-                Button("编辑后重新发送") {
-                    prompt = text
-                    cursor = NSRange(location: text.utf16.count, length: 0)
-                    focusRequest += 1
-                }
+                Button("编辑后重新发送") { insertPromptForEditing(text) }
             }
             // 存为常用口令（Raycast Snippets 的思路）：这句口令以后还要
             // 反复发时，右键直接存成模板，标题先用正文首行，在模板管理
@@ -2855,7 +2679,8 @@ private struct ConversationView: View {
         let handoff = ConversationMentions.handoff(in: prompt, recipients: mentionRecipients)
         let preparesCards = !handoff.targetIDs.isEmpty
         // 任何角色的 @提及都由当前 AI 先理解再生成待确认卡。
-        let aiMediatedHandoff = preparesCards
+        let isQueueing = store.isQueueing(for: role.id)
+        let queueFull = queued.count >= SendQueue.maximumQueued
         return VStack(alignment: .leading, spacing: 5) {
             if let slash = activeSlash, !sendingAttachments, !showingComposerPreview {
                 slashSuggestions(slash.commands, range: slash.range)
@@ -2908,6 +2733,24 @@ private struct ConversationView: View {
                 .padding(.horizontal, 11)
                 .padding(.top, 9)
             }
+            if let attachmentIssue {
+                HStack(alignment: .top, spacing: 7) {
+                    Image(systemName: "exclamationmark.circle")
+                        .accessibilityHidden(true)
+                    Text(attachmentIssue)
+                        .lineLimit(3)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .help(attachmentIssue)
+                    Button { self.attachmentIssue = nil } label: {
+                        Label("关闭附件提示", systemImage: "xmark").labelStyle(.iconOnly)
+                    }
+                    .buttonStyle(.plain)
+                }
+                .font(.system(size: 12))
+                .foregroundStyle(RelayPalette.warning)
+                .padding(.horizontal, 11)
+                .padding(.top, 9)
+            }
             if !attachmentDrafts.isEmpty {
                 VStack(alignment: .leading, spacing: 4) {
                     DraftAttachmentStrip(drafts: attachmentDrafts,
@@ -2926,9 +2769,13 @@ private struct ConversationView: View {
                 .padding(.top, 9)
             }
             if !queued.isEmpty {
-                queuedStrip
-                    .padding(.horizontal, 11)
-                    .padding(.top, 9)
+                ViewThatFits(in: .vertical) {
+                    queuedStrip.fixedSize(horizontal: false, vertical: true)
+                    ScrollView { queuedStrip }
+                }
+                .frame(maxHeight: 104, alignment: .top)
+                .padding(.horizontal, 11)
+                .padding(.top, 9)
             }
             if quotedMessage != nil {
                 quoteStrip
@@ -2971,70 +2818,79 @@ private struct ConversationView: View {
             }
             .padding(.horizontal, 13)
             .padding(.top, 11)
-            HStack(spacing: 8) {
-                Button(action: chooseAttachments) {
-                    Label("添加附件", systemImage: "paperclip").labelStyle(.iconOnly)
-                }
-                .relayAction()
-                .disabled(sendingAttachments || attachmentDrafts.count >= AttachmentDraft.maximumCount)
-                .help("添加文件，也可以拖入文件或用 ⌘V 粘贴截图")
-                Button(action: beginMention) {
-                    Label("提及会话", systemImage: "at").labelStyle(.iconOnly)
-                }
-                .relayAction()
-                .disabled(mentionRecipients.isEmpty || sendingAttachments)
-                .help("提及当前项目的会话")
-                Menu {
-                    ForEach(store.data.promptTemplates) { template in
-                        Button(template.title) { insertTemplate(template) }
+            let toolbarLayout = compactComposer
+                ? AnyLayout(VStackLayout(alignment: .leading, spacing: 7))
+                : AnyLayout(HStackLayout(spacing: 8))
+            toolbarLayout {
+                HStack(spacing: 8) {
+                    Button(action: chooseAttachments) {
+                        Label("添加附件", systemImage: "paperclip").labelStyle(.iconOnly)
                     }
-                    if !store.data.promptTemplates.isEmpty { Divider() }
-                    Button("管理口令模板…") { store.showTemplates = true }
-                } label: {
-                    Label("口令模板", systemImage: "text.badge.plus").labelStyle(.iconOnly)
+                    .relayAction()
+                    .disabled(sendingAttachments || attachmentDrafts.count >= AttachmentDraft.maximumCount)
+                    .help("添加文件，也可以拖入文件或用 ⌘V 粘贴截图")
+                    Button(action: beginMention) {
+                        Label("提及会话", systemImage: "at").labelStyle(.iconOnly)
+                    }
+                    .relayAction()
+                    .disabled(mentionRecipients.isEmpty || sendingAttachments)
+                    .help("提及当前项目的会话")
+                    Menu {
+                        ForEach(store.data.promptTemplates) { template in
+                            Button(template.title) { insertTemplate(template) }
+                        }
+                        if !store.data.promptTemplates.isEmpty { Divider() }
+                        Button("管理口令模板…") { store.showTemplates = true }
+                    } label: {
+                        Label("口令模板", systemImage: "text.badge.plus").labelStyle(.iconOnly)
+                    }
+                    .relayAction()
+                    .disabled(sendingAttachments)
+                    .help("插入一条常用口令模板")
+                    if role.kind == .requirement, draft != nil {
+                        Button("子需求交接", action: prepareHandoff)
+                            .buttonStyle(.borderless)
+                            .disabled(store.isRunning(role.id) || sendingAttachments)
+                    }
                 }
-                .relayAction()
-                .disabled(sendingAttachments)
-                .help("插入一条常用口令模板")
-                if role.kind == .requirement {
-                    Button("子需求交接", action: prepareHandoff)
-                        .buttonStyle(.borderless)
-                        .disabled(store.isRunning(role.id))
+                HStack(spacing: 8) {
+                    Spacer(minLength: 0)
+                    if attachmentLoads > 0 {
+                        ProgressView()
+                            .controlSize(.small)
+                            .accessibilityLabel("正在添加附件")
+                            .help("正在读取附件")
+                    }
+                    // Markdown 预览开关（GitHub 评论框的预览思路）：口令里的代码块
+                    // 和列表发出前看一眼渲染效果；预览时只读，发送按钮照常能用。
+                    Button { showingComposerPreview.toggle() } label: {
+                        Label(showingComposerPreview ? "编辑" : "预览",
+                              systemImage: showingComposerPreview ? "pencil" : "eye")
+                            .font(.system(size: 12, weight: .medium))
+                    }
+                    .buttonStyle(.borderless)
+                    .foregroundStyle(showingComposerPreview ? RelayPalette.accent : RelayPalette.muted)
+                    .disabled(sendingAttachments)
+                    .help(showingComposerPreview ? "回到编辑输入框" : "预览口令的 Markdown 渲染效果")
+                    .accessibilityLabel(showingComposerPreview ? "回到编辑" : "预览 Markdown")
+                    quickModelMenu
+                    Button(action: sendPrompt) {
+                        Label(queueFull ? "队列已满" : isQueueing ? "排队发送" : (preparesCards ? "让 AI 生成交接" : "发送"),
+                              systemImage: preparesCards ? "arrow.up.right" : "arrow.up")
+                            .fixedSize()
+                    }
+                    .relayAction(prominent: true)
+                    .disabled(sendingAttachments || attachmentLoads > 0 || queueFull || (attachmentDrafts.isEmpty
+                        && prompt.trimmed.isEmpty)
+                        || ModelAvailability.sendBlockedReason(for: role, catalog: store.modelCatalog) != nil)
+                    .help(queueFull
+                        ? "撤回一条排队消息可以腾出位置。"
+                        : isQueueing
+                        ? queueKeyHint
+                        : (preparesCards
+                            ? "让当前 AI 理解请求后生成待确认交接，仍需你审核卡内容、确认后才发送（\(sendKeyHint)）"
+                            : "发送消息（\(sendKeyHint)）"))
                 }
-                Spacer(minLength: 2)
-                if attachmentLoads > 0 {
-                    ProgressView()
-                        .controlSize(.small)
-                        .accessibilityLabel("正在添加附件")
-                        .help("正在读取附件")
-                }
-                // Markdown 预览开关（GitHub 评论框的预览思路）：口令里的代码块
-                // 和列表发出前看一眼渲染效果；预览时只读，发送按钮照常能用。
-                Button { showingComposerPreview.toggle() } label: {
-                    Label(showingComposerPreview ? "编辑" : "预览",
-                          systemImage: showingComposerPreview ? "pencil" : "eye")
-                        .font(.system(size: 12, weight: .medium))
-                }
-                .buttonStyle(.borderless)
-                .foregroundStyle(showingComposerPreview ? RelayPalette.accent : RelayPalette.muted)
-                .disabled(sendingAttachments)
-                .help(showingComposerPreview ? "回到编辑输入框" : "预览口令的 Markdown 渲染效果")
-                .accessibilityLabel(showingComposerPreview ? "回到编辑" : "预览 Markdown")
-                quickModelMenu
-                Button(action: sendPrompt) {
-                    Label(store.isRunning(role.id) ? "排队发送" : (preparesCards ? "让 AI 生成交接" : "发送"),
-                          systemImage: preparesCards ? "arrow.up.right" : "arrow.up")
-                        .fixedSize()
-                }
-                .relayAction(prominent: true)
-                .disabled(attachmentLoads > 0 || (attachmentDrafts.isEmpty
-                    && prompt.trimmed.isEmpty)
-                    || ModelAvailability.sendBlockedReason(for: role, catalog: store.modelCatalog) != nil)
-                .help(store.isRunning(role.id)
-                    ? "当前轮次结束后自动发送，不用等在原地（\(queueKeyHint)）"
-                    : (aiMediatedHandoff
-                        ? "让当前 AI 理解请求后生成待确认交接，仍需你审核卡内容、确认后才发送（\(sendKeyHint)）"
-                        : "发送消息（\(sendKeyHint)）"))
             }
             .padding([.horizontal, .bottom], 10)
         }
@@ -3058,6 +2914,12 @@ private struct ConversationView: View {
     private var quickModelMenu: some View {
         let choices = store.modelCatalog.choices(for: role.provider)
         let current = role.modelSelection
+        let modelName = role.model.isEmpty
+            ? (role.provider == .compatible ? "选择模型" : role.provider.title)
+            : role.model
+        let visibleName = modelName.count > 15
+            ? "\(modelName.prefix(9))…\(modelName.suffix(5))"
+            : modelName
         return Menu {
             ForEach(choices) { choice in
                 Button {
@@ -3083,9 +2945,8 @@ private struct ConversationView: View {
             Button("分支设置…", action: settings)
         } label: {
             HStack(spacing: 5) {
-                Text(role.model.isEmpty ? (role.provider == .compatible ? "选择模型" : role.provider.title) : role.model)
+                Text(visibleName)
                     .lineLimit(1)
-                    .truncationMode(.middle)
                 Image(systemName: "chevron.down").font(.system(size: 8, weight: .semibold))
             }
             .font(.system(size: 12, weight: .medium))
@@ -3097,7 +2958,7 @@ private struct ConversationView: View {
         .menuIndicator(.hidden)
         .fixedSize(horizontal: true, vertical: false)
         .disabled(store.isRunning(role.id))
-        .help("切换当前分支的模型")
+        .help("切换模型（当前：\(modelName)）")
         .accessibilityLabel("切换模型")
         .accessibilityValue(role.model.isEmpty ? "提供方默认" : role.model)
     }
@@ -3175,19 +3036,21 @@ private struct ConversationView: View {
         return historyCommand(command)
     }
 
-    /// 输入框为空时 ↑ 找回上一条发过的口令，↓ 回到更新的或清空。
-    /// 只在输入框为空时拦截，多行文本里的 ↑↓ 仍是正常移动光标。
+    /// 空输入框的 ↑ 浏览发过的口令。编辑后交回普通光标键行为。
     private func historyCommand(_ command: Selector) -> Bool {
+        let recalledIndex = historyIndex.flatMap { index in
+            sentHistory.indices.contains(index) && prompt == sentHistory[index] ? index : nil
+        }
         switch command {
         case #selector(NSResponder.moveUp(_:)):
-            guard prompt.trimmed.isEmpty, !sentHistory.isEmpty else { return false }
-            let index = historyIndex.map { max($0 - 1, 0) } ?? (sentHistory.count - 1)
+            guard (prompt.isEmpty || recalledIndex != nil), !sentHistory.isEmpty else { return false }
+            let index = recalledIndex.map { max($0 - 1, 0) } ?? (sentHistory.count - 1)
             historyIndex = index
             prompt = sentHistory[index]
             cursor = NSRange(location: prompt.utf16.count, length: 0)
             focusRequest += 1
         case #selector(NSResponder.moveDown(_:)):
-            guard let index = historyIndex else { return false }
+            guard let index = recalledIndex else { return false }
             if index + 1 < sentHistory.count {
                 historyIndex = index + 1
                 prompt = sentHistory[index + 1]
@@ -3352,16 +3215,25 @@ private struct ConversationView: View {
     }
 
     private func replaceInput(_ range: Range<String.Index>, with text: String) {
+        showingComposerPreview = false
+        historyIndex = nil
         let location = NSRange(range, in: prompt).location + text.utf16.count
         prompt.replaceSubrange(range, with: text)
         cursor = NSRange(location: location, length: 0)
         focusRequest += 1
     }
 
+    private func insertPromptForEditing(_ text: String) {
+        let insertion = prompt.isEmpty ? text : "\n\n" + text
+        replaceInput(prompt.endIndex..<prompt.endIndex, with: insertion)
+    }
+
     /// 点一下模板就把口令填进输入框光标处（Raycast / Slack 的 Snippets 思路）：
     /// 只是填文本，真正发送前仍由用户确认。
     private func insertTemplate(_ template: PromptTemplate) {
         let result = PromptTemplates.insert(template.body, into: prompt, at: cursor)
+        showingComposerPreview = false
+        historyIndex = nil
         prompt = result.text
         cursor = result.cursor
         focusRequest += 1
@@ -3430,10 +3302,17 @@ private struct ConversationView: View {
                 Image(systemName: "tray.full")
                     .font(.system(size: 11, weight: .medium))
                     .accessibilityHidden(true)
-                Text("排队中 · \(queued.count) 条，本轮结束后自动发送")
+                let running = store.isRunning(role.id)
+                Text(running ? "排队中 · \(queued.count) 条，本轮结束后自动发送" : "队列已暂停 · \(queued.count) 条")
                 Spacer()
+                if !running {
+                    Button("继续发送") { store.resumeQueue(for: role.id) }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                        .disabled(ModelAvailability.sendBlockedReason(for: role, catalog: store.modelCatalog) != nil)
+                }
                 if queued.count > 1 {
-                    Button("清空") { store.clearQueue(for: role.id) }
+                    Button("撤回全部…") { confirmClearQueue = true }
                         .buttonStyle(.plain)
                         .help("撤回全部排队的消息")
                 }
@@ -3478,12 +3357,10 @@ private struct ConversationView: View {
                     // 填回输入框改（Slack / Telegram 排队消息可编辑的思路）：
                     // 排队时发现写错了，填回去改几个字再发，不用撤回重敲；
                     // 带附件、@ 交接目标或引用的填回去会丢东西，只给撤回。
-                    if SendQueue.editableText(of: item) != nil {
+                    if SendQueue.editableText(of: item) != nil, prompt.isEmpty, attachmentDrafts.isEmpty {
                         Button("编辑") {
                             if let text = store.takeQueuedMessageForEditing(at: index, for: role.id) {
-                                prompt = text
-                                cursor = NSRange(location: text.utf16.count, length: 0)
-                                focusRequest += 1
+                                insertPromptForEditing(text)
                             }
                         }
                         .buttonStyle(.plain)
@@ -3523,6 +3400,7 @@ private struct ConversationView: View {
 
     private func acceptFiles(_ providers: [NSItemProvider]) -> Bool {
         guard !sendingAttachments, !providers.isEmpty else { return false }
+        attachmentIssue = nil
         let accepted = providers.prefix(AttachmentDraft.maximumCount)
         attachmentLoads += accepted.count
         for provider in accepted {
@@ -3532,12 +3410,12 @@ private struct ConversationView: View {
                     if let url, url.isFileURL {
                         addFiles([url])
                     } else {
-                        store.errorMessage = "无法读取拖入的文件。"
+                        attachmentIssue = "无法读取拖入的文件。"
                     }
                 }
             }
         }
-        if providers.count > accepted.count { store.errorMessage = "每条消息最多添加 8 个附件。" }
+        if providers.count > accepted.count { attachmentIssue = "每条消息最多添加 8 个附件。" }
         return true
     }
 
@@ -3547,12 +3425,12 @@ private struct ConversationView: View {
         // 文件夹里一个文件都没有时直说，不静默吞掉。
         let expanded = AttachmentDraft.expandingFolders(urls)
         guard !expanded.isEmpty else {
-            if !urls.isEmpty { store.errorMessage = "拖入的文件夹里没有文件。" }
+            if !urls.isEmpty { attachmentIssue = "拖入的文件夹里没有文件。" }
             return
         }
         let available = AttachmentDraft.maximumCount - attachmentDrafts.count
         let selected = expanded.prefix(available)
-        if selected.count < expanded.count { store.errorMessage = "每条消息最多添加 8 个附件。" }
+        if selected.count < expanded.count { attachmentIssue = "每条消息最多添加 8 个附件。" }
         guard !selected.isEmpty else { return }
 
         attachmentLoads += 1
@@ -3567,24 +3445,26 @@ private struct ConversationView: View {
                     failures.append(error.localizedDescription)
                 }
             }
-            if !failures.isEmpty { store.errorMessage = failures.joined(separator: "\n") }
-            if store.selectedRoleID == role.id { focusRequest += 1 }
+            if !failures.isEmpty { attachmentIssue = failures.joined(separator: "\n") }
         }
     }
 
     private func addImage(_ data: Data, type: UTType) {
         guard !sendingAttachments else { return }
+        attachmentIssue = nil
         let name = "剪贴板图片." + (type.preferredFilenameExtension ?? "png")
         do { try store.addAttachment(to: role.id) { try AttachmentDraft(name: name, data: data) } }
-        catch { store.errorMessage = error.localizedDescription }
+        catch { attachmentIssue = error.localizedDescription }
     }
 
     private func sendPrompt() {
         guard !sendingAttachments, attachmentLoads == 0,
+              queued.count < SendQueue.maximumQueued,
               ModelAvailability.sendBlockedReason(for: role, catalog: store.modelCatalog) == nil else { return }
+        attachmentIssue = nil
         let text = prompt
         let quoteID = quotedMessage?.id
-        if attachmentDrafts.isEmpty {
+        if attachmentDrafts.isEmpty || store.isQueueing(for: role.id) {
             if store.send(prompt, from: role.id, quoteID: quoteID) { recordSentPrompt(text); clearPrompt() }
         } else {
             sendingAttachments = true
@@ -3607,15 +3487,17 @@ private struct ConversationView: View {
     }
 
     private func clearPrompt() {
+        showingComposerPreview = false
         prompt = ""
         cursor = NSRange(location: 0, length: 0)
         quotedMessageID = nil
     }
 
     private func prepareHandoff() {
-        prompt = "请整理本分支已确认的需求，生成一张发给主业务的子需求合并任务卡。写入子 PRD 路径、关键决策、验收条件与需核对的事项。"
-        cursor = NSRange(location: prompt.utf16.count, length: 0)
-        focusRequest += 1
+        let instruction = "请整理本分支已确认的需求，生成一张发给主业务的子需求合并任务卡。写入子 PRD 路径、关键决策、验收条件与需核对的事项。"
+        guard !prompt.contains(instruction) else { return }
+        let insertion = prompt.trimmed.isEmpty ? instruction : "\n\n" + instruction
+        replaceInput(prompt.endIndex..<prompt.endIndex, with: insertion)
     }
 
     private func messageText(_ message: RelayMessage) -> String {
@@ -3666,6 +3548,50 @@ private struct ConversationView: View {
             guard !Task.isCancelled else { return }
             historyError = error.localizedDescription
         }
+    }
+}
+
+/// 流式回复单独观察进度，避免每次进度更新都重新扫描历史消息。
+private struct StreamingReply: View {
+    let store: RelayStore
+    let roleID: UUID
+    let kind: RoleKind
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 10) {
+            RelayRoleAvatar(kind: kind, size: 31, presence: .working)
+            VStack(alignment: .leading, spacing: 3) {
+                if let started = store.turnStartedAt[roleID] {
+                    TimelineView(.periodic(from: started, by: 1)) { context in
+                        Text("执行中 · \(RelayTime.elapsedString(from: started, now: context.date))")
+                            .font(.system(size: 12))
+                            .foregroundStyle(RelayPalette.muted)
+                    }
+                } else {
+                    Text("执行中")
+                        .font(.system(size: 12))
+                        .foregroundStyle(RelayPalette.muted)
+                }
+                ForEach(store.turnActivity[roleID] ?? ["AI 正在思考…"], id: \.self) { step in
+                    Text(step)
+                        .font(.system(size: 11))
+                        .foregroundStyle(RelayPalette.muted)
+                }
+                // 流式进行中的部分回复：轮次结束或中止后由正式回复或保留的部分文本接替。
+                if let partial = store.streamingText[roleID], !partial.trimmed.isEmpty {
+                    MarkdownMessageView(source: partial)
+                        .equatable()
+                        .padding(.top, 4)
+                }
+                Button("停止") { store.cancelTurn(for: roleID) }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .padding(.top, 4)
+                    .help("中止本轮执行，已流出的回复会保留")
+                    .accessibilityLabel("停止执行")
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
@@ -3948,9 +3874,8 @@ private struct HandoffPane: View {
     // 选择绑同一份，菜单切和点分段选择看到的是同一页。
     private var showingHistory: Bool { store.showHandoffHistory }
     @State private var confirmingClearFinished = false
-    // 待处理卡片的筛选（Linear 的 F 过滤）：状态药丸 + 接收分支 + 来源分支 + 关键字，
-    // 卡多的时候不用一眼一眼翻。状态、分组、排序记进 UserDefaults（Linear
-    // 视图状态的思路），重启后接着上次的口径；接收/来源是本项目的分支
+    // 待处理卡片支持按状态、分支和关键字筛选。
+    // 状态、分组、排序记进 UserDefaults；接收方和来源是本项目的分支
     // id、关键字是临时找卡用的，都不记。
     @State private var filterStatus: CardFilterStatus = HandoffPanePreferences.load().status
     @State private var filterTarget: UUID?
@@ -3983,7 +3908,6 @@ private struct HandoffPane: View {
     // 交接卡排序（Linear 的排序菜单）：待处理默认最老优先、先来先办；
     // 想先看最新来的卡时切到最新优先，排序在筛选之后做。
     @State private var sortOrder: CardSortOrder = HandoffPanePreferences.load().sortOrder
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var awaiting: [RelayCard] {
         project.awaitingCards()
@@ -4059,11 +3983,12 @@ private struct HandoffPane: View {
                 .relayAction()
                 .help("把交接卡导出或复制成 Markdown")
                 .accessibilityLabel("导出交接记录")
-                Button(action: newCard) {
-                    Label("建卡", systemImage: "plus")
+                if canCreate {
+                    Button(action: newCard) {
+                        Label("建卡", systemImage: "plus")
+                    }
+                    .relayAction()
                 }
-                .relayAction()
-                .disabled(!canCreate)
             }
             .padding(.horizontal, 18)
             .frame(height: 72)
@@ -4117,7 +4042,6 @@ private struct HandoffPane: View {
                         .foregroundStyle(RelayPalette.muted)
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 36)
-                        .transition(reduceMotion ? .identity : .relayRise)
                     }
                     if grouping == .target {
                         ForEach(CardGrouping.groups(cards: visible)) { group in
@@ -4134,8 +4058,7 @@ private struct HandoffPane: View {
                                 .padding(.top, 4)
                                 ForEach(group.cards) { card in
                                     cardRow(card)
-                                        .transition(reduceMotion ? .identity : .relayRise)
-                                }
+                        }
                             }
                         }
                     } else if grouping == .status {
@@ -4153,20 +4076,17 @@ private struct HandoffPane: View {
                                 .padding(.top, 4)
                                 ForEach(group.cards) { card in
                                     cardRow(card)
-                                        .transition(reduceMotion ? .identity : .relayRise)
-                                }
+                        }
                             }
                         }
                     } else {
                         ForEach(visible) { card in
                             cardRow(card)
-                                .transition(reduceMotion ? .identity : .relayRise)
                         }
                     }
                 }
                 .padding([.horizontal, .bottom], 16)
                 .padding(.top, 12)
-                .animation(reduceMotion ? nil : .easeOut(duration: 0.24), value: visible.map(\.id))
             }
         }
         .frame(maxHeight: .infinity, alignment: .topLeading)
@@ -4246,274 +4166,115 @@ private struct HandoffPane: View {
         }
     }
 
-    /// 筛选条：状态药丸（选中是实心墨色药丸，Grokbot 的单色点缀思路）、
-    /// 接收分支菜单、来源分支菜单、类型菜单、关键字搜索。只筛当前在看的待处理或记录，不跨页。
-    /// 每个药丸上写该状态有几张卡，不用点进去才知道。
     private var filterBar: some View {
         let counts = CardFilter.counts(cards: showingHistory ? history : awaiting)
         return VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 6) {
-                ForEach(CardFilterStatus.allCases, id: \.self) { status in
-                    Button { filterStatus = status } label: {
-                        HStack(spacing: 4) {
-                            Text(status.title)
-                            if let count = counts[status], count > 0 {
-                                Text("\(count)")
-                                    .font(.system(size: 10, weight: .semibold))
-                                    .monospacedDigit()
-                                    .foregroundStyle(filterStatus == status
-                                        ? RelayPalette.paper.opacity(0.75) : RelayPalette.muted)
-                            }
-                        }
-                        .font(.system(size: 11, weight: .medium))
-                        .padding(.horizontal, 9)
-                        .padding(.vertical, 4)
-                        .background(filterStatus == status ? RelayPalette.ink : RelayPalette.pane, in: Capsule())
-                        .foregroundStyle(filterStatus == status ? RelayPalette.paper : RelayPalette.ink)
+                Image(systemName: "magnifyingglass")
+                    .font(.system(size: 11, weight: .medium))
+                    .accessibilityHidden(true)
+                TextField("搜索交接", text: $filterQuery)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 12))
+                    .help("按标题、口令、验收、备注或分支搜索")
+                if !filterQuery.isEmpty {
+                    Button { filterQuery = "" } label: {
+                        Label("清空搜索", systemImage: "xmark.circle.fill").labelStyle(.iconOnly)
                     }
                     .buttonStyle(.plain)
-                    .accessibilityLabel("只看\(status.title)的交接，共 \(counts[status] ?? 0) 张")
-                }
-                Spacer()
-                Menu {
-                    Button("全部接收方") { filterTarget = nil }
-                    ForEach(project.roles, id: \.id) { role in
-                        Button(role.name) { filterTarget = role.id }
-                    }
-                } label: {
-                    HStack(spacing: 3) {
-                        Text(filterTarget.flatMap { project.role($0)?.name } ?? "全部接收方")
-                        Image(systemName: "chevron.up.chevron.down")
-                            .font(.system(size: 9, weight: .medium))
-                    }
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(RelayPalette.muted)
-                }
-                .menuStyle(.borderlessButton)
-                Menu {
-                    Button("全部来源") { filterSource = nil }
-                    ForEach(project.roles, id: \.id) { role in
-                        Button(role.name) { filterSource = role.id }
-                    }
-                } label: {
-                    HStack(spacing: 3) {
-                        Text(filterSource.flatMap { project.role($0)?.name } ?? "全部来源")
-                        Image(systemName: "chevron.up.chevron.down")
-                            .font(.system(size: 9, weight: .medium))
-                    }
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(RelayPalette.muted)
-                }
-                .menuStyle(.borderlessButton)
-                .help("只看某个分支发出的交接")
-                Menu {
-                    ForEach(CardGroupingMode.allCases) { mode in
-                        Button { grouping = mode } label: {
-                            if grouping == mode {
-                                Label(mode.title, systemImage: "checkmark")
-                            } else {
-                                Text(mode.title)
-                            }
-                        }
-                    }
-                } label: {
-                    HStack(spacing: 3) {
-                        Image(systemName: grouping == .none ? "rectangle.3.group" : "rectangle.3.group.fill")
-                            .font(.system(size: 9, weight: .medium))
-                        Text(grouping == .none ? "分组" : grouping.title)
-                    }
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(grouping == .none ? RelayPalette.muted : RelayPalette.accent)
-                }
-                .menuStyle(.borderlessButton)
-                .help("按接收分支或按状态分组显示交接卡")
-                .accessibilityLabel("交接卡分组，当前\(grouping.title)")
-                Menu {
-                    ForEach(CardSortOrder.allCases) { order in
-                        Button { sortOrder = order } label: {
-                            if sortOrder == order {
-                                Label(order.title, systemImage: "checkmark")
-                            } else {
-                                Text(order.title)
-                            }
-                        }
-                    }
-                } label: {
-                    HStack(spacing: 3) {
-                        Image(systemName: "arrow.up.arrow.down")
-                            .font(.system(size: 9, weight: .medium))
-                        Text(sortOrder.title)
-                    }
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(RelayPalette.muted)
-                }
-                .menuStyle(.borderlessButton)
-                .help("待处理卡按创建时间排序：最老优先或最新优先")
-                .accessibilityLabel("交接卡排序，当前\(sortOrder.title)")
-                // 一键清除筛选：状态、接收方、来源、类型、关键字、分组、排序七处都
-                // 动过之后，一个一个点回去太绕，点一下全回默认。
-                if filtering || grouping != .none || sortOrder != .oldestFirst {
-                    Button("清除筛选") {
-                        filterStatus = .all
-                        filterTarget = nil
-                        filterSource = nil
-                        filterKind = nil
-                        filterRange = .all
-                        filterNotedOnly = false
-                        filterAttachmentsOnly = false
-                        filterUncheckedAcceptanceOnly = false
-                        filterQuery = ""
-                        grouping = .none
-                        sortOrder = .oldestFirst
-                    }
-                    .buttonStyle(.plain)
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(RelayPalette.accent)
-                    .help("清除全部筛选、分组和排序")
-                    .accessibilityLabel("清除筛选")
                 }
             }
+            .foregroundStyle(RelayPalette.muted)
+            .padding(.horizontal, 10)
+            .frame(height: 28)
+            .background(RelayPalette.pane, in: Capsule())
+            .overlay { Capsule().strokeBorder(RelayPalette.line).allowsHitTesting(false) }
+
             HStack(spacing: 8) {
-                HStack(spacing: 6) {
-                    Image(systemName: "magnifyingglass")
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(RelayPalette.muted)
-                        .accessibilityHidden(true)
-                    TextField("按标题、口令、验收、备注或分支搜…", text: $filterQuery)
-                        .textFieldStyle(.plain)
-                        .font(.system(size: 12))
-                    if !filterQuery.isEmpty {
-                        Button { filterQuery = "" } label: {
-                            Label("清空搜索", systemImage: "xmark.circle.fill").labelStyle(.iconOnly)
-                        }
-                        .buttonStyle(.plain)
-                        .foregroundStyle(RelayPalette.muted)
-                    }
-                }
-                .padding(.horizontal, 9)
-                .padding(.vertical, 5)
-                .background(RelayPalette.pane, in: Capsule())
-                .overlay { Capsule().strokeBorder(RelayPalette.line).allowsHitTesting(false) }
-                // 类型菜单：只看派单、回传或子需求合并，和状态药丸叠加筛。
                 Menu {
-                    Button {
-                        filterKind = nil
-                    } label: {
-                        if filterKind == nil {
-                            Label("全部类型", systemImage: "checkmark")
-                        } else {
-                            Text("全部类型")
-                        }
-                    }
-                    ForEach(CardKind.allCases, id: \.self) { kind in
-                        Button {
-                            filterKind = kind
-                        } label: {
-                            if filterKind == kind {
-                                Label(kind.title, systemImage: "checkmark")
+                    ForEach(CardFilterStatus.allCases, id: \.self) { status in
+                        Button { filterStatus = status } label: {
+                            let title = "\(status.title) · \(counts[status] ?? 0)"
+                            if status == filterStatus {
+                                Label(title, systemImage: "checkmark")
                             } else {
-                                Text(kind.title)
+                                Text(title)
                             }
                         }
                     }
                 } label: {
-                    HStack(spacing: 3) {
-                        Text(filterKind?.title ?? "全部类型")
-                        Image(systemName: "chevron.up.chevron.down")
-                            .font(.system(size: 9, weight: .medium))
-                    }
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(filterKind == nil ? RelayPalette.muted : RelayPalette.accent)
+                    Text("\(filterStatus.title) · \(counts[filterStatus] ?? 0)")
+                        .monospacedDigit()
                 }
                 .menuStyle(.borderlessButton)
-                .fixedSize()
-                .help("只看某一类交接卡：派单、回传或子需求合并")
-                .accessibilityLabel("交接卡类型，当前\(filterKind?.title ?? "全部类型")")
-                // 时间范围菜单：只看今天、最近 7 天或最近 30 天建的
-                // 卡，和状态、类型、关键字叠加筛，导出导的也是筛
-                // 出来的这几张；口径记下来下次接着用。
-                Menu {
-                    ForEach(GlobalSearch.TimeRange.allCases) { option in
-                        Button {
-                            filterRange = option
-                        } label: {
-                            if filterRange == option {
-                                Label(option.title, systemImage: "checkmark")
-                            } else {
-                                Text(option.title)
-                            }
-                        }
-                    }
-                } label: {
-                    HStack(spacing: 3) {
-                        Text(filterRange.title)
-                        Image(systemName: "chevron.up.chevron.down")
-                            .font(.system(size: 9, weight: .medium))
-                    }
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(filterRange == .all ? RelayPalette.muted : RelayPalette.accent)
-                }
-                .menuStyle(.borderlessButton)
-                .fixedSize()
-                .help("只看某个时间范围内建的交接卡")
-                .accessibilityLabel("交接卡时间范围，当前\(filterRange.title)")
-                // 只看有备注药丸：备注里写着为什么先不确认、要等
-                // 谁，审卡前先把留过话的几张挑出来看，和状态、
-                // 类型、时间、关键字叠加筛，导出跟着走；开关状态
-                // 写在药丸上，忘了开过也看得出来。
-                Button { filterNotedOnly.toggle() } label: {
-                    Text("只看有备注")
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(filterNotedOnly ? RelayPalette.paper : RelayPalette.muted)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 3)
-                        .background(filterNotedOnly ? RelayPalette.ink : Color.clear, in: Capsule())
-                        .overlay { Capsule().strokeBorder(RelayPalette.line).allowsHitTesting(false) }
-                }
-                .buttonStyle(.plain)
-                .fixedSize()
-                .help("只看写了备注的交接卡")
-                .accessibilityLabel("只看有备注的交接卡")
-                // 只看有附件药丸：口令跟着截图或文件一起派的卡，
-                // 审之前先挑出来对着图看，和状态、类型、时间、
-                // 备注、关键字叠加筛，导出跟着走；开关状态写在
-                // 药丸上，忘了开过也看得出来。
-                Button { filterAttachmentsOnly.toggle() } label: {
-                    HStack(spacing: 3) {
-                        Image(systemName: "paperclip")
-                            .font(.system(size: 9, weight: .semibold))
-                        Text("只看有附件")
-                    }
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(filterAttachmentsOnly ? RelayPalette.paper : RelayPalette.muted)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 3)
-                    .background(filterAttachmentsOnly ? RelayPalette.ink : Color.clear, in: Capsule())
-                    .overlay { Capsule().strokeBorder(RelayPalette.line).allowsHitTesting(false) }
-                }
-                .buttonStyle(.plain)
-                .fixedSize()
-                .help("只看带了附件的交接卡")
-                .accessibilityLabel("只看有附件的交接卡")
-                // 只看验收未完成药丸：审卡前先把验收还没勾完的卡
-                // 挑出来，没写验收条件的卡不算，和状态、类型、
-                // 时间、备注、附件、关键字叠加筛，导出跟着走；
-                // 开关状态写在药丸上，忘了开过也看得出来。
-                Button { filterUncheckedAcceptanceOnly.toggle() } label: {
-                    Text("验收未完")
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(filterUncheckedAcceptanceOnly ? RelayPalette.paper : RelayPalette.muted)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 3)
-                        .background(filterUncheckedAcceptanceOnly ? RelayPalette.ink : Color.clear, in: Capsule())
-                        .overlay { Capsule().strokeBorder(RelayPalette.line).allowsHitTesting(false) }
-                }
-                .buttonStyle(.plain)
-                .fixedSize()
-                .help("只看验收清单还没勾完的交接卡")
-                .accessibilityLabel("只看验收未完成的交接卡")
+                .foregroundStyle(filterStatus == .all ? RelayPalette.muted : RelayPalette.accent)
+                .accessibilityLabel("交接状态")
+                .accessibilityValue(filterStatus.title)
+
+                Spacer(minLength: 0)
+                handoffFilterMenu
             }
+            .font(.system(size: 11, weight: .medium))
         }
+    }
+
+    private var handoffFilterMenu: some View {
+        let hasOptions = filterTarget != nil || filterSource != nil || filterKind != nil
+            || filterRange != .all || filterNotedOnly || filterAttachmentsOnly
+            || filterUncheckedAcceptanceOnly || grouping != .none || sortOrder != .oldestFirst
+        return Menu {
+            Picker("接收方", selection: $filterTarget) {
+                Text("全部接收方").tag(nil as UUID?)
+                ForEach(project.roles) { role in Text(role.name).tag(Optional(role.id)) }
+            }
+            Picker("来源", selection: $filterSource) {
+                Text("全部来源").tag(nil as UUID?)
+                ForEach(project.roles) { role in Text(role.name).tag(Optional(role.id)) }
+            }
+            Picker("类型", selection: $filterKind) {
+                Text("全部类型").tag(nil as CardKind?)
+                ForEach(CardKind.allCases, id: \.self) { kind in
+                    Text(kind.title).tag(Optional(kind))
+                }
+            }
+            Picker("时间范围", selection: $filterRange) {
+                ForEach(GlobalSearch.TimeRange.allCases) { range in Text(range.title).tag(range) }
+            }
+            Divider()
+            Toggle("只看有备注", isOn: $filterNotedOnly)
+            Toggle("只看有附件", isOn: $filterAttachmentsOnly)
+            Toggle("只看验收未完成", isOn: $filterUncheckedAcceptanceOnly)
+            Divider()
+            Picker("分组", selection: $grouping) {
+                ForEach(CardGroupingMode.allCases) { mode in Text(mode.title).tag(mode) }
+            }
+            Picker("排序", selection: $sortOrder) {
+                ForEach(CardSortOrder.allCases) { order in Text(order.title).tag(order) }
+            }
+            if filtering || hasOptions {
+                Divider()
+                Button("清除筛选、分组和排序") {
+                    filterStatus = .all
+                    filterTarget = nil
+                    filterSource = nil
+                    filterKind = nil
+                    filterRange = .all
+                    filterNotedOnly = false
+                    filterAttachmentsOnly = false
+                    filterUncheckedAcceptanceOnly = false
+                    filterQuery = ""
+                    grouping = .none
+                    sortOrder = .oldestFirst
+                }
+            }
+        } label: {
+            Label(hasOptions ? "已筛选" : "筛选与排序", systemImage: "line.3.horizontal.decrease")
+                .foregroundStyle(hasOptions ? RelayPalette.accent : RelayPalette.muted)
+        }
+        .menuStyle(.borderlessButton)
+        .fixedSize()
+        .accessibilityLabel("交接筛选与排序")
+        .accessibilityValue(hasOptions ? "已设置" : "默认")
     }
 
     private func cardRow(_ card: RelayCard) -> some View {
@@ -4648,11 +4409,5 @@ private struct HandoffPane: View {
         case .result: "arrow.turn.down.left"
         case .requirements: "arrow.triangle.branch"
         }
-    }
-}
-
-private extension AnyTransition {
-    static var relayRise: Self {
-        .asymmetric(insertion: .offset(y: 16).combined(with: .opacity), removal: .opacity)
     }
 }

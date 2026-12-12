@@ -1148,6 +1148,7 @@ struct CardReviewSheet: View {
     var advance: ((UUID) -> Void)? = nil
 
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var editing: RelayCard?
     @State private var confirmation: ReviewConfirmation?
     @State private var error: String?
@@ -1292,13 +1293,13 @@ struct CardReviewSheet: View {
             // 还是自己没权限；接收分支归档了发不出去、正在执行要等它结束。
             // 只有待确认卡才有确认按钮，别的状态不显示这行。
             if card.status == .pending {
-                if project.role(card.target)?.archived == true {
+                if recipient == nil || recipient?.archived == true {
                     HStack(spacing: 5) {
                         Image(systemName: "exclamationmark.triangle.fill")
                             .font(.system(size: 11, weight: .semibold))
                             .foregroundStyle(RelayPalette.warning)
                             .accessibilityHidden(true)
-                        Text("接收分支已归档，无法发送；恢复分支后才能确认。")
+                        Text(recipient == nil ? "接收分支已不存在。" : "恢复接收分支后即可发送。")
                             .font(.system(size: 12))
                             .foregroundStyle(RelayPalette.warning)
                     }
@@ -1308,7 +1309,7 @@ struct CardReviewSheet: View {
                             .font(.system(size: 11, weight: .semibold))
                             .foregroundStyle(RelayPalette.warning)
                             .accessibilityHidden(true)
-                        Text("接收分支正在执行，等它结束再确认发送。")
+                        Text("接收分支正在执行。结束后即可发送。")
                             .font(.system(size: 12))
                             .foregroundStyle(RelayPalette.warning)
                     }
@@ -1543,6 +1544,7 @@ struct CardReviewSheet: View {
                         Capsule().fill(RelayPalette.line)
                         Capsule().fill(RelayPalette.sent)
                             .frame(width: max(0, proxy.size.width * AcceptanceChecklist.progress(items: items)))
+                            .animation(reduceMotion ? nil : RelayMotion.state, value: items.map(\.checked))
                     }
                 }
                 .frame(height: 4)
@@ -1678,6 +1680,19 @@ struct CardReviewSheet: View {
         if let next = nextPendingID { advance?(next) } else { dismiss() }
     }
 
+    private func sendCard(opening targetID: UUID? = nil) {
+        store.confirmCard(cardID)
+        if let storeError = store.errorMessage {
+            error = storeError
+            store.errorMessage = nil
+        } else if let targetID {
+            store.selectRole(targetID)
+            dismiss()
+        } else {
+            advanceOrDismiss()
+        }
+    }
+
     @ViewBuilder
     private func buttons(card: RelayCard, in project: RelayProject) -> some View {
         if let editing {
@@ -1695,99 +1710,64 @@ struct CardReviewSheet: View {
             .keyboardShortcut(.defaultAction)
             .disabled(editing.title.trimmed.isEmpty || editing.brief.trimmed.isEmpty)
         } else {
+            let target = project.role(card.target).flatMap { $0.archived ? nil : $0 }
+            let canSend = target != nil && !store.isRunning(card.target)
+            let canReconcile = card.status == .uncertain || card.status == .failed
             Button("关闭") { dismiss() }.relayAction().keyboardShortcut(.cancelAction)
-            // 看完卡直接跳到接收分支的对话，不用再去侧边栏找。
-            if let target = project.role(card.target), !target.archived {
-                Button {
-                    store.selectRole(target.id)
-                    dismiss()
-                } label: {
-                    Label("打开\(target.name)分支", systemImage: "bubble.left")
+            if let previous = previousPendingID, card.status == .pending {
+                Button { advance?(previous) } label: {
+                    Label("上一张待确认", systemImage: "chevron.left").labelStyle(.iconOnly)
                 }
                 .relayAction()
-                .help("打开接收分支的对话")
+                .help("上一张待确认")
             }
-            // 复制为新卡（Linear 复制议题的思路）：同类任务反复派时不用让
-            // AI 重新生成，副本是新的待确认卡，跳过去改几个字就能审；
-            // 只给任务卡，回传/子需求卡绑着原任务关联，复制会串账。
-            if card.kind == .task {
-                Button("复制为新卡") {
-                    if let newID = store.duplicateCard(cardID, in: project.id) {
-                        advance?(newID)
-                    }
+            if let next = nextPendingID, card.status == .pending {
+                Button { advance?(next) } label: {
+                    Label("下一张待确认", systemImage: "chevron.right").labelStyle(.iconOnly)
                 }
                 .relayAction()
-                .help("复制一张同样的待确认卡，口令、验收、备注和附件照搬")
+                .help(pendingRemaining > 0 ? "还有 \(pendingRemaining) 张待确认" : "下一张待确认")
             }
-            if card.status == .pending {
-                Button("撤销卡片", role: .destructive) { confirmation = .cancel }
-                    .relayAction()
-                Button("编辑") { editing = card }.relayAction()
-                // 回看上一张待确认：审到一半想对照刚审过的那张，
-                // 不用关掉详情再去列表里找；没有上一张时不显示。
-                if let previous = previousPendingID {
-                    Button {
-                        advance?(previous)
-                    } label: {
-                        Label("上一张待确认", systemImage: "chevron.left")
-                    }
-                    .relayAction()
-                    .help("跳到上一张待确认")
-                }
-                // 逐张审卡：不用关掉详情页再点下一张，直接跳过去；
-                // 没有下一张时不显示，审完确认就关掉。
-                if let next = nextPendingID {
-                    Button {
-                        advance?(next)
-                    } label: {
-                        Label("下一张待确认", systemImage: "chevron.right")
-                    }
-                    .relayAction()
-                    .help(pendingRemaining > 0 ? "还有 \(pendingRemaining) 张待确认" : "跳到下一张待确认")
-                }
-                Button {
-                    store.confirmCard(cardID)
-                    if let storeError = store.errorMessage {
-                        error = storeError
-                        store.errorMessage = nil
-                    } else {
-                        advanceOrDismiss()
-                    }
-                } label: {
-                    Label("确认发送", systemImage: "arrow.up.right")
-                }
-                .relayAction(prominent: true)
-                // 键盘确认（Linear 收件箱键盘流的思路）：逐张审卡时看完
-                // 一张按 ⌘↩ 就确认并跳下一张，不用鼠标摸到按钮；只在
-                // 预览态有这个按钮，编辑态的 ⌘↩ 不会误发。禁用条件和
-                // 点按钮同一套，接收分支归档或执行中时按了也没反应。
-                .keyboardShortcut(.return, modifiers: .command)
-                .disabled(project.role(card.target)?.archived != false || store.isRunning(card.target))
-                .help("把口令发给当前接收分支（⌘↩）")
-                // 确认后直接看接收分支跑起来：确认完通常就想盯着目标分支
-                // 的执行，不用关掉详情页再去侧边栏找；接收分支正在执行或
-                // 已归档时不给，和“确认发送”是同一套禁用条件。
-                if let target = project.role(card.target), !target.archived {
-                    Button {
-                        store.confirmCard(cardID)
-                        if let storeError = store.errorMessage {
-                            error = storeError
-                            store.errorMessage = nil
-                        } else {
+            if target != nil || card.kind == .task || card.status == .pending || canReconcile {
+                Menu {
+                    if let target {
+                        Button("打开接收对话") {
                             store.selectRole(target.id)
                             dismiss()
                         }
-                    } label: {
-                        Label("确认并打开\(target.name)分支", systemImage: "arrow.up.right.circle")
+                        if card.status == .pending && canSend {
+                            Button("确认发送并打开接收对话") { sendCard(opening: target.id) }
+                        }
                     }
-                    .relayAction()
-                    .disabled(store.isRunning(card.target))
-                    .help("把口令发给接收分支，并打开它的对话看执行")
+                    if card.kind == .task {
+                        Button("复制为新卡") {
+                            if let newID = store.duplicateCard(cardID, in: project.id) {
+                                advance?(newID)
+                            }
+                        }
+                    }
+                    if card.status == .pending || canReconcile {
+                        Button("撤销卡片…", role: .destructive) { confirmation = .cancel }
+                    }
+                } label: {
+                    Label("更多卡片操作", systemImage: "ellipsis").labelStyle(.iconOnly)
                 }
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .relayAction()
+                .help("更多卡片操作")
             }
-            if card.status == .uncertain || card.status == .failed {
-                Button("撤销卡片", role: .destructive) { confirmation = .cancel }
-                    .relayAction()
+            if card.status == .pending {
+                Button("编辑") { editing = card }.relayAction()
+                Button { sendCard() } label: {
+                    Label("确认发送", systemImage: "arrow.up.right")
+                }
+                .relayAction(prominent: true)
+                .keyboardShortcut(.return, modifiers: .command)
+                .disabled(!canSend)
+                .help("把口令发给接收分支（⌘↩）")
+            }
+            if canReconcile {
                 Button("记为已送达") {
                     confirmation = .recover(delivered: true)
                 }
@@ -1798,11 +1778,8 @@ struct CardReviewSheet: View {
                 .relayAction()
             }
             if card.status == .cancelled {
-                // 恢复为待确认：点错撤销时卡就这么没了，口令、验收、备注
-                // 都还在记录里，恢复回来接着审，不用让 AI 重新生成一张。
                 Button("恢复为待确认") { store.restoreCard(cardID) }
                     .relayAction()
-                    .help("把这张已撤销的卡恢复成待确认，接着审")
             }
         }
     }
@@ -2018,6 +1995,7 @@ struct TemplatesSheet: View {
 /// 按消息顺序排，点一下打开文件，图片点一下在应用里看大图；
 /// 文件被外部删掉时写明打不开，不报错。
 struct AttachmentsSheet: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let store: RelayStore
     let role: RelayRole
     let messages: [RelayMessage]
@@ -2208,7 +2186,7 @@ struct AttachmentsSheet: View {
                     // 不跟过去就不知道回车会打开哪个。
                     .onChange(of: selectedIndex) { _, _ in
                         guard !filtered.isEmpty else { return }
-                        withAnimation { proxy.scrollTo(safeSelectedIndex) }
+                        withAnimation(reduceMotion ? nil : RelayMotion.feedback) { proxy.scrollTo(safeSelectedIndex) }
                     }
                     }
                     if !filtered.isEmpty {
@@ -2714,6 +2692,7 @@ struct DiagnosticsSheet: View {
 /// 全局搜索面板（Slack 全局搜索的思路）：记得一句话、不记得在哪个分支时，
 /// 在整个项目里搜，点一下结果就切到那个分支、滚到那条消息。
 struct GlobalSearchSheet: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let store: RelayStore
     @State private var query = ""
     @State private var sort: GlobalSearch.Sort
@@ -3902,7 +3881,7 @@ struct GlobalSearchSheet: View {
                     // 不跟过去就不知道回车会打开哪一条。
                     .onChange(of: selectedIndex) { _, _ in
                         guard !navigationItems.isEmpty else { return }
-                        withAnimation { proxy.scrollTo(navigationItems[safeSelectedIndex].id) }
+                        withAnimation(reduceMotion ? nil : RelayMotion.feedback) { proxy.scrollTo(navigationItems[safeSelectedIndex].id) }
                     }
                     HStack(spacing: 12) {
                         Text("↑↓ 移动 · 回车 打开 · Esc 关闭")
@@ -3936,6 +3915,7 @@ struct GlobalSearchSheet: View {
 /// 点一下切到那个项目、打开卡片详情；没有待确认时显示空态。
 /// 跳卡走 store.jumpToCard：它会关掉本面板，工作台再弹卡片详情。
 struct PendingOverviewSheet: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let store: RelayStore
     @Environment(\.dismiss) private var dismiss
     // 只看超期：总览里几十张待确认卡时，先把放超过一天的挑出来审，
@@ -4601,7 +4581,7 @@ struct PendingOverviewSheet: View {
                     // 不跟过去就不知道回车会打开哪一张。
                     .onChange(of: selectedIndex) { _, _ in
                         guard !navigationItems.isEmpty else { return }
-                        withAnimation { proxy.scrollTo(navigationItems[safeSelectedIndex].id) }
+                        withAnimation(reduceMotion ? nil : RelayMotion.feedback) { proxy.scrollTo(navigationItems[safeSelectedIndex].id) }
                     }
                     HStack(spacing: 12) {
                         Text("↑↓ 移动 · 回车 打开 · Esc 关闭")
@@ -4701,6 +4681,7 @@ private struct StarredRoleOption: Identifiable {
 /// 分支里，以前只能进每个分支开“只看收藏”一条条翻；一览按项目、分支
 /// 分段列出全部收藏，点一下切到那个项目、跳到那条消息。
 struct StarredOverviewSheet: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let store: RelayStore
     @Environment(\.dismiss) private var dismiss
     // 收藏关键字搜索（Slack Saved Items 的搜索思路）：收藏攒多了只记得
@@ -5284,7 +5265,7 @@ struct StarredOverviewSheet: View {
                     // 不跟过去就不知道回车会跳到哪一条。
                     .onChange(of: selectedIndex) { _, _ in
                         guard !navigationItems.isEmpty else { return }
-                        withAnimation { proxy.scrollTo(navigationItems[safeSelectedIndex].message.id) }
+                        withAnimation(reduceMotion ? nil : RelayMotion.feedback) { proxy.scrollTo(navigationItems[safeSelectedIndex].message.id) }
                     }
                     HStack(spacing: 12) {
                         Text("↑↓ 移动 · 回车 打开 · Esc 关闭")

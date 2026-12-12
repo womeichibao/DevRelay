@@ -523,6 +523,7 @@ struct WorkflowTests {
         try tests.branchAttachmentsMarkdownListsShownEntries()
         try tests.branchAttachmentsEntryHasMessageDate()
         try tests.attachmentExportUniqueNameDedupes()
+        try tests.attachmentSavePreservesExistingFileOnReadFailure()
         try tests.attachmentExportPlanSkipsMissingFiles()
         try tests.attachmentFolderExpansionExpandsTopLevelFiles()
         try tests.conversationExportHTMLStructuresPage()
@@ -1602,13 +1603,17 @@ struct WorkflowTests {
         store.addProject(name: "示例", directory: directory.path)
         let role = try require(store.role)
         try check(store.send("核对退款规则"))
+        try check(store.send("排队核对验收条件"))
         try await waitForTurns(store)
+        try check(store.queuedCount(for: role.id) == 1)
         try check(store.lastTurnError[role.id] == "模拟失败。")
+        try check(store.errorMessage == nil)
         try check(store.canRetry(for: role.id))
         try check(store.retryLastTurn(for: role.id))
         try await waitForTurns(store)
         try check(store.lastTurnError[role.id] == nil)
-        try check(store.role?.messages.map(\.text) == ["核对退款规则", "第二次好了。"])
+        try check(store.queuedCount(for: role.id) == 0)
+        try check(store.role?.messages.map(\.text) == ["核对退款规则", "第二次好了。", "排队核对验收条件", "第二次好了。"])
     }
 
     func roleSearchFiltersByNameModelNote() throws {
@@ -2670,9 +2675,11 @@ struct WorkflowTests {
             QuickSwitchItem(id: UUID(), name: "主业务", project: "示例", projectID: projectID, model: "gpt-5", pending: 0, archived: true, running: true),
         ]
         let all = QuickSwitch.filter(items, query: "")
-        try check(all.map(\.name) == ["开发", "测试", "主业务"])
-        try check(all.first?.running == true)
-        try check(all[1].running == false)
+        try check(all.map(\.name) == ["开发", "测试"].sorted {
+            $0.localizedStandardCompare($1) == .orderedAscending
+        } + ["主业务"])
+        try check(all.first { $0.name == "开发" }?.running == true)
+        try check(all.first { $0.name == "测试" }?.running == false)
         try check(all.last?.running == true)
     }
 
@@ -2685,8 +2692,8 @@ struct WorkflowTests {
             QuickSwitchItem(id: UUID(), name: "测试", project: "示例", projectID: projectID, model: "claude", pending: 0, archived: false),
         ]
         let all = QuickSwitch.filter(items, query: "")
-        try check(all.first?.note == "只写登录接口")
-        try check(all.last?.note == "")
+        try check(all.first { $0.name == "开发" }?.note == "只写登录接口")
+        try check(all.first { $0.name == "测试" }?.note == "")
         // 备注跟着条目走过过滤：按名字筛出来后备注还在。
         try check(QuickSwitch.filter(items, query: "开发").first?.note == "只写登录接口")
     }
@@ -2700,8 +2707,8 @@ struct WorkflowTests {
             QuickSwitchItem(id: UUID(), name: "测试", project: "示例", projectID: projectID, model: "claude", pending: 0, archived: false),
         ]
         let all = QuickSwitch.filter(items, query: "")
-        try check(all.first?.unread == 3)
-        try check(all.last?.unread == 0)
+        try check(all.first { $0.name == "开发" }?.unread == 3)
+        try check(all.first { $0.name == "测试" }?.unread == 0)
         // 未读数跟着条目走过过滤：按名字筛出来后未读数还在。
         try check(QuickSwitch.filter(items, query: "开发").first?.unread == 3)
     }
@@ -2715,8 +2722,8 @@ struct WorkflowTests {
             QuickSwitchItem(id: UUID(), name: "测试", project: "示例", projectID: projectID, model: "claude", pending: 0, archived: false),
         ]
         let all = QuickSwitch.filter(items, query: "")
-        try check(all.first?.draft == true)
-        try check(all.last?.draft == false)
+        try check(all.first { $0.name == "开发" }?.draft == true)
+        try check(all.first { $0.name == "测试" }?.draft == false)
         try check(QuickSwitch.filter(items, query: "开发").first?.draft == true)
     }
 
@@ -2730,8 +2737,8 @@ struct WorkflowTests {
             QuickSwitchItem(id: UUID(), name: "测试", project: "示例", projectID: projectID, model: "claude", pending: 0, archived: false),
         ]
         let all = QuickSwitch.filter(items, query: "")
-        try check(all.first?.lastMessageAt == lastMessageAt)
-        try check(all.last?.lastMessageAt == nil)
+        try check(all.first { $0.name == "开发" }?.lastMessageAt == lastMessageAt)
+        try check(all.first { $0.name == "测试" }?.lastMessageAt == nil)
         try check(QuickSwitch.filter(items, query: "开发").first?.lastMessageAt == lastMessageAt)
     }
 
@@ -11861,14 +11868,23 @@ struct WorkflowTests {
             return AgentReply(text: "已完成。")
         }
         store.addProject(name: "示例", directory: directory.path)
+        let projectID = try require(store.project?.id)
         let roleID = try require(store.role?.id)
         try check(store.send("第一句"))
         try check(store.isRunning(roleID))
         try check(store.send("第二句"))
         try check(store.queuedCount(for: roleID) == 1)
-        try await waitForTurns(store)
+        let otherDirectory = directory.appending(path: "another-project")
+        try FileManager.default.createDirectory(at: otherDirectory, withIntermediateDirectories: true)
+        store.addProject(name: "另一项目", directory: otherDirectory.path)
+        try check(store.project?.id != projectID)
+        for _ in 0..<200 where store.isRunning(roleID) {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        try check(!store.isRunning(roleID))
+        try check(store.project?.id != projectID)
         try check(store.queuedCount(for: roleID) == 0)
-        let userMessages = store.project?.role(roleID)?.messages.filter(\.isUser) ?? []
+        let userMessages = store.data.projects.first(where: { $0.id == projectID })?.role(roleID)?.messages.filter(\.isUser) ?? []
         try check(userMessages.map(\.text) == ["第一句", "第二句"])
     }
 
@@ -15023,6 +15039,26 @@ struct WorkflowTests {
         try check(plan.items.map(\.name) == ["报告.pdf", "报告 (2).pdf"])
         try check(plan.items.first?.source == real)
         try check(plan.skipped == 1)
+    }
+
+    func attachmentSavePreservesExistingFileOnReadFailure() throws {
+        let folder = try fixture()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let source = folder.appending(path: "原件.txt")
+        let target = folder.appending(path: "副本.txt")
+        let original = Data("已有内容".utf8)
+        let replacement = Data("新内容".utf8)
+        try original.write(to: target)
+        try check((try? AttachmentExport.saveCopy(from: source, to: target)) == nil)
+        let retained = try Data(contentsOf: target)
+        try check(retained == original)
+        try replacement.write(to: source)
+        try AttachmentExport.saveCopy(from: source, to: target)
+        let saved = try Data(contentsOf: target)
+        try check(saved == replacement)
+        try AttachmentExport.saveCopy(from: source, to: source)
+        let unchanged = try Data(contentsOf: source)
+        try check(unchanged == replacement)
     }
 
     func attachmentFolderExpansionExpandsTopLevelFiles() throws {

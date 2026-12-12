@@ -1850,8 +1850,8 @@ struct DevRelayApp: App {
                 // ⌘⌥⇧K 一次全撤回，菜单里写清几条；没有
                 // 排队时禁用。
                 Button(store.currentQueuedCount > 0
-                       ? "清空排队消息（\(store.currentQueuedCount) 条）"
-                       : "清空排队消息") { store.clearCurrentQueue() }
+                       ? "撤回全部排队消息（\(store.currentQueuedCount) 条）…"
+                       : "撤回全部排队消息…") { store.clearQueueRequest += 1 }
                     .keyboardShortcut("k", modifiers: [.command, .option, .shift])
                     .disabled(!store.canClearQueue)
                 // 复制全部排队消息（Slack 复制待发队列的键盘

@@ -5,6 +5,11 @@ import Foundation
 /// 序号不覆盖，磁盘上找不到的跳过不报错，调用方按跳过数写一句话。
 /// 纯函数，方便测试。
 enum AttachmentExport {
+    static func saveCopy(from source: URL, to destination: URL) throws {
+        let contents = try Data(contentsOf: source, options: .mappedIfSafe)
+        try contents.write(to: destination, options: .atomic)
+    }
+
     /// 导出时的目标文件名：同名第二个起加 " (2)"、" (3)"，后缀留在最后；
     /// 没有后缀的直接加序号；名字非法时给“附件”。
     static func uniqueName(_ name: String, used: inout Set<String>) -> String {

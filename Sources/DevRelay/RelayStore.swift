@@ -286,6 +286,7 @@ final class RelayStore {
     /// “对话”菜单的 ⌘⇧X 控制，对话视图看到次数变了就走现成的
     /// 导出保存面板，不用摸到对话头的导出菜单。
     var exportConversationRequest = 0
+    var clearQueueRequest = 0
     /// 导出当前对话为 PDF 的请求次数（只记内存）：由应用
     /// “对话”菜单的 ⌘⌥⇧Y 控制，对话视图看到次数变了就走
     /// 现成的导出保存面板（PDF 档），不用摸到对话头的
@@ -3968,8 +3969,12 @@ final class RelayStore {
         // 历史；主业务是项目的结构支柱，不能归档。正在执行或还有未完成交接
         // 时不能归档，先把卡处理完。
         guard let project, let role = project.role(id), role.kind != .business else { return false }
+        guard !isRunning(id), queuedCount(for: id) == 0 else {
+            errorMessage = "请先处理此分支正在执行或排队的消息，再归档。"
+            return false
+        }
         let unfinished: Set<CardStatus> = [.pending, .sending, .uncertain, .failed]
-        if isRunning(id) || project.cards.contains(where: {
+        if project.cards.contains(where: {
             ($0.source == id || $0.target == id) && unfinished.contains($0.status)
         }) {
             errorMessage = "请先处理这个对话的待确认或未完成交接。"
@@ -4079,6 +4084,9 @@ final class RelayStore {
         next.projects.removeAll { $0.id == id }
         if next.lastProject == id { next.lastProject = next.projects.first?.id }
         guard apply(next) else { return false }
+        for role in project.roles {
+            clearQueue(for: role.id)
+        }
         if selectedProjectID == id {
             selectedProjectID = next.projects.first?.id
             selectedRoleID = next.projects.first?.business?.id
@@ -4097,7 +4105,11 @@ final class RelayStore {
         // 留下来的都算已读，未读数按留下的条数算，不留时归零。
         role.messages = keepStarred ? role.messages.filter(\.starred) : []
         role.readCount = keepStarred ? role.messages.count : 0
-        return update(project.id) { $0.roles.replaceByID(role) }
+        guard update(project.id, { $0.roles.replaceByID(role) }) else { return false }
+        lastPrompt[roleID] = nil
+        lastTurnError[roleID] = nil
+        lastTurnDuration[roleID] = nil
+        return true
     }
 
     /// 置顶 / 取消置顶一个对话分支：置顶的在侧边栏排在前面，常用分支不用往下翻。
@@ -4495,21 +4507,22 @@ final class RelayStore {
             .compactMap { project.role($0) }
 
         do {
-            if isRunning(role.id) {
+            if isQueueing(for: role.id) {
                 // 排队发送：正在执行的轮次结束时自动发，不用等在原地。
                 // 附件在入队时就存到磁盘，草稿随之清掉，用户能接着加新附件。
+                let currentQueue = queuedMessages[role.id] ?? []
+                guard currentQueue.count < SendQueue.maximumQueued else {
+                    errorMessage = "排队已满（最多 \(SendQueue.maximumQueued) 条）。撤回或发出一条后即可继续排队。"
+                    return false
+                }
                 let files = try saveAttachments(drafts)
                 let entry = QueuedMessage(text: message, files: files, handoffTargets: targets,
                                           handoffAttachments: handoff.targetIDs.isEmpty ? nil : attachments,
                                           quoteID: quoteID,
                                           onDelivery: onDelivery)
-                guard let queue = SendQueue.enqueue(entry, into: queuedMessages[role.id] ?? []) else {
-                    errorMessage = "排队已满（最多 \(SendQueue.maximumQueued) 条），等本轮结束再发。"
-                    return false
-                }
                 let sent = Set(drafts.map(\.id))
                 attachmentDrafts[role.id]?.removeAll { sent.contains($0.id) }
-                queuedMessages[role.id] = queue
+                queuedMessages[role.id] = currentQueue + [entry]
                 return true
             }
 
@@ -4615,19 +4628,32 @@ final class RelayStore {
         return true
     }
 
-    /// 本轮结束时把排在第一位的消息发出去：口令、附件、@提及目标都在入队时
-    /// 算好了，这里直接进下一轮。分支没了或已归档时，排队的消息不再发。
-    private func drainQueue(for roleID: UUID) {
+    func isQueueing(for roleID: UUID) -> Bool {
+        isRunning(roleID) || queuedCount(for: roleID) > 0
+    }
+
+    func resumeQueue(for roleID: UUID) {
+        guard !isRunning(roleID), let project, project.role(roleID) != nil else { return }
+        drainQueue(for: roleID, in: project.id)
+    }
+
+    private func drainQueue(for roleID: UUID, in projectID: UUID) {
         guard let (next, rest) = queuedMessages[roleID].flatMap({ SendQueue.dequeue(from: $0) }),
-              let project, let role = project.role(roleID), !role.archived else {
+              let project = data.projects.first(where: { $0.id == projectID }),
+              let role = project.role(roleID), !role.archived else {
             queuedMessages[roleID] = nil
             return
         }
-        queuedMessages[roleID] = rest.isEmpty ? nil : rest
-        startTurn(project: project, role: role, message: next.text, files: next.files, cardID: nil,
-                  onDelivery: next.onDelivery,
-                  handoffTargets: next.handoffTargets, handoffAttachments: next.handoffAttachments,
-                  quoteID: next.quoteID)
+        do {
+            let resolved = try resolvedRole(role)
+            queuedMessages[roleID] = rest.isEmpty ? nil : rest
+            startTurn(project: project, role: resolved, message: next.text, files: next.files, cardID: nil,
+                      onDelivery: next.onDelivery,
+                      handoffTargets: next.handoffTargets, handoffAttachments: next.handoffAttachments,
+                      quoteID: next.quoteID)
+        } catch {
+            lastTurnError[roleID] = error.localizedDescription
+        }
     }
 
     /// 本项目还没看的消息总数：「对话」菜单里写出来，清之前
@@ -4744,6 +4770,9 @@ final class RelayStore {
     /// 的卡按启动恢复的规矩置为待核对，免得恢复后还以为它在发送。
     /// 恢复会写盘（apply 自带 .bak），旧数据还在备份里，恢复错了能再导回来。
     func importBackup(_ raw: Data) throws {
+        guard runningRoles.isEmpty, queuedMessages.isEmpty else {
+            throw RelayError("有正在执行或排队的消息。请先结束这些轮次，再恢复备份。")
+        }
         var next = try DataBackup.restore(from: raw)
         for project in next.projects.indices {
             for card in next.projects[project].cards.indices
@@ -4756,6 +4785,12 @@ final class RelayStore {
         let first = next.projects.first { $0.id == next.lastProject } ?? next.projects.first
         next.lastProject = first?.id
         guard apply(next) else { throw RelayError("恢复备份失败，数据没有改动。") }
+        lastPrompt.removeAll()
+        lastTurnError.removeAll()
+        lastTurnDuration.removeAll()
+        unreadDividerID = nil
+        unreadDividerCount = 0
+        jumpToMessageID = nil
         selectedProjectID = first?.id
         selectedRoleID = first?.lastRole.flatMap { first?.role($0) }?.id ?? first?.business?.id
     }
@@ -4775,9 +4810,15 @@ final class RelayStore {
     func retryLastTurn(for roleID: UUID) -> Bool {
         guard let project, let role = project.role(roleID), !role.archived, !isRunning(roleID),
               let prompt = lastPrompt[roleID], !prompt.isEmpty else { return false }
-        startTurn(project: project, role: role, message: prompt, files: [], cardID: nil,
-                  appendUserMessage: false)
-        return true
+        do {
+            let resolved = try resolvedRole(role)
+            startTurn(project: project, role: resolved, message: prompt, files: [], cardID: nil,
+                      appendUserMessage: false)
+            return true
+        } catch {
+            lastTurnError[roleID] = error.localizedDescription
+            return false
+        }
     }
 
     /// 当前分支能不能重新生成：「对话」菜单的禁用状态也看它，
@@ -5045,12 +5086,14 @@ final class RelayStore {
         // 只记普通对话的口令：派单（有 cardID）和 @提及交接（有 handoffTargets）不记，
         // 重新生成时不会重复派单或重复建卡。
         if cardID == nil && handoffTargets.isEmpty { lastPrompt[role.id] = request }
+        if cardID == nil && !handoffTargets.isEmpty { lastPrompt[role.id] = nil }
         var prompt = RelayProtocol.prompt(for: role, project: project, message: request,
                                          attachmentNotes: role.provider == .compatible ? "" : RelayInputFile.instructions(for: files),
                                          handoffTargets: handoffTargets)
         if !handoffTargets.isEmpty { prompt += RelayProtocol.handoffIntent(targets: handoffTargets) }
         let attachments = files.isEmpty ? nil : files.map(\.attachment)
         let directory = project.directory
+        let preservePausedQueue = cardID != nil && queuedCount(for: role.id) > 0
         runningRoles.insert(role.id)
         // 新一轮开始，上一轮的失败横幅就清掉：原因只留到下一轮开始。
         lastTurnError[role.id] = nil
@@ -5089,9 +5132,10 @@ final class RelayStore {
                 cancelTokens[role.id] = nil
                 // 轮次结束时代次加一：本轮迟到的流式进度会被 applyProgress 丢弃。
                 turnEpoch[role.id, default: 0] += 1
-                // 本轮结束，把排在第一位的消息发出去（有的话）；那一轮结束时
-                // 再发下一条，队列自己一轮一轮往下走。
-                drainQueue(for: role.id)
+                // 有失败原因时保留待发队列，等用户重试或继续发送。
+                if !preservePausedQueue, lastTurnError[role.id] == nil {
+                    drainQueue(for: role.id, in: project.id)
+                }
             }
             do {
                 let reply = try await run(role, directory, prompt, files, context)
@@ -5151,7 +5195,6 @@ final class RelayStore {
                     }
                 }
                 if cardID == nil {
-                    errorMessage = error.localizedDescription
                     lastTurnError[role.id] = error.localizedDescription
                 }
                 recordTurn(.failed, for: role.id, in: project.id, error: error.localizedDescription)
@@ -5332,8 +5375,7 @@ final class RelayStore {
             // 备份失败不拦保存，尽力而为。
             if FileManager.default.fileExists(atPath: dataURL.path) {
                 let backup = dataURL.appendingPathExtension("bak")
-                try? FileManager.default.removeItem(at: backup)
-                try? FileManager.default.copyItem(at: dataURL, to: backup)
+                try? Data(contentsOf: dataURL, options: .mappedIfSafe).write(to: backup, options: .atomic)
             }
             try encoder.encode(next).write(to: dataURL, options: .atomic)
             data = next
