@@ -804,7 +804,7 @@ struct RoleSettingsSheet: View {
     }
 }
 
-private struct SessionPickerSheet: View {
+struct SessionPickerSheet: View {
     let store: RelayStore
     let role: RelayRole
     // 解除绑定：绑错会话或这个会话在 CLI 里删了，留着绑定每次打开都报错；
