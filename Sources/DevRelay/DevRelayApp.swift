@@ -1036,6 +1036,46 @@ struct DevRelayApp: App {
                 Button("下一个验收未完成卡的分支") { store.jumpToNextUncheckedRole() }
                     .keyboardShortcut("k", modifiers: [.command, .control, .option])
                     .disabled(store.nextUncheckedRoleTarget == nil)
+                // 上一个验收未完成卡的分支：⌃⌥⌘K 跳过
+                // 头了 ⌃⌥⌘⇧K 直接退回去，不用绕一整
+                // 圈；没有别的分支有验收没勾完的卡时同
+                // 样禁用。
+                Button("上一个验收未完成卡的分支") { store.jumpToPreviousUncheckedRole() }
+                    .keyboardShortcut("k", modifiers: [.command, .control, .option, .shift])
+                    .disabled(store.previousUncheckedRoleTarget == nil)
+                // 下一个有附件待确认卡的分支（Slack 搜
+                // 索按内容类型筛的思路）：跟着截图或文
+                // 件一起派的卡散在几个分支里时，⌃⌥⌘L
+                // 挨个落到有附件卡的接收分支上连上下
+                // 文一起处理，不用开待处理总览只看有
+                // 附件再逐张点；没有别的分支有带附件
+                // 的待确认卡时禁用。⌃⌘E 是下一个有附
+                // 件消息的分支，这个键只跳有附件待确
+                // 认卡的。
+                Button("下一个有附件待确认卡的分支") { store.jumpToNextAttachmentPendingRole() }
+                    .keyboardShortcut("l", modifiers: [.command, .control, .option])
+                    .disabled(store.nextAttachmentPendingRoleTarget == nil)
+                // 上一个有附件待确认卡的分支：⌃⌥⌘L
+                // 跳过头了 ⌃⌥⌘⇧L 直接退回去，不用绕
+                // 一整圈；没有别的分支有带附件的待确
+                // 认卡时同样禁用。
+                Button("上一个有附件待确认卡的分支") { store.jumpToPreviousAttachmentPendingRole() }
+                    .keyboardShortcut("l", modifiers: [.command, .control, .option, .shift])
+                    .disabled(store.previousAttachmentPendingRoleTarget == nil)
+                // 下一个置顶分支（Slack 钉选频道巡视的
+                // 思路）：置顶就是标了「这几支最重
+                // 要」，⌃⌥⌘M 挨个落到各项目置顶的分
+                // 支上巡视，不用 ⌘K 只看置顶再敲字
+                // 选；没有别的分支置顶时禁用。
+                Button("下一个置顶分支") { store.jumpToNextPinnedRole() }
+                    .keyboardShortcut("m", modifiers: [.command, .control, .option])
+                    .disabled(store.nextPinnedRoleTarget == nil)
+                // 上一个置顶分支：⌃⌥⌘M 跳过头了
+                // ⌃⌥⌘⇧M 直接退回去，不用绕一整圈；
+                // 没有别的分支置顶时同样禁用。
+                Button("上一个置顶分支") { store.jumpToPreviousPinnedRole() }
+                    .keyboardShortcut("m", modifiers: [.command, .control, .option, .shift])
+                    .disabled(store.previousPinnedRoleTarget == nil)
                 Divider()
                 // 后退 / 前进到看过的分支（浏览器 / VS Code 的思路）：
                 // 在几个项目、几个分支之间来回跳着看时 ⌘[ 直接退回

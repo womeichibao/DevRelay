@@ -3110,6 +3110,110 @@ final class RelayStore {
         return true
     }
 
+    /// 上一个验收未完成卡的分支：「前往」菜单的
+    /// 禁用状态也看它，没有别的分支有验收没勾完
+    /// 的卡时菜单项是灰的。
+    var previousUncheckedRoleTarget: (projectID: UUID, roleID: UUID)? {
+        UncheckedJump.previousUnchecked(projects: data.projects,
+                                        currentProjectID: selectedProjectID,
+                                        currentRoleID: selectedRoleID)
+    }
+
+    /// 跳到上一个验收未完成卡的分支
+    /// （⌃⌥⌘⇧K）：⌃⌥⌘K 跳过头了直接退回去，
+    /// 不用绕一整圈；没有时什么都不做、返回
+    /// false。
+    @discardableResult
+    func jumpToPreviousUncheckedRole() -> Bool {
+        guard let target = previousUncheckedRoleTarget else { return false }
+        select(projectID: target.projectID, roleID: target.roleID)
+        return true
+    }
+
+    /// 下一个有附件待确认卡的分支（Slack 搜索按
+    /// 内容类型筛的思路）：「前往」菜单的禁用状
+    /// 态也看它，没有别的分支有带附件的待确认
+    /// 卡时菜单项是灰的。
+    var nextAttachmentPendingRoleTarget: (projectID: UUID, roleID: UUID)? {
+        AttachmentPendingJump.nextAttachmentPending(projects: data.projects,
+                                                    currentProjectID: selectedProjectID,
+                                                    currentRoleID: selectedRoleID)
+    }
+
+    /// 跳到下一个有附件待确认卡的分支
+    /// （⌃⌥⌘L）：跟着截图或文件一起派的卡散在
+    /// 几个分支里，挨个落到有附件卡的接收分支
+    /// 上连上下文一起处理，不用开待处理总览只
+    /// 看有附件再逐张点；跨项目先切项目、再切
+    /// 分支，和跳未读同一条路；没有时什么都不
+    /// 做、返回 false。⌃⌘E 是下一个有附件消息
+    /// 的分支，这个键只跳有附件待确认卡的。
+    @discardableResult
+    func jumpToNextAttachmentPendingRole() -> Bool {
+        guard let target = nextAttachmentPendingRoleTarget else { return false }
+        select(projectID: target.projectID, roleID: target.roleID)
+        return true
+    }
+
+    /// 上一个有附件待确认卡的分支：「前往」菜单
+    /// 的禁用状态也看它，没有别的分支有带附件
+    /// 的待确认卡时菜单项是灰的。
+    var previousAttachmentPendingRoleTarget: (projectID: UUID, roleID: UUID)? {
+        AttachmentPendingJump.previousAttachmentPending(projects: data.projects,
+                                                        currentProjectID: selectedProjectID,
+                                                        currentRoleID: selectedRoleID)
+    }
+
+    /// 跳到上一个有附件待确认卡的分支
+    /// （⌃⌥⌘⇧L）：⌃⌥⌘L 跳过头了直接退回
+    /// 去，不用绕一整圈；没有时什么都不做、返
+    /// 回 false。
+    @discardableResult
+    func jumpToPreviousAttachmentPendingRole() -> Bool {
+        guard let target = previousAttachmentPendingRoleTarget else { return false }
+        select(projectID: target.projectID, roleID: target.roleID)
+        return true
+    }
+
+    /// 下一个置顶分支（Slack 钉选频道巡视的思
+    /// 路）：「前往」菜单的禁用状态也看它，没有
+    /// 别的分支置顶时菜单项是灰的。
+    var nextPinnedRoleTarget: (projectID: UUID, roleID: UUID)? {
+        PinnedJump.nextPinned(projects: data.projects,
+                              currentProjectID: selectedProjectID,
+                              currentRoleID: selectedRoleID)
+    }
+
+    /// 跳到下一个置顶分支（⌃⌥⌘M）：置顶就是标
+    /// 了「这几支最重要」，挨个落到各项目置顶的
+    /// 分支上巡视，不用 ⌘K 只看置顶再敲字选；
+    /// 跨项目先切项目、再切分支，和跳未读同一
+    /// 条路；没有时什么都不做、返回 false。
+    @discardableResult
+    func jumpToNextPinnedRole() -> Bool {
+        guard let target = nextPinnedRoleTarget else { return false }
+        select(projectID: target.projectID, roleID: target.roleID)
+        return true
+    }
+
+    /// 上一个置顶分支：「前往」菜单的禁用状态也
+    /// 看它，没有别的分支置顶时菜单项是灰的。
+    var previousPinnedRoleTarget: (projectID: UUID, roleID: UUID)? {
+        PinnedJump.previousPinned(projects: data.projects,
+                                  currentProjectID: selectedProjectID,
+                                  currentRoleID: selectedRoleID)
+    }
+
+    /// 跳到上一个置顶分支（⌃⌥⌘⇧M）：⌃⌥⌘M
+    /// 跳过头了直接退回去，不用绕一整圈；没有
+    /// 时什么都不做、返回 false。
+    @discardableResult
+    func jumpToPreviousPinnedRole() -> Bool {
+        guard let target = previousPinnedRoleTarget else { return false }
+        select(projectID: target.projectID, roleID: target.roleID)
+        return true
+    }
+
     /// 正在看的分支新消息算已读：轮次里追加消息时，如果该分支正被看着，
     /// 已读数跟到当前消息数，免得切走再回来时把刚看过的消息算成未读。
     private func markReadIfSelected(_ roleID: UUID, in project: inout RelayProject) {

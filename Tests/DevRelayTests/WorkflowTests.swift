@@ -297,6 +297,11 @@ struct WorkflowTests {
         try tests.jumpNextNotedRoleShortcut()
         try tests.jumpPreviousNotedRoleShortcut()
         try tests.jumpNextUncheckedRoleShortcut()
+        try tests.jumpPreviousUncheckedRoleShortcut()
+        try tests.jumpNextAttachmentPendingRoleShortcut()
+        try tests.jumpPreviousAttachmentPendingRoleShortcut()
+        try tests.jumpNextPinnedRoleShortcut()
+        try tests.jumpPreviousPinnedRoleShortcut()
         try tests.reviewProjectNextUncheckedAcceptanceCardShortcut()
         try tests.copyDiagnosticsShortcut()
         try tests.exportDiagnosticsShortcut()
@@ -543,7 +548,7 @@ struct WorkflowTests {
         try tests.sidebarWidthClampsAndPersists()
         try tests.handoffPaneWidthClampsAndPersists()
         try tests.claudeSessionsCarryLastActive()
-        print("工作流、模型、项目设置、附件与 Markdown 2440 项检查通过。")
+        print("工作流、模型、项目设置、附件与 Markdown 2496 项检查通过。")
     }
 
     func routesApprovedTaskAndResult() async throws {
@@ -8401,6 +8406,219 @@ struct WorkflowTests {
         try check(KeyboardShortcuts.filter(query: "验收未完成卡的分支").contains { $0.id == "next-unchecked-role" })
     }
 
+    func jumpPreviousUncheckedRoleShortcut() throws {
+        // ⌃⌥⌘⇧K 跳上一个验收未完成卡的分支：没有
+        // 卡、或只有没写验收的卡时没有落点、菜单
+        // 项禁用；两个项目各有一支验收没勾完的卡
+        // 时，从乙的开发上一个退回甲的开发，再上一
+        // 个绕回乙的开发。快捷键已登记，敲“上一个
+        // 验收未完成”能查到。
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let other = directory.appending(path: "other")
+        try FileManager.default.createDirectory(at: other, withIntermediateDirectories: true)
+        let store = RelayStore(dataURL: directory.appending(path: "local.json")) { _, _, _, _, _ in
+            AgentReply(text: "好的。")
+        }
+        try check(store.previousUncheckedRoleTarget == nil)
+        try check(!store.jumpToPreviousUncheckedRole())
+        store.addProject(name: "甲", directory: directory.path)
+        let projectA = try require(store.project)
+        let businessA = try require(projectA.business)
+        let developerA = try require(projectA.roles.first { $0.kind == .developer })
+        store.saveCard(RelayCard(source: businessA.id, target: developerA.id,
+                                 title: "甲没写验收的", brief: "先派了再说"))
+        try check(store.previousUncheckedRoleTarget == nil)
+        store.saveCard(RelayCard(source: businessA.id, target: developerA.id,
+                                 title: "甲没勾完的", brief: "还差一条",
+                                 acceptance: "- 能登录\n- 能退出", checkedAcceptance: [0]))
+        store.addProject(name: "乙", directory: other.path)
+        let projectB = try require(store.project)
+        let businessB = try require(projectB.business)
+        let developerB = try require(projectB.roles.first { $0.kind == .developer })
+        store.saveCard(RelayCard(source: businessB.id, target: developerB.id,
+                                 title: "乙没勾完的", brief: "一条都没勾",
+                                 acceptance: "- 能支付"))
+        store.selectRole(developerB.id)
+        try check(store.jumpToPreviousUncheckedRole())
+        try check(store.selectedProjectID == projectA.id)
+        try check(store.selectedRoleID == developerA.id)
+        try check(store.jumpToPreviousUncheckedRole())
+        try check(store.selectedProjectID == projectB.id)
+        try check(store.selectedRoleID == developerB.id)
+        try check(KeyboardShortcuts.all.contains { $0.id == "prev-unchecked-role" && $0.keys == "⌃⌥⌘⇧K" })
+        try check(KeyboardShortcuts.filter(query: "上一个验收未完成").contains { $0.id == "prev-unchecked-role" })
+    }
+
+    func jumpNextAttachmentPendingRoleShortcut() throws {
+        // ⌃⌥⌘L 跳下一个有附件待确认卡的分支：没有
+        // 卡、或只有没带附件和附件空数组的卡时没
+        // 有落点、菜单项禁用；两个项目各有一支带
+        // 了附件的卡时，下一个先到本项目的开发，
+        // 再下一个绕回别项目的开发。快捷键已登
+        // 记，敲“有附件待确认卡的分支”能查到。
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let other = directory.appending(path: "other")
+        try FileManager.default.createDirectory(at: other, withIntermediateDirectories: true)
+        let store = RelayStore(dataURL: directory.appending(path: "local.json")) { _, _, _, _, _ in
+            AgentReply(text: "好的。")
+        }
+        try check(store.nextAttachmentPendingRoleTarget == nil)
+        try check(!store.jumpToNextAttachmentPendingRole())
+        store.addProject(name: "甲", directory: directory.path)
+        let projectA = try require(store.project)
+        let businessA = try require(projectA.business)
+        let developerA = try require(projectA.roles.first { $0.kind == .developer })
+        store.saveCard(RelayCard(source: businessA.id, target: developerA.id,
+                                 title: "甲没带附件的", brief: "先派了再说"))
+        store.saveCard(RelayCard(source: businessA.id, target: developerA.id,
+                                 title: "甲附件空数组的", brief: "写了等于没写",
+                                 attachments: []))
+        try check(store.nextAttachmentPendingRoleTarget == nil)
+        store.saveCard(RelayCard(source: businessA.id, target: developerA.id,
+                                 title: "甲带了截图的", brief: "照着图改",
+                                 attachments: [RelayAttachment(name: "登录页.png", isImage: true)]))
+        store.addProject(name: "乙", directory: other.path)
+        let projectB = try require(store.project)
+        let businessB = try require(projectB.business)
+        let developerB = try require(projectB.roles.first { $0.kind == .developer })
+        store.saveCard(RelayCard(source: businessB.id, target: developerB.id,
+                                 title: "乙带了日志的", brief: "看日志定位",
+                                 attachments: [RelayAttachment(name: "日志.txt", isImage: false)]))
+        // 当前在乙的主业务：下一个先到乙的开发，再
+        // 下一个绕回甲的开发。
+        try check(store.selectedRoleID == businessB.id)
+        try check(store.jumpToNextAttachmentPendingRole())
+        try check(store.selectedProjectID == projectB.id)
+        try check(store.selectedRoleID == developerB.id)
+        try check(store.jumpToNextAttachmentPendingRole())
+        try check(store.selectedProjectID == projectA.id)
+        try check(store.selectedRoleID == developerA.id)
+        try check(KeyboardShortcuts.all.contains { $0.id == "next-attachment-pending-role" && $0.keys == "⌃⌥⌘L" })
+        try check(KeyboardShortcuts.filter(query: "有附件待确认卡的分支").contains { $0.id == "next-attachment-pending-role" })
+    }
+
+    func jumpPreviousAttachmentPendingRoleShortcut() throws {
+        // ⌃⌥⌘⇧L 跳上一个有附件待确认卡的分支：没
+        // 有卡、或只有没带附件和附件空数组的卡时
+        // 没有落点、菜单项禁用；两个项目各有一支
+        // 带了附件的卡时，从乙的开发上一个退回甲
+        // 的开发，再上一个绕回乙的开发。快捷键已
+        // 登记，敲“上一个有附件”能查到。
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let other = directory.appending(path: "other")
+        try FileManager.default.createDirectory(at: other, withIntermediateDirectories: true)
+        let store = RelayStore(dataURL: directory.appending(path: "local.json")) { _, _, _, _, _ in
+            AgentReply(text: "好的。")
+        }
+        try check(store.previousAttachmentPendingRoleTarget == nil)
+        try check(!store.jumpToPreviousAttachmentPendingRole())
+        store.addProject(name: "甲", directory: directory.path)
+        let projectA = try require(store.project)
+        let businessA = try require(projectA.business)
+        let developerA = try require(projectA.roles.first { $0.kind == .developer })
+        store.saveCard(RelayCard(source: businessA.id, target: developerA.id,
+                                 title: "甲没带附件的", brief: "先派了再说"))
+        store.saveCard(RelayCard(source: businessA.id, target: developerA.id,
+                                 title: "甲附件空数组的", brief: "写了等于没写",
+                                 attachments: []))
+        try check(store.previousAttachmentPendingRoleTarget == nil)
+        store.saveCard(RelayCard(source: businessA.id, target: developerA.id,
+                                 title: "甲带了截图的", brief: "照着图改",
+                                 attachments: [RelayAttachment(name: "登录页.png", isImage: true)]))
+        store.addProject(name: "乙", directory: other.path)
+        let projectB = try require(store.project)
+        let businessB = try require(projectB.business)
+        let developerB = try require(projectB.roles.first { $0.kind == .developer })
+        store.saveCard(RelayCard(source: businessB.id, target: developerB.id,
+                                 title: "乙带了日志的", brief: "看日志定位",
+                                 attachments: [RelayAttachment(name: "日志.txt", isImage: false)]))
+        store.selectRole(developerB.id)
+        try check(store.jumpToPreviousAttachmentPendingRole())
+        try check(store.selectedProjectID == projectA.id)
+        try check(store.selectedRoleID == developerA.id)
+        try check(store.jumpToPreviousAttachmentPendingRole())
+        try check(store.selectedProjectID == projectB.id)
+        try check(store.selectedRoleID == developerB.id)
+        try check(KeyboardShortcuts.all.contains { $0.id == "prev-attachment-pending-role" && $0.keys == "⌃⌥⌘⇧L" })
+        try check(KeyboardShortcuts.filter(query: "上一个有附件").contains { $0.id == "prev-attachment-pending-role" })
+    }
+
+    func jumpNextPinnedRoleShortcut() throws {
+        // ⌃⌥⌘M 跳下一个置顶分支：没置顶任何分支时
+        // 没有落点、菜单项禁用；两个项目各置顶一
+        // 支开发时，从乙的主业务下一个绕回甲的开
+        // 发，再下一个到乙的开发（置顶的排在本项
+        // 目段最前）。快捷键已登记，敲“下一个置顶”
+        // 能查到。
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let other = directory.appending(path: "other")
+        try FileManager.default.createDirectory(at: other, withIntermediateDirectories: true)
+        let store = RelayStore(dataURL: directory.appending(path: "local.json")) { _, _, _, _, _ in
+            AgentReply(text: "好的。")
+        }
+        try check(store.nextPinnedRoleTarget == nil)
+        try check(!store.jumpToNextPinnedRole())
+        store.addProject(name: "甲", directory: directory.path)
+        let projectA = try require(store.project)
+        let developerA = try require(projectA.roles.first { $0.kind == .developer })
+        store.togglePin(developerA.id)
+        store.addProject(name: "乙", directory: other.path)
+        let projectB = try require(store.project)
+        let businessB = try require(projectB.business)
+        let developerB = try require(projectB.roles.first { $0.kind == .developer })
+        store.togglePin(developerB.id)
+        // 当前在乙的主业务：摊平顺序里置顶的开发排
+        // 在各项目段最前，下一个绕回甲的开发，再下
+        // 一个到乙的开发。
+        try check(store.selectedRoleID == businessB.id)
+        try check(store.jumpToNextPinnedRole())
+        try check(store.selectedProjectID == projectA.id)
+        try check(store.selectedRoleID == developerA.id)
+        try check(store.jumpToNextPinnedRole())
+        try check(store.selectedProjectID == projectB.id)
+        try check(store.selectedRoleID == developerB.id)
+        try check(KeyboardShortcuts.all.contains { $0.id == "next-pinned-role" && $0.keys == "⌃⌥⌘M" })
+        try check(KeyboardShortcuts.filter(query: "下一个置顶").contains { $0.id == "next-pinned-role" })
+    }
+
+    func jumpPreviousPinnedRoleShortcut() throws {
+        // ⌃⌥⌘⇧M 跳上一个置顶分支：没置顶任何分支
+        // 时没有落点、菜单项禁用；两个项目各置顶
+        // 一支开发时，从乙的开发上一个退回甲的开
+        // 发，再上一个绕回乙的开发。快捷键已登
+        // 记，敲“上一个置顶”能查到。
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let other = directory.appending(path: "other")
+        try FileManager.default.createDirectory(at: other, withIntermediateDirectories: true)
+        let store = RelayStore(dataURL: directory.appending(path: "local.json")) { _, _, _, _, _ in
+            AgentReply(text: "好的。")
+        }
+        try check(store.previousPinnedRoleTarget == nil)
+        try check(!store.jumpToPreviousPinnedRole())
+        store.addProject(name: "甲", directory: directory.path)
+        let projectA = try require(store.project)
+        let developerA = try require(projectA.roles.first { $0.kind == .developer })
+        store.togglePin(developerA.id)
+        store.addProject(name: "乙", directory: other.path)
+        let projectB = try require(store.project)
+        let developerB = try require(projectB.roles.first { $0.kind == .developer })
+        store.togglePin(developerB.id)
+        store.selectRole(developerB.id)
+        try check(store.jumpToPreviousPinnedRole())
+        try check(store.selectedProjectID == projectA.id)
+        try check(store.selectedRoleID == developerA.id)
+        try check(store.jumpToPreviousPinnedRole())
+        try check(store.selectedProjectID == projectB.id)
+        try check(store.selectedRoleID == developerB.id)
+        try check(KeyboardShortcuts.all.contains { $0.id == "prev-pinned-role" && $0.keys == "⌃⌥⌘⇧M" })
+        try check(KeyboardShortcuts.filter(query: "上一个置顶").contains { $0.id == "prev-pinned-role" })
+    }
+
     func reviewProjectNextUncheckedAcceptanceCardShortcut() throws {
         // ⌃⌘⇧Z 审本项目下一张验收未完成卡：没建项
         // 目、或本项目只有没写验收和全勾完的卡时没
@@ -14338,7 +14556,7 @@ struct WorkflowTests {
         // 敲“附件”也能搜到这一条。
         let shortcuts = KeyboardShortcuts.all
         try check(shortcuts.contains { $0.id == "attachments" && $0.keys == "⌘⇧A" })
-        try check(KeyboardShortcuts.filter(query: "附件").map(\.id) == ["attachments", "next-attachment", "prev-attachment", "add-attachment", "clear-draft-attachments", "copy-role-attachments", "export-role-attachments", "copy-project-attachments", "export-project-attachments", "next-attachment-role", "prev-attachment-role", "copy-all-attachments", "export-all-attachments", "copy-all-attachment-pending", "export-all-attachment-pending", "copy-project-attachment-pending", "export-project-attachment-pending", "copy-role-attachment-pending", "export-role-attachment-pending", "review-next-attachment-card", "review-project-next-attachment-card"])
+        try check(KeyboardShortcuts.filter(query: "附件").map(\.id) == ["attachments", "next-attachment", "prev-attachment", "add-attachment", "clear-draft-attachments", "copy-role-attachments", "export-role-attachments", "copy-project-attachments", "export-project-attachments", "next-attachment-role", "prev-attachment-role", "copy-all-attachments", "export-all-attachments", "copy-all-attachment-pending", "export-all-attachment-pending", "copy-project-attachment-pending", "export-project-attachment-pending", "copy-role-attachment-pending", "export-role-attachment-pending", "review-next-attachment-card", "review-project-next-attachment-card", "next-attachment-pending-role", "prev-attachment-pending-role"])
     }
 
     func findShortcutsAreListed() throws {
