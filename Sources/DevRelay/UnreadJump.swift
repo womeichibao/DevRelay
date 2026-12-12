@@ -154,3 +154,59 @@ enum DraftJump {
         return nil
     }
 }
+
+/// 有待确认卡的分支之间跳转（Linear 审队列按分支走的
+/// 思路）：待确认卡散在几个项目、几个接收分支上时，
+/// ⌘⇧P 直接弹最老的一张审，⌘⌥⇧→ 是先落到有卡等着
+/// 审的分支上看上下文，再决定审哪张；按项目顺序、项
+/// 目内侧边栏顺序（置顶在前）从当前分支往后/往前找，
+/// 找不到绕回开头/末尾。已归档分支不算（侧边栏收在
+/// 已归档里），当前分支本身不算（正在看的这支有卡也
+/// 不原地打转）。纯函数，方便测试。
+enum PendingJump {
+    /// 有待确认卡指向的分支 id 集合：只算待确认状态，
+    /// 已送达、已回传、已撤销的卡不算。
+    static func pendingRoleIDs(in project: RelayProject) -> Set<UUID> {
+        Set(project.cards.filter { $0.status == .pending }.map(\.target))
+    }
+
+    static func nextPending(projects: [RelayProject],
+                            currentProjectID: UUID?,
+                            currentRoleID: UUID?) -> (projectID: UUID, roleID: UUID)? {
+        let ordered = UnreadJump.ordered(projects: projects)
+        guard !ordered.isEmpty else { return nil }
+        var pending: [UUID: Set<UUID>] = [:]
+        for project in projects { pending[project.id] = pendingRoleIDs(in: project) }
+        let start = ordered.firstIndex {
+            $0.projectID == currentProjectID && $0.role.id == currentRoleID
+        }.map { $0 + 1 } ?? 0
+        for offset in 0..<ordered.count {
+            let entry = ordered[(start + offset) % ordered.count]
+            if entry.projectID == currentProjectID && entry.role.id == currentRoleID { continue }
+            if pending[entry.projectID]?.contains(entry.role.id) == true {
+                return (projectID: entry.projectID, roleID: entry.role.id)
+            }
+        }
+        return nil
+    }
+
+    static func previousPending(projects: [RelayProject],
+                                currentProjectID: UUID?,
+                                currentRoleID: UUID?) -> (projectID: UUID, roleID: UUID)? {
+        let ordered = UnreadJump.ordered(projects: projects)
+        guard !ordered.isEmpty else { return nil }
+        var pending: [UUID: Set<UUID>] = [:]
+        for project in projects { pending[project.id] = pendingRoleIDs(in: project) }
+        let start = ordered.firstIndex {
+            $0.projectID == currentProjectID && $0.role.id == currentRoleID
+        }.map { $0 - 1 } ?? ordered.count - 1
+        for offset in 0..<ordered.count {
+            let entry = ordered[((start - offset) % ordered.count + ordered.count) % ordered.count]
+            if entry.projectID == currentProjectID && entry.role.id == currentRoleID { continue }
+            if pending[entry.projectID]?.contains(entry.role.id) == true {
+                return (projectID: entry.projectID, roleID: entry.role.id)
+            }
+        }
+        return nil
+    }
+}

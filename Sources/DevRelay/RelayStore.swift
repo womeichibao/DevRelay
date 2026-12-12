@@ -1161,6 +1161,42 @@ final class RelayStore {
         return instructions
     }
 
+    /// 常用口令模板条数：「对话」菜单里写出来，复制
+    /// 前知道会抄走几条；只算标题正文都有效的，和模
+    /// 板清单同一口径。
+    var templateCount: Int {
+        data.promptTemplates.count {
+            PromptTemplates.isValid(title: $0.title, body: $0.body)
+        }
+    }
+
+    /// 全部口令模板清单 Markdown（Raycast Snippets
+    /// 复制清单的键盘思路）：模板整份贴进文档或发给
+    /// 同事看时 ⌘⌥⇧. 直接进剪贴板，不用先开模板管
+    /// 理一条一条抄；标题正文都写，顺序和模板管理
+    /// 里一致。一条模板都没有时为 nil，菜单项跟着禁
+    /// 用。⌘⇧L 是管理模板，⌘⌥⇧. 是整份抄走。
+    var allTemplatesMarkdown: String? {
+        let markdown = PromptTemplates.markdown(data.promptTemplates)
+        return markdown.isEmpty ? nil : markdown
+    }
+
+    /// 快捷键一览条数：「帮助」菜单里写出来，复制前
+    /// 知道会抄走几条。
+    var shortcutCount: Int {
+        KeyboardShortcuts.all.count
+    }
+
+    /// 整份快捷键一览文本（Raycast 命令面板复制清单
+    /// 的键盘思路）：快捷键攒了一百多条，整份贴进笔
+    /// 记或发给同事时 ⌘⌥⇧/ 直接进剪贴板，不用先开
+    /// 一览再点复制；和一览复制全部同一份
+    /// KeyboardShortcuts.text。⌘/ 是打开一览，多按
+    /// ⌥⇧ 是整份抄走。
+    var shortcutsText: String {
+        KeyboardShortcuts.text(items: KeyboardShortcuts.all)
+    }
+
     /// 下一张要审的待确认卡（Linear 审队列的思路）：全部项目里
     /// 最老的一张先审，积压最久的最容易超期被漏掉，和待处理
     /// 总览最老优先同一口径；没有待确认卡时为 nil，菜单项禁用。
@@ -1923,6 +1959,47 @@ final class RelayStore {
     @discardableResult
     func jumpToPreviousDraft() -> Bool {
         guard let target = previousDraftTarget else { return false }
+        select(projectID: target.projectID, roleID: target.roleID)
+        return true
+    }
+
+    /// 下一个有待确认卡的分支（Linear 审队列按分支走
+    /// 的思路）：「前往」菜单的禁用状态也看它，没有别
+    /// 的分支有卡等着审时菜单项是灰的。
+    var nextPendingRoleTarget: (projectID: UUID, roleID: UUID)? {
+        PendingJump.nextPending(projects: data.projects,
+                                currentProjectID: selectedProjectID,
+                                currentRoleID: selectedRoleID)
+    }
+
+    /// 跳到下一个有待确认卡的分支（⌘⌥⇧→）：先落到
+    /// 有卡等着审的分支上看上下文，再决定审哪张，不用
+    /// 在待处理总览里翻；跨项目先切项目、再切分支，和
+    /// 跳未读同一条路；没有时什么都不做、返回 false。
+    /// ⌘⌥→ 是下一个项目，多按一个 ⇧ 是下一个有待确
+    /// 认卡的分支。
+    @discardableResult
+    func jumpToNextPendingRole() -> Bool {
+        guard let target = nextPendingRoleTarget else { return false }
+        select(projectID: target.projectID, roleID: target.roleID)
+        return true
+    }
+
+    /// 上一个有待确认卡的分支：「前往」菜单的禁用状
+    /// 态也看它，没有别的分支有卡等着审时菜单项是灰
+    /// 的。
+    var previousPendingRoleTarget: (projectID: UUID, roleID: UUID)? {
+        PendingJump.previousPending(projects: data.projects,
+                                    currentProjectID: selectedProjectID,
+                                    currentRoleID: selectedRoleID)
+    }
+
+    /// 跳到上一个有待确认卡的分支（⌘⌥⇧←）：⌘⌥⇧→
+    /// 跳过头了直接退回去，不用绕一整圈；没有时什么都
+    /// 不做、返回 false。
+    @discardableResult
+    func jumpToPreviousPendingRole() -> Bool {
+        guard let target = previousPendingRoleTarget else { return false }
         select(projectID: target.projectID, roleID: target.roleID)
         return true
     }
