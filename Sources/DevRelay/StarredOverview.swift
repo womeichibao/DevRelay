@@ -67,4 +67,55 @@ enum StarredOverview {
             total + project.roles.reduce(0) { $0 + $1.messages.count(where: \.starred) }
         }
     }
+
+    /// 把一览现在列出来的收藏导出成 Markdown（Slack Saved Items 导出 /
+    /// Notion 把要点带走的思路）：星标攒的是要点，想整份贴进复盘或
+    /// 文档时以前只能一条一条跳过去抄。按一览的分组写：项目一段、
+    /// 分支一小节（已归档注明），每条写发言人、回答模型、时间和正文
+    /// 全文；搜了关键字时导的就是筛出来的这几条，和屏幕上一致。
+    /// 正文走对话导出同一口径（用户消息剥掉角色前缀、AI 回复剥掉
+    /// 交接块）；分支或项目找不到了退回可搜索文本，不编造。纯函数，
+    /// 方便测试。
+    static func markdown(groups: [Group], projects: [RelayProject]) -> String {
+        let total = groups.reduce(0) { $0 + $1.count }
+        var lines = ["# 收藏一览", "", "共 \(total) 条收藏。"]
+        for group in groups {
+            lines.append("")
+            lines.append("## \(group.project.name) · \(group.count) 条")
+            for section in group.sections {
+                lines.append("")
+                lines.append(section.archived
+                             ? "### \(section.roleName)（已归档） · \(section.entries.count) 条"
+                             : "### \(section.roleName) · \(section.entries.count) 条")
+                for entry in section.entries {
+                    let project = projects.first { $0.id == entry.projectID }
+                    let role = project?.role(entry.roleID)
+                    let text = if let project, let role {
+                        ConversationExport.displayText(for: entry.message, from: role, in: project)
+                    } else {
+                        GlobalSearch.searchableText(entry.message)
+                    }
+                    var heading = entry.message.isUser ? "我的消息" : "AI 回复"
+                    if let model = ConversationExport.modelLabel(for: entry.message) {
+                        heading += " · 模型：\(model)"
+                    }
+                    heading += " · \(RelayTime.fullString(from: entry.message.created))"
+                    lines.append("")
+                    lines.append("#### \(heading)")
+                    if !text.trimmed.isEmpty {
+                        lines.append("")
+                        lines.append(text.trimmed)
+                    }
+                    let attachments = entry.message.attachments ?? []
+                    if !attachments.isEmpty {
+                        lines.append("")
+                        for attachment in attachments {
+                            lines.append("- 附件：\(attachment.name)")
+                        }
+                    }
+                }
+            }
+        }
+        return lines.joined(separator: "\n") + "\n"
+    }
 }

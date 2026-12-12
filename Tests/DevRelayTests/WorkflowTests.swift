@@ -66,6 +66,7 @@ struct WorkflowTests {
         try tests.quickSwitchItemCarriesRoleNote()
         try tests.quickSwitchItemCarriesUnreadCount()
         try tests.quickSwitchItemCarriesDraftFlag()
+        try tests.quickSwitchItemCarriesLastMessageAt()
         try tests.quickSwitchGroupsByProject()
         try tests.roleOrderingPutsPinnedFirst()
         try tests.roleOrderingMoveKeepsGroups()
@@ -199,6 +200,7 @@ struct WorkflowTests {
         try tests.pendingOverviewGroupsPendingAcrossProjects()
         try tests.pendingOverviewGroupsOverdueOnly()
         try tests.pendingOverviewGroupsFilterByQuery()
+        try tests.pendingOverviewMarkdownExportsShownCards()
         try tests.pendingOverviewOverduePreferencePersists()
         try tests.pendingOverviewSectionsGroupByTargetRole()
         try tests.pendingOverviewSectionsFallbackForMissingTarget()
@@ -206,6 +208,7 @@ struct WorkflowTests {
         try await tests.confirmCancelRestoreCardAcrossProjects()
         try tests.starredOverviewGroupsAcrossProjects()
         try tests.starredOverviewSearchFiltersByKeyword()
+        try tests.starredOverviewMarkdownExportsShownEntries()
         try await tests.toggleStarredAcrossProjects()
         try await tests.clearFinishedCardsKeepsAwaitingAndSent()
         try tests.quickSwitchFiltersByNote()
@@ -272,7 +275,7 @@ struct WorkflowTests {
         try tests.appearancePreferenceMapsAndPersists()
         try tests.sidebarWidthClampsAndPersists()
         try tests.claudeSessionsCarryLastActive()
-        print("工作流、模型、项目设置、附件与 Markdown 266 项检查通过。")
+        print("工作流、模型、项目设置、附件与 Markdown 269 项检查通过。")
     }
 
     func routesApprovedTaskAndResult() async throws {
@@ -2016,6 +2019,21 @@ struct WorkflowTests {
         try check(all.first?.draft == true)
         try check(all.last?.draft == false)
         try check(QuickSwitch.filter(items, query: "开发").first?.draft == true)
+    }
+
+    func quickSwitchItemCarriesLastMessageAt() throws {
+        // ⌘K 行显示最后一条消息时间：时间跟着条目走过过滤和排序，
+        // 同名分支靠最近动过没有分清；没消息的分支为 nil，不显示。
+        let projectID = UUID()
+        let lastMessageAt = Date(timeIntervalSince1970: 1_700_000_000)
+        let items = [
+            QuickSwitchItem(id: UUID(), name: "开发", project: "示例", projectID: projectID, model: "gpt-5", pending: 0, archived: false, lastMessageAt: lastMessageAt),
+            QuickSwitchItem(id: UUID(), name: "测试", project: "示例", projectID: projectID, model: "claude", pending: 0, archived: false),
+        ]
+        let all = QuickSwitch.filter(items, query: "")
+        try check(all.first?.lastMessageAt == lastMessageAt)
+        try check(all.last?.lastMessageAt == nil)
+        try check(QuickSwitch.filter(items, query: "开发").first?.lastMessageAt == lastMessageAt)
     }
 
     func quickSwitchGroupsByProject() throws {
@@ -4538,6 +4556,47 @@ struct WorkflowTests {
         try check(PendingOverview.groups(projects: [project, other], query: "找不到").isEmpty)
     }
 
+    func pendingOverviewMarkdownExportsShownCards() throws {
+        // 待处理总览导出 Markdown：按项目、接收分支分段，带路由、放了
+        // 多久（超期标出来）、备注、口令和验收清单勾选状态；筛出来的
+        // 几张就导几张，没筛到的卡不混进来。
+        let now = Date(timeIntervalSince1970: 1_700_000_000)
+        var project = RelayProject(name: "甲项目", directory: "/tmp/a")
+        let business = try require(project.business)
+        let developer = try require(project.roles.first { $0.kind == .developer })
+        var old = RelayCard(source: business.id, target: developer.id, title: "登录页",
+                            brief: "做登录页", acceptance: "- 能登录\n- 有报错提示",
+                            status: .pending, created: now.addingTimeInterval(-2 * 86400))
+        old.note = "等接口定稿"
+        old.checkedAcceptance = [0]
+        let fresh = RelayCard(source: business.id, target: developer.id, title: "支付页",
+                              brief: "做支付页", status: .pending,
+                              created: now.addingTimeInterval(-3600))
+        project.cards = [fresh, old]
+        let groups = PendingOverview.groups(projects: [project], now: now)
+        let markdown = PendingOverview.markdown(groups: groups, now: now)
+        try check(markdown.hasPrefix("# 待处理总览\n"))
+        try check(markdown.contains("共 2 张待确认交接，其中 1 张已超期"))
+        try check(markdown.contains("## 甲项目 · 2 张"))
+        try check(markdown.contains("### 发给\(developer.name) · 2 张"))
+        // 段内最老优先：登录页在支付页前面。
+        let oldIndex = try require(markdown.range(of: "#### 登录页")).lowerBound
+        let freshIndex = try require(markdown.range(of: "#### 支付页")).lowerBound
+        try check(oldIndex < freshIndex)
+        try check(markdown.contains("- 路由：\(business.name) → \(developer.name)"))
+        try check(markdown.contains("- 创建：2天前（已超期）"))
+        try check(markdown.contains("- 创建：1小时前\n"))
+        try check(markdown.contains("- 备注：等接口定稿"))
+        try check(markdown.contains("做登录页"))
+        try check(markdown.contains("- [x] 能登录"))
+        try check(markdown.contains("- [ ] 有报错提示"))
+        // 只看超期时导出的就是筛出来的那一张。
+        let overdueOnly = PendingOverview.groups(projects: [project], overdueOnly: true, now: now)
+        let filtered = PendingOverview.markdown(groups: overdueOnly, now: now)
+        try check(filtered.contains("共 1 张待确认交接，其中 1 张已超期"))
+        try check(!filtered.contains("支付页"))
+    }
+
     func pendingOverviewOverduePreferencePersists() throws {
         // 待处理总览只看超期开关记下来：存了超期下次打开还是超期，
         // 存了全看或没存过、存的值读不懂都回全看，不把总览筛成空。
@@ -4719,6 +4778,49 @@ struct WorkflowTests {
         try check(StarredOverview.groups(projects: [project], query: "不存在的词").isEmpty)
         try check(StarredOverview.groups(projects: [project], query: "  ").first?.count == 2)
         try check(StarredOverview.groups(projects: [project]).first?.count == 2)
+    }
+
+    func starredOverviewMarkdownExportsShownEntries() throws {
+        // 收藏一览导出 Markdown：按项目、分支分段（已归档注明），每条
+        // 写发言人、回答模型和正文全文；用户消息剥掉角色前缀，附件
+        // 列名字；搜了关键字时只导筛出来的，没收藏的不混进来。
+        var project = RelayProject(name: "甲项目", directory: "/tmp/a")
+        var business = try require(project.business)
+        business.messages = [
+            RelayMessage(isUser: true,
+                         text: "[DevRelay 角色] 主业务\n[本轮请求]\n先定登录接口",
+                         starred: true),
+            RelayMessage(isUser: false, text: "接口定稿了", starred: true, model: "gpt-5"),
+            RelayMessage(isUser: false, text: "没收藏的别混进来"),
+        ]
+        project.roles.replaceByID(business)
+        var developer = try require(project.roles.first { $0.kind == .developer })
+        developer.archived = true
+        developer.messages = [
+            RelayMessage(isUser: false, text: "归档分支的要点",
+                         attachments: [RelayAttachment(name: "截图.png", isImage: true)],
+                         starred: true),
+        ]
+        project.roles.replaceByID(developer)
+        let groups = StarredOverview.groups(projects: [project])
+        let markdown = StarredOverview.markdown(groups: groups, projects: [project])
+        try check(markdown.hasPrefix("# 收藏一览\n"))
+        try check(markdown.contains("共 3 条收藏。"))
+        try check(markdown.contains("## 甲项目 · 3 条"))
+        try check(markdown.contains("### 主业务 · 2 条"))
+        try check(markdown.contains("### 开发（已归档） · 1 条"))
+        try check(markdown.contains("#### 我的消息 · "))
+        try check(markdown.contains("先定登录接口"))
+        try check(!markdown.contains("[DevRelay 角色]"))
+        try check(markdown.contains("#### AI 回复 · 模型：gpt-5 · "))
+        try check(markdown.contains("接口定稿了"))
+        try check(markdown.contains("- 附件：截图.png"))
+        try check(!markdown.contains("没收藏的别混进来"))
+        // 搜了关键字时导出的就是筛出来的那一条。
+        let filtered = StarredOverview.groups(projects: [project], query: "接口定稿")
+        let filteredMarkdown = StarredOverview.markdown(groups: filtered, projects: [project])
+        try check(filteredMarkdown.contains("共 1 条收藏。"))
+        try check(!filteredMarkdown.contains("先定登录接口"))
     }
 
     func toggleStarredAcrossProjects() async throws {

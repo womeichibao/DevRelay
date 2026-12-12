@@ -70,6 +70,54 @@ enum PendingOverview {
                     cards: byTarget[target] ?? [])
         }
     }
+
+    /// 把总览现在列出来的待确认卡导出成 Markdown（Linear 收件箱导出 /
+    /// GitHub 清单贴汇报的思路）：审卡前想把全部待确认的清单发给别人
+    /// 或贴进周报，以前只能一张一张点开抄。按总览的分组写：项目一段、
+    /// 接收分支一小节，卡带路由、放了多久（超期标出来）、口令、验收
+    /// 清单（带勾选状态）和备注；筛了只看超期或关键字时导的就是筛
+    /// 出来的这几张，和屏幕上看到的一致。纯函数，方便测试。
+    static func markdown(groups: [Group], now: Date = Date()) -> String {
+        let total = groups.reduce(0) { $0 + $1.cards.count }
+        let overdue = groups.reduce(0) {
+            $0 + $1.cards.count { CardOverdue.isOverdue($0, now: now) }
+        }
+        var lines = ["# 待处理总览", "",
+                     overdue > 0
+                        ? "共 \(total) 张待确认交接，其中 \(overdue) 张已超期，按最老优先排。"
+                        : "共 \(total) 张待确认交接，按最老优先排。"]
+        for group in groups {
+            lines.append("")
+            lines.append("## \(group.project.name) · \(group.cards.count) 张")
+            for section in sections(for: group) {
+                lines.append("")
+                lines.append("### 发给\(section.targetName) · \(section.cards.count) 张")
+                for card in section.cards {
+                    lines.append("")
+                    lines.append("#### \(card.title)")
+                    lines.append("")
+                    lines.append("- 路由：\(group.project.role(card.source)?.name ?? "来源分支") → \(section.targetName)")
+                    lines.append("- 创建：\(RelayTime.agoString(from: card.created, now: now))"
+                                 + (CardOverdue.isOverdue(card, now: now) ? "（已超期）" : ""))
+                    if !card.note.trimmed.isEmpty {
+                        lines.append("- 备注：\(card.note.trimmed)")
+                    }
+                    if !card.brief.trimmed.isEmpty {
+                        lines.append("")
+                        lines.append(card.brief.trimmed)
+                    }
+                    let items = AcceptanceChecklist.items(
+                        from: card.acceptance, checked: Set(card.checkedAcceptance))
+                    if !items.isEmpty {
+                        lines.append("")
+                        lines.append("验收条件：")
+                        lines.append(AcceptanceChecklist.allText(items: items))
+                    }
+                }
+            }
+        }
+        return lines.joined(separator: "\n") + "\n"
+    }
 }
 
 /// 待处理总览“只看超期”偏好（Linear 收件箱视图状态的思路）：第四十二轮

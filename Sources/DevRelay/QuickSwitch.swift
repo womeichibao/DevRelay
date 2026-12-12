@@ -20,6 +20,10 @@ struct QuickSwitchItem: Identifiable, Sendable {
     /// 未发送的草稿：切走的分支里还留着半句话，跳过去之前就知道，
     /// 和侧边栏分支行的草稿标记同一条线。
     let draft: Bool
+    /// 最后一条消息的时间：同名分支好几个时，靠最近动过没有分清
+    /// 哪个是活的，和侧边栏分支行空闲时显示的最后消息时间同一条线；
+    /// 没消息的分支为 nil，不显示，不编造。
+    let lastMessageAt: Date?
 
     /// 显式写出 memberwise 初始化：只加 `running: Bool = false` 一个带
     /// 默认值的字段，CI 上合成的 memberwise 初始化却不认 `running:` 这个
@@ -27,7 +31,7 @@ struct QuickSwitchItem: Identifiable, Sendable {
     /// 旧的构造点不用改（running 默认 false）。note 同款，默认空串。
     init(id: UUID, name: String, project: String, projectID: UUID, model: String,
          pending: Int, archived: Bool, running: Bool = false, note: String = "",
-         unread: Int = 0, draft: Bool = false) {
+         unread: Int = 0, draft: Bool = false, lastMessageAt: Date? = nil) {
         self.id = id
         self.name = name
         self.project = project
@@ -39,6 +43,7 @@ struct QuickSwitchItem: Identifiable, Sendable {
         self.note = note
         self.unread = unread
         self.draft = draft
+        self.lastMessageAt = lastMessageAt
     }
 }
 

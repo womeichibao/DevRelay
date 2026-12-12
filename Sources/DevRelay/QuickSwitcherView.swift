@@ -23,7 +23,8 @@ struct QuickSwitcherSheet: View {
                     model: role.model.isEmpty ? role.provider.title : role.model,
                     pending: project.pendingCardCount(for: role.id), archived: role.archived,
                     running: store.isRunning(role.id), note: role.note, unread: role.unreadCount,
-                    draft: ComposerDrafts.hasDraft(for: role.id, in: drafts)
+                    draft: ComposerDrafts.hasDraft(for: role.id, in: drafts),
+                    lastMessageAt: role.messages.last?.created
                 )
             }
         }
@@ -161,6 +162,14 @@ struct QuickSwitcherSheet: View {
                 }
             }
             Spacer()
+            // 最后一条消息的时间（侧边栏分支行空闲时同款）：同名分支
+            // 好几个时靠最近动过没有分清哪个是活的；正在执行的已经有
+            // “执行中”，不再叠时间，没消息的分支不显示。
+            if !item.running, let lastMessageAt = item.lastMessageAt {
+                Text(RelayTime.agoString(from: lastMessageAt))
+                    .font(.system(size: 11))
+                    .foregroundStyle(RelayPalette.muted)
+            }
             if item.running {
                 HStack(spacing: 4) {
                     Circle()
