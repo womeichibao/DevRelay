@@ -867,3 +867,119 @@ enum QueuedJump {
         return nil
     }
 }
+
+/// 跳最近一轮失败的分支（GitHub Actions 失败运行巡视的
+/// 思路）：几支分支最近一轮跑挂了时，失败横幅只在点开
+/// 那支时看得到，通知也只报一次；现在挨个落到各项目
+/// 最近一轮失败的分支上巡视，决定重新生成还是改口令。
+/// 只认最近一轮的结果：失败后又跑成功的不算，已中止
+/// 不算失败（⌃⌥⌘S 跳有已中止消息的分支）。已归档
+/// 分支不参与摊平顺序，当前分支不原地打转。纯函数，
+/// 方便测试。
+enum FailedTurnJump {
+    static func nextFailedTurn(projects: [RelayProject],
+                               currentProjectID: UUID?,
+                               currentRoleID: UUID?) -> (projectID: UUID, roleID: UUID)? {
+        let ordered = UnreadJump.ordered(projects: projects)
+        guard !ordered.isEmpty else { return nil }
+        let start = ordered.firstIndex {
+            $0.projectID == currentProjectID && $0.role.id == currentRoleID
+        }.map { $0 + 1 } ?? 0
+        for offset in 0..<ordered.count {
+            let entry = ordered[(start + offset) % ordered.count]
+            if entry.projectID == currentProjectID && entry.role.id == currentRoleID { continue }
+            if entry.role.recentTurns.last?.outcome == .failed {
+                return (projectID: entry.projectID, roleID: entry.role.id)
+            }
+        }
+        return nil
+    }
+
+    static func previousFailedTurn(projects: [RelayProject],
+                                   currentProjectID: UUID?,
+                                   currentRoleID: UUID?) -> (projectID: UUID, roleID: UUID)? {
+        let ordered = UnreadJump.ordered(projects: projects)
+        guard !ordered.isEmpty else { return nil }
+        let start = ordered.firstIndex {
+            $0.projectID == currentProjectID && $0.role.id == currentRoleID
+        }.map { $0 - 1 } ?? ordered.count - 1
+        for offset in 0..<ordered.count {
+            let entry = ordered[((start - offset) % ordered.count + ordered.count) % ordered.count]
+            if entry.projectID == currentProjectID && entry.role.id == currentRoleID { continue }
+            if entry.role.recentTurns.last?.outcome == .failed {
+                return (projectID: entry.projectID, roleID: entry.role.id)
+            }
+        }
+        return nil
+    }
+}
+
+/// 跳子需求分支（Linear 子任务巡视的思路）：子需求
+/// 分支散在几个项目里时，之前只能挨个项目翻侧边栏
+/// 找那一行；现在挨个落到各项目的子需求分支上巡
+/// 视，看子 PRD 讨论到哪了、要不要合并回主业务。
+/// 已归档分支不参与摊平顺序，当前分支不原地打转。
+/// 纯函数，方便测试。
+enum RequirementJump {
+    static func nextRequirement(projects: [RelayProject],
+                                currentProjectID: UUID?,
+                                currentRoleID: UUID?) -> (projectID: UUID, roleID: UUID)? {
+        let ordered = UnreadJump.ordered(projects: projects)
+        guard !ordered.isEmpty else { return nil }
+        let start = ordered.firstIndex {
+            $0.projectID == currentProjectID && $0.role.id == currentRoleID
+        }.map { $0 + 1 } ?? 0
+        for offset in 0..<ordered.count {
+            let entry = ordered[(start + offset) % ordered.count]
+            if entry.projectID == currentProjectID && entry.role.id == currentRoleID { continue }
+            if entry.role.kind == .requirement {
+                return (projectID: entry.projectID, roleID: entry.role.id)
+            }
+        }
+        return nil
+    }
+
+    static func previousRequirement(projects: [RelayProject],
+                                    currentProjectID: UUID?,
+                                    currentRoleID: UUID?) -> (projectID: UUID, roleID: UUID)? {
+        let ordered = UnreadJump.ordered(projects: projects)
+        guard !ordered.isEmpty else { return nil }
+        let start = ordered.firstIndex {
+            $0.projectID == currentProjectID && $0.role.id == currentRoleID
+        }.map { $0 - 1 } ?? ordered.count - 1
+        for offset in 0..<ordered.count {
+            let entry = ordered[((start - offset) % ordered.count + ordered.count) % ordered.count]
+            if entry.projectID == currentProjectID && entry.role.id == currentRoleID { continue }
+            if entry.role.kind == .requirement {
+                return (projectID: entry.projectID, roleID: entry.role.id)
+            }
+        }
+        return nil
+    }
+}
+
+/// 跳空对话分支（Slack 空频道清理巡视的思路）：新
+/// 建了没开聊、或清过对话的分支散在几个项目里时，
+/// 之前只能挨个点开看是不是空的；现在挨个落到各项
+/// 目的空对话分支上巡视，决定开场还是归档删掉。已
+/// 归档分支不参与摊平顺序，当前分支不原地打转。
+/// 纯函数，方便测试。
+enum EmptyConversationJump {
+    static func nextEmptyConversation(projects: [RelayProject],
+                                      currentProjectID: UUID?,
+                                      currentRoleID: UUID?) -> (projectID: UUID, roleID: UUID)? {
+        let ordered = UnreadJump.ordered(projects: projects)
+        guard !ordered.isEmpty else { return nil }
+        let start = ordered.firstIndex {
+            $0.projectID == currentProjectID && $0.role.id == currentRoleID
+        }.map { $0 + 1 } ?? 0
+        for offset in 0..<ordered.count {
+            let entry = ordered[(start + offset) % ordered.count]
+            if entry.projectID == currentProjectID && entry.role.id == currentRoleID { continue }
+            if entry.role.messages.isEmpty {
+                return (projectID: entry.projectID, roleID: entry.role.id)
+            }
+        }
+        return nil
+    }
+}

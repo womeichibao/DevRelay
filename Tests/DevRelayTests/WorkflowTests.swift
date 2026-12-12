@@ -312,6 +312,11 @@ struct WorkflowTests {
         try tests.jumpPreviousBoundSessionRoleShortcut()
         try await tests.jumpNextQueuedRoleShortcut()
         try await tests.jumpPreviousQueuedRoleShortcut()
+        try await tests.jumpNextFailedTurnRoleShortcut()
+        try await tests.jumpPreviousFailedTurnRoleShortcut()
+        try tests.jumpNextRequirementRoleShortcut()
+        try tests.jumpPreviousRequirementRoleShortcut()
+        try await tests.jumpNextEmptyConversationRoleShortcut()
         try tests.reviewProjectNextUncheckedAcceptanceCardShortcut()
         try tests.copyDiagnosticsShortcut()
         try tests.exportDiagnosticsShortcut()
@@ -558,7 +563,7 @@ struct WorkflowTests {
         try tests.sidebarWidthClampsAndPersists()
         try tests.handoffPaneWidthClampsAndPersists()
         try tests.claudeSessionsCarryLastActive()
-        print("工作流、模型、项目设置、附件与 Markdown 2641 项检查通过。")
+        print("工作流、模型、项目设置、附件与 Markdown 2708 项检查通过。")
     }
 
     func routesApprovedTaskAndResult() async throws {
@@ -9056,6 +9061,199 @@ struct WorkflowTests {
         try await waitForTurns(store)
         store.selectProject(projectA.id)
         try await waitForTurns(store)
+    }
+
+    func jumpNextFailedTurnRoleShortcut() async throws {
+        // ⌃⌥⌘V 跳下一个最近一轮失败的分支：一轮都
+        // 没失败过时没有落点、菜单项禁用；两个项
+        // 目的主业务最近一轮都失败时，从乙的主业
+        // 务下一个绕回甲的主业务，再下一个回到乙
+        // 的主业务（当前这支失败了也不原地打转）。
+        // 快捷键已登记，敲“下一个最近一轮失败”能
+        // 查到。
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let other = directory.appending(path: "other")
+        try FileManager.default.createDirectory(at: other, withIntermediateDirectories: true)
+        let store = RelayStore(dataURL: directory.appending(path: "local.json")) { _, _, _, _, _ in
+            throw RelayError("模拟失败。")
+        }
+        try check(store.nextFailedTurnRoleTarget == nil)
+        try check(!store.jumpToNextFailedTurnRole())
+        store.addProject(name: "甲", directory: directory.path)
+        let projectA = try require(store.project)
+        let businessA = try require(projectA.business)
+        try check(store.send("甲跑一轮"))
+        try await waitForTurns(store)
+        try check(store.project?.role(businessA.id)?.recentTurns.last?.outcome == .failed)
+        store.addProject(name: "乙", directory: other.path)
+        let projectB = try require(store.project)
+        let businessB = try require(projectB.business)
+        try check(store.send("乙跑一轮"))
+        try await waitForTurns(store)
+        try check(store.project?.role(businessB.id)?.recentTurns.last?.outcome == .failed)
+        try check(store.selectedRoleID == businessB.id)
+        try check(store.jumpToNextFailedTurnRole())
+        try check(store.selectedProjectID == projectA.id)
+        try check(store.selectedRoleID == businessA.id)
+        try check(store.jumpToNextFailedTurnRole())
+        try check(store.selectedProjectID == projectB.id)
+        try check(store.selectedRoleID == businessB.id)
+        try check(KeyboardShortcuts.all.contains { $0.id == "next-failed-turn-role" && $0.keys == "⌃⌥⌘V" })
+        try check(KeyboardShortcuts.filter(query: "下一个最近一轮失败").contains { $0.id == "next-failed-turn-role" })
+    }
+
+    func jumpPreviousFailedTurnRoleShortcut() async throws {
+        // ⌃⌥⌘⇧V 跳上一个最近一轮失败的分支：一轮
+        // 都没失败过时没有落点、菜单项禁用；两个
+        // 项目的主业务最近一轮都失败时，从乙的主
+        // 业务上一个退回甲的主业务，再上一个绕回
+        // 乙的主业务（当前这支失败了也不原地打
+        // 转）。快捷键已登记，敲“上一个最近一轮
+        // 失败”能查到。
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let other = directory.appending(path: "other")
+        try FileManager.default.createDirectory(at: other, withIntermediateDirectories: true)
+        let store = RelayStore(dataURL: directory.appending(path: "local.json")) { _, _, _, _, _ in
+            throw RelayError("模拟失败。")
+        }
+        try check(store.previousFailedTurnRoleTarget == nil)
+        try check(!store.jumpToPreviousFailedTurnRole())
+        store.addProject(name: "甲", directory: directory.path)
+        let projectA = try require(store.project)
+        let businessA = try require(projectA.business)
+        try check(store.send("甲跑一轮"))
+        try await waitForTurns(store)
+        store.addProject(name: "乙", directory: other.path)
+        let projectB = try require(store.project)
+        let businessB = try require(projectB.business)
+        try check(store.send("乙跑一轮"))
+        try await waitForTurns(store)
+        try check(store.selectedRoleID == businessB.id)
+        try check(store.jumpToPreviousFailedTurnRole())
+        try check(store.selectedProjectID == projectA.id)
+        try check(store.selectedRoleID == businessA.id)
+        try check(store.jumpToPreviousFailedTurnRole())
+        try check(store.selectedProjectID == projectB.id)
+        try check(store.selectedRoleID == businessB.id)
+        try check(KeyboardShortcuts.all.contains { $0.id == "prev-failed-turn-role" && $0.keys == "⌃⌥⌘⇧V" })
+        try check(KeyboardShortcuts.filter(query: "上一个最近一轮失败").contains { $0.id == "prev-failed-turn-role" })
+    }
+
+    func jumpNextRequirementRoleShortcut() throws {
+        // ⌃⌥⌘W 跳下一个子需求分支：没有子需求分支
+        // 时没有落点、菜单项禁用；两个项目各有一
+        // 支子需求时，从乙的主业务下一个先到乙的
+        // 子需求，再下一个绕回甲的子需求。快捷键
+        // 已登记，敲“下一个子需求”能查到。
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let other = directory.appending(path: "other")
+        try FileManager.default.createDirectory(at: other, withIntermediateDirectories: true)
+        let store = RelayStore(dataURL: directory.appending(path: "local.json")) { _, _, _, _, _ in
+            AgentReply(text: "好的。")
+        }
+        try check(store.nextRequirementRoleTarget == nil)
+        try check(!store.jumpToNextRequirementRole())
+        store.addProject(name: "甲", directory: directory.path)
+        let projectA = try require(store.project)
+        store.addRole(kind: .requirement, name: "甲子需求")
+        let requirementA = try require(store.role)
+        try check(requirementA.kind == .requirement)
+        store.addProject(name: "乙", directory: other.path)
+        let projectB = try require(store.project)
+        let businessB = try require(projectB.business)
+        store.addRole(kind: .requirement, name: "乙子需求")
+        let requirementB = try require(store.role)
+        store.selectRole(businessB.id)
+        try check(store.selectedRoleID == businessB.id)
+        try check(store.jumpToNextRequirementRole())
+        try check(store.selectedProjectID == projectB.id)
+        try check(store.selectedRoleID == requirementB.id)
+        try check(store.jumpToNextRequirementRole())
+        try check(store.selectedProjectID == projectA.id)
+        try check(store.selectedRoleID == requirementA.id)
+        try check(KeyboardShortcuts.all.contains { $0.id == "next-requirement-role" && $0.keys == "⌃⌥⌘W" })
+        try check(KeyboardShortcuts.filter(query: "下一个子需求").contains { $0.id == "next-requirement-role" })
+    }
+
+    func jumpPreviousRequirementRoleShortcut() throws {
+        // ⌃⌥⌘⇧W 跳上一个子需求分支：没有子需求分
+        // 支时没有落点、菜单项禁用；两个项目各有
+        // 一支子需求时，从乙的子需求上一个退回甲
+        // 的子需求，再上一个绕回乙的子需求。快捷
+        // 键已登记，敲“上一个子需求”能查到。
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let other = directory.appending(path: "other")
+        try FileManager.default.createDirectory(at: other, withIntermediateDirectories: true)
+        let store = RelayStore(dataURL: directory.appending(path: "local.json")) { _, _, _, _, _ in
+            AgentReply(text: "好的。")
+        }
+        try check(store.previousRequirementRoleTarget == nil)
+        try check(!store.jumpToPreviousRequirementRole())
+        store.addProject(name: "甲", directory: directory.path)
+        let projectA = try require(store.project)
+        store.addRole(kind: .requirement, name: "甲子需求")
+        let requirementA = try require(store.role)
+        store.addProject(name: "乙", directory: other.path)
+        let projectB = try require(store.project)
+        store.addRole(kind: .requirement, name: "乙子需求")
+        let requirementB = try require(store.role)
+        try check(store.selectedRoleID == requirementB.id)
+        try check(store.jumpToPreviousRequirementRole())
+        try check(store.selectedProjectID == projectA.id)
+        try check(store.selectedRoleID == requirementA.id)
+        try check(store.jumpToPreviousRequirementRole())
+        try check(store.selectedProjectID == projectB.id)
+        try check(store.selectedRoleID == requirementB.id)
+        try check(KeyboardShortcuts.all.contains { $0.id == "prev-requirement-role" && $0.keys == "⌃⌥⌘⇧W" })
+        try check(KeyboardShortcuts.filter(query: "上一个子需求").contains { $0.id == "prev-requirement-role" })
+    }
+
+    func jumpNextEmptyConversationRoleShortcut() async throws {
+        // ⌃⌥⌘X 跳下一个空对话分支：没建项目时没有
+        // 落点、菜单项禁用；甲三支都聊过、乙只有
+        // 主业务聊过时，从乙的主业务下一个先到乙
+        // 的开发，再下一个到乙的测试，再下一个绕
+        // 回乙的开发。快捷键已登记，敲“下一个空对
+        // 话”能查到。
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let other = directory.appending(path: "other")
+        try FileManager.default.createDirectory(at: other, withIntermediateDirectories: true)
+        let store = RelayStore(dataURL: directory.appending(path: "local.json")) { _, _, _, _, _ in
+            AgentReply(text: "好的。")
+        }
+        try check(store.nextEmptyConversationRoleTarget == nil)
+        try check(!store.jumpToNextEmptyConversationRole())
+        store.addProject(name: "甲", directory: directory.path)
+        let projectA = try require(store.project)
+        for role in projectA.roles {
+            store.selectRole(role.id)
+            try check(store.send("甲聊一句"))
+            try await waitForTurns(store)
+        }
+        store.addProject(name: "乙", directory: other.path)
+        let projectB = try require(store.project)
+        let businessB = try require(projectB.business)
+        let developerB = try require(projectB.roles.first { $0.kind == .developer })
+        let testerB = try require(projectB.roles.first { $0.kind == .tester })
+        try check(store.send("乙聊一句"))
+        try await waitForTurns(store)
+        try check(store.selectedRoleID == businessB.id)
+        try check(store.jumpToNextEmptyConversationRole())
+        try check(store.selectedProjectID == projectB.id)
+        try check(store.selectedRoleID == developerB.id)
+        try check(store.jumpToNextEmptyConversationRole())
+        try check(store.selectedProjectID == projectB.id)
+        try check(store.selectedRoleID == testerB.id)
+        try check(store.jumpToNextEmptyConversationRole())
+        try check(store.selectedProjectID == projectB.id)
+        try check(store.selectedRoleID == developerB.id)
+        try check(KeyboardShortcuts.all.contains { $0.id == "next-empty-conversation-role" && $0.keys == "⌃⌥⌘X" })
+        try check(KeyboardShortcuts.filter(query: "下一个空对话").contains { $0.id == "next-empty-conversation-role" })
     }
 
     func reviewProjectNextUncheckedAcceptanceCardShortcut() throws {

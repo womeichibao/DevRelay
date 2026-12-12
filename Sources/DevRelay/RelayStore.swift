@@ -3427,6 +3427,109 @@ final class RelayStore {
         return true
     }
 
+    /// 下一个最近一轮失败的分支（GitHub Actions
+    /// 失败运行巡视的思路）：「前往」菜单的禁用
+    /// 状态也看它，没有别的分支最近一轮失败时菜
+    /// 单项是灰的。
+    var nextFailedTurnRoleTarget: (projectID: UUID, roleID: UUID)? {
+        FailedTurnJump.nextFailedTurn(projects: data.projects,
+                                      currentProjectID: selectedProjectID,
+                                      currentRoleID: selectedRoleID)
+    }
+
+    /// 跳到下一个最近一轮失败的分支（⌃⌥⌘V）：几
+    /// 支分支最近一轮跑挂了时，挨个落过去巡视，
+    /// 决定重新生成还是改口令，不用挨个点开看失
+    /// 败横幅；跨项目先切项目、再切分支，和跳未
+    /// 读同一条路；没有时什么都不做、返回 false。
+    @discardableResult
+    func jumpToNextFailedTurnRole() -> Bool {
+        guard let target = nextFailedTurnRoleTarget else { return false }
+        select(projectID: target.projectID, roleID: target.roleID)
+        return true
+    }
+
+    /// 上一个最近一轮失败的分支：「前往」菜单的
+    /// 禁用状态也看它，没有别的分支最近一轮失败
+    /// 时菜单项是灰的。
+    var previousFailedTurnRoleTarget: (projectID: UUID, roleID: UUID)? {
+        FailedTurnJump.previousFailedTurn(projects: data.projects,
+                                          currentProjectID: selectedProjectID,
+                                          currentRoleID: selectedRoleID)
+    }
+
+    /// 跳到上一个最近一轮失败的分支（⌃⌥⌘⇧V）：
+    /// ⌃⌥⌘V 跳过头了直接退回去，不用绕一整圈；
+    /// 没有时什么都不做、返回 false。
+    @discardableResult
+    func jumpToPreviousFailedTurnRole() -> Bool {
+        guard let target = previousFailedTurnRoleTarget else { return false }
+        select(projectID: target.projectID, roleID: target.roleID)
+        return true
+    }
+
+    /// 下一个子需求分支（Linear 子任务巡视的思
+    /// 路）：「前往」菜单的禁用状态也看它，没有
+    /// 别的子需求分支时菜单项是灰的。
+    var nextRequirementRoleTarget: (projectID: UUID, roleID: UUID)? {
+        RequirementJump.nextRequirement(projects: data.projects,
+                                        currentProjectID: selectedProjectID,
+                                        currentRoleID: selectedRoleID)
+    }
+
+    /// 跳到下一个子需求分支（⌃⌥⌘W）：子需求分
+    /// 支散在几个项目里时，挨个落过去巡视，看子
+    /// PRD 讨论到哪了，不用挨个项目翻侧边栏；跨
+    /// 项目先切项目、再切分支，和跳未读同一条
+    /// 路；没有时什么都不做、返回 false。
+    @discardableResult
+    func jumpToNextRequirementRole() -> Bool {
+        guard let target = nextRequirementRoleTarget else { return false }
+        select(projectID: target.projectID, roleID: target.roleID)
+        return true
+    }
+
+    /// 上一个子需求分支：「前往」菜单的禁用状态
+    /// 也看它，没有别的子需求分支时菜单项是灰
+    /// 的。
+    var previousRequirementRoleTarget: (projectID: UUID, roleID: UUID)? {
+        RequirementJump.previousRequirement(projects: data.projects,
+                                            currentProjectID: selectedProjectID,
+                                            currentRoleID: selectedRoleID)
+    }
+
+    /// 跳到上一个子需求分支（⌃⌥⌘⇧W）：⌃⌥⌘W
+    /// 跳过头了直接退回去，不用绕一整圈；没有时
+    /// 什么都不做、返回 false。
+    @discardableResult
+    func jumpToPreviousRequirementRole() -> Bool {
+        guard let target = previousRequirementRoleTarget else { return false }
+        select(projectID: target.projectID, roleID: target.roleID)
+        return true
+    }
+
+    /// 下一个空对话分支（Slack 空频道清理巡视的
+    /// 思路）：「前往」菜单的禁用状态也看它，没
+    /// 有别的空对话分支时菜单项是灰的。
+    var nextEmptyConversationRoleTarget: (projectID: UUID, roleID: UUID)? {
+        EmptyConversationJump.nextEmptyConversation(projects: data.projects,
+                                                    currentProjectID: selectedProjectID,
+                                                    currentRoleID: selectedRoleID)
+    }
+
+    /// 跳到下一个空对话分支（⌃⌥⌘X）：新建了没
+    /// 开聊、或清过对话的分支散在几个项目里时，
+    /// 挨个落过去巡视，决定开场还是归档删掉，不
+    /// 用挨个点开看是不是空的；跨项目先切项目、
+    /// 再切分支，和跳未读同一条路；没有时什么都
+    /// 不做、返回 false。
+    @discardableResult
+    func jumpToNextEmptyConversationRole() -> Bool {
+        guard let target = nextEmptyConversationRoleTarget else { return false }
+        select(projectID: target.projectID, roleID: target.roleID)
+        return true
+    }
+
     /// 正在看的分支新消息算已读：轮次里追加消息时，如果该分支正被看着，
     /// 已读数跟到当前消息数，免得切走再回来时把刚看过的消息算成未读。
     private func markReadIfSelected(_ roleID: UUID, in project: inout RelayProject) {
