@@ -399,7 +399,21 @@ struct RoleSettingsSheet: View {
                     // 和耗时统计一样，打开设置时读的是进设置那一刻的数。
                     if !role.recentTurns.isEmpty {
                         VStack(alignment: .leading, spacing: 7) {
-                            FormLabel("最近轮次")
+                            HStack(spacing: 8) {
+                                FormLabel("最近轮次")
+                                Spacer(minLength: 4)
+                                // 复制全部（GitHub Actions 运行列表复制的思路，
+                                // 和诊断日志复制全部同一条线）：最近几轮整份
+                                // 贴进汇报不用逐条右键抄，顺序和下面列的一样。
+                                Button("复制全部") {
+                                    _ = copyMessageText(TurnLog.text(role.recentTurns))
+                                }
+                                .buttonStyle(.borderless)
+                                .font(.system(size: 11, weight: .medium))
+                                .foregroundStyle(RelayPalette.accent)
+                                .help("复制全部最近轮次记录，一行一条")
+                                .accessibilityLabel("复制全部最近轮次")
+                            }
                             // 结果汇总：逐行看 10 条才知道最近稳不稳，
                             // 先一行说清成功、失败、已中止各几轮。
                             if let summary = TurnLog.summary(of: role.recentTurns) {
@@ -886,6 +900,15 @@ private struct SessionPickerSheet: View {
                                 if !session.title.trimmed.isEmpty {
                                     Button("复制会话标题") { _ = copyMessageText(session.title.trimmed) }
                                 }
+                                // 复制工作目录（Finder 复制路径的思路，和项目菜单
+                                // 复制工作目录同一条线）：这个会话是在哪个目录里
+                                // 跑的，贴到终端或汇报里不用对着截断的行敲；
+                                // 没记目录时行里显示的是 ID，不再给这一项。
+                                if !session.directory.trimmed.isEmpty {
+                                    Button("复制工作目录") {
+                                        _ = copyMessageText(session.directory.trimmed)
+                                    }
+                                }
                             }
                         }
                     }
@@ -1292,6 +1315,14 @@ struct CardReviewSheet: View {
                             Text(card.note)
                                 .font(.system(size: 13))
                                 .lineSpacing(4)
+                                // 复制备注（Linear 复制议题备注的思路，和卡片行
+                                // 右键复制备注同一条线）：详情里看到为什么先
+                                // 不确认，右键直接抄走，不用拖选。
+                                .contextMenu {
+                                    Button("复制备注") {
+                                        _ = copyMessageText(card.note.trimmed)
+                                    }
+                                }
                         }
                     }
                     .textSelection(.enabled)
@@ -1807,6 +1838,21 @@ struct TemplatesSheet: View {
                             RoundedRectangle(cornerRadius: 12)
                                 .strokeBorder(RelayPalette.line)
                                 .allowsHitTesting(false)
+                        }
+                        // 右键复制正文/标题（Raycast Snippets 复制片段的思路）：
+                        // 模板正文要贴到别处用时，不用点进口令框全选再复制；
+                        // 空标题或空正文不给对应的一项。
+                        .contextMenu {
+                            if !$template.wrappedValue.body.trimmed.isEmpty {
+                                Button("复制正文") {
+                                    _ = copyMessageText($template.wrappedValue.body.trimmed)
+                                }
+                            }
+                            if !$template.wrappedValue.title.trimmed.isEmpty {
+                                Button("复制标题") {
+                                    _ = copyMessageText($template.wrappedValue.title.trimmed)
+                                }
+                            }
                         }
                     }
                     Button { templates.append(PromptTemplate(title: "", body: "")) } label: {
@@ -3633,6 +3679,10 @@ struct GlobalSearchSheet: View {
                                     if let model = ConversationExport.modelLabel(for: hit.message) {
                                         Button("复制模型名") { _ = copyMessageText(model) }
                                     }
+                                    // 复制分支名（Finder / VS Code 复制名称的思路，
+                                    // 和分支行右键同一条线）：搜到这句想写清是
+                                    // 哪个分支说的，右键直接抄。
+                                    Button("复制分支名") { _ = copyMessageText(hit.roleName) }
                                     Button(hit.message.starred ? "取消收藏" : "收藏消息") {
                                         store.toggleStarred(messageID: hit.message.id,
                                                             for: hit.roleID,
@@ -5062,6 +5112,13 @@ struct StarredOverviewSheet: View {
                                                 // 右键直接抄进汇报，没记模型的不给这一项。
                                                 if let model = ConversationExport.modelLabel(for: entry.message) {
                                                     Button("复制模型名") { _ = copyMessageText(model) }
+                                                }
+                                                // 复制分支名（Finder / VS Code 复制名称的
+                                                // 思路，和全局搜索消息行同一条线）：
+                                                // 收藏的这句是哪个分支说的，右键
+                                                // 直接抄进汇报。
+                                                Button("复制分支名") {
+                                                    _ = copyMessageText(entry.roleName)
                                                 }
                                                 Button("复制消息") {
                                                     // 复制显示口径的正文（和全局搜索消息行同一条

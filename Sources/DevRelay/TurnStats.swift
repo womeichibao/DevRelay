@@ -131,4 +131,12 @@ enum TurnLog {
         }
         return parts.joined(separator: " · ")
     }
+
+    /// 全部最近轮次的整份文案（GitHub Actions 运行列表复制的思路，和
+    /// 诊断日志复制全部同一条线）：分支最近稳不稳要整份贴进汇报时，
+    /// 一行一条、和分支设置里列的顺序一样最新在上，不用逐条右键抄；
+    /// 没有记录时为空串，界面上不给入口。
+    static func text(_ records: [TurnRecord]) -> String {
+        records.reversed().map(line).joined(separator: "\n")
+    }
 }
