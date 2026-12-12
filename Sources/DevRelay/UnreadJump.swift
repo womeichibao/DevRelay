@@ -631,3 +631,129 @@ enum PinnedJump {
         return nil
     }
 }
+
+/// 跳已归档分支（Slack / Linear 归档巡视的思路）：
+/// 做完收起来的分支散在几个项目里时，之前只能
+/// ⌘K 只看已归档再敲字选、或在侧边栏已归档里
+/// 翻；现在挨个落到各项目已归档的分支上巡视，
+/// 看完决定恢复还是删掉。摊平顺序把已归档也算
+/// 进来（项目顺序、项目内侧边栏顺序置顶在前），
+/// 当前分支不原地打转。纯函数，方便测试。
+enum ArchivedJump {
+    /// 全部项目摊平、已归档也算进来的顺序：跳已
+    /// 归档专用，和 UnreadJump.ordered 只算没归
+    /// 档的不同。
+    static func orderedIncludingArchived(projects: [RelayProject]) -> [(projectID: UUID, role: RelayRole)] {
+        projects.flatMap { project in
+            RoleOrdering.sorted(project.roles)
+                .map { (projectID: project.id, role: $0) }
+        }
+    }
+
+    static func nextArchived(projects: [RelayProject],
+                             currentProjectID: UUID?,
+                             currentRoleID: UUID?) -> (projectID: UUID, roleID: UUID)? {
+        let ordered = orderedIncludingArchived(projects: projects)
+        guard !ordered.isEmpty else { return nil }
+        let start = ordered.firstIndex {
+            $0.projectID == currentProjectID && $0.role.id == currentRoleID
+        }.map { $0 + 1 } ?? 0
+        for offset in 0..<ordered.count {
+            let entry = ordered[(start + offset) % ordered.count]
+            if entry.projectID == currentProjectID && entry.role.id == currentRoleID { continue }
+            if entry.role.archived {
+                return (projectID: entry.projectID, roleID: entry.role.id)
+            }
+        }
+        return nil
+    }
+
+    static func previousArchived(projects: [RelayProject],
+                                 currentProjectID: UUID?,
+                                 currentRoleID: UUID?) -> (projectID: UUID, roleID: UUID)? {
+        let ordered = orderedIncludingArchived(projects: projects)
+        guard !ordered.isEmpty else { return nil }
+        let start = ordered.firstIndex {
+            $0.projectID == currentProjectID && $0.role.id == currentRoleID
+        }.map { $0 - 1 } ?? ordered.count - 1
+        for offset in 0..<ordered.count {
+            let entry = ordered[((start - offset) % ordered.count + ordered.count) % ordered.count]
+            if entry.projectID == currentProjectID && entry.role.id == currentRoleID { continue }
+            if entry.role.archived {
+                return (projectID: entry.projectID, roleID: entry.role.id)
+            }
+        }
+        return nil
+    }
+}
+
+/// 跳有分支备注的分支（Linear / Notion 分支说明巡
+/// 视的思路）：备注写了「这支负责什么」，但之前只
+/// 能 ⌘K 按备注过滤再敲字选；现在挨个落到各项目
+/// 写了备注的分支上巡视，顺手把过时的备注改掉。
+/// 备注只有空白不算，已归档分支不参与摊平顺序，
+/// 当前分支不原地打转。纯函数，方便测试。
+enum BranchNoteJump {
+    static func nextBranchNote(projects: [RelayProject],
+                               currentProjectID: UUID?,
+                               currentRoleID: UUID?) -> (projectID: UUID, roleID: UUID)? {
+        let ordered = UnreadJump.ordered(projects: projects)
+        guard !ordered.isEmpty else { return nil }
+        let start = ordered.firstIndex {
+            $0.projectID == currentProjectID && $0.role.id == currentRoleID
+        }.map { $0 + 1 } ?? 0
+        for offset in 0..<ordered.count {
+            let entry = ordered[(start + offset) % ordered.count]
+            if entry.projectID == currentProjectID && entry.role.id == currentRoleID { continue }
+            if !entry.role.note.trimmed.isEmpty {
+                return (projectID: entry.projectID, roleID: entry.role.id)
+            }
+        }
+        return nil
+    }
+
+    static func previousBranchNote(projects: [RelayProject],
+                                   currentProjectID: UUID?,
+                                   currentRoleID: UUID?) -> (projectID: UUID, roleID: UUID)? {
+        let ordered = UnreadJump.ordered(projects: projects)
+        guard !ordered.isEmpty else { return nil }
+        let start = ordered.firstIndex {
+            $0.projectID == currentProjectID && $0.role.id == currentRoleID
+        }.map { $0 - 1 } ?? ordered.count - 1
+        for offset in 0..<ordered.count {
+            let entry = ordered[((start - offset) % ordered.count + ordered.count) % ordered.count]
+            if entry.projectID == currentProjectID && entry.role.id == currentRoleID { continue }
+            if !entry.role.note.trimmed.isEmpty {
+                return (projectID: entry.projectID, roleID: entry.role.id)
+            }
+        }
+        return nil
+    }
+}
+
+/// 跳有已中止消息的分支（GitHub Actions 失败运行巡
+/// 视的思路）：中止过的轮次多半还欠一个交代，之
+/// 前只能在对话里 ⌘⇧= 一条一条跳已中止消息、或
+/// 全局搜索只看已中止逐条点；现在挨个落到各项目
+/// 有已中止消息的分支上巡视，决定重新生成还是就
+/// 这么算了。已归档分支不参与摊平顺序，当前分支
+/// 不原地打转。纯函数，方便测试。
+enum CancelledJump {
+    static func nextCancelled(projects: [RelayProject],
+                              currentProjectID: UUID?,
+                              currentRoleID: UUID?) -> (projectID: UUID, roleID: UUID)? {
+        let ordered = UnreadJump.ordered(projects: projects)
+        guard !ordered.isEmpty else { return nil }
+        let start = ordered.firstIndex {
+            $0.projectID == currentProjectID && $0.role.id == currentRoleID
+        }.map { $0 + 1 } ?? 0
+        for offset in 0..<ordered.count {
+            let entry = ordered[(start + offset) % ordered.count]
+            if entry.projectID == currentProjectID && entry.role.id == currentRoleID { continue }
+            if entry.role.messages.contains(where: \.cancelled) {
+                return (projectID: entry.projectID, roleID: entry.role.id)
+            }
+        }
+        return nil
+    }
+}
