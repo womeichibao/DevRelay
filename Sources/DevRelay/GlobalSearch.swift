@@ -405,6 +405,20 @@ enum GlobalSearch {
         hits.filter { range.contains($0.messageCreated, now: now) }
     }
 
+    /// 按发送者筛消息命中（Slack 搜索按发送者筛的思路，和收藏一览、
+    /// 附件一览按发送者筛同一条线）：同句话自己发过、AI 也回过时，
+    /// 只想看其中一边的；口径和对话按发言人筛选一致——交接消息
+    /// 单算一类，不混进 AI 回复。只筛消息区，分支、卡片、附件
+    /// 结果不受影响。纯函数，方便测试。
+    static func filtered(_ hits: [Hit], speaker: MessageSpeaker) -> [Hit] {
+        switch speaker {
+        case .all: hits
+        case .user: hits.filter { $0.message.isUser && $0.message.handoffCardIDs == nil }
+        case .assistant: hits.filter { !$0.message.isUser && $0.message.handoffCardIDs == nil }
+        case .handoff: hits.filter { $0.message.handoffCardIDs != nil }
+        }
+    }
+
     /// 命中词分段（GitHub / Linear 的搜索结果思路）：摘要里光写命中处前后
     /// 的上下文还不够，命中词本身加粗才一眼看到为什么这条被搜出来；
     /// Markdown 渲染里做命中高亮成本高、容易把渲染弄乱，摘要是纯文本，
@@ -467,5 +481,71 @@ enum GlobalSearch {
         if start > body.startIndex { snippet = "…" + snippet }
         if end < body.endIndex { snippet += "…" }
         return snippet.replacingOccurrences(of: "\n", with: " ")
+    }
+
+    /// 把搜索结果导出成 Markdown（和待处理总览、收藏一览导出同一条
+    /// 线）：搜到一堆相关消息、卡片，想整份贴进复盘或发给别人时，
+    /// 以前只能一条一条点开抄。导的就是面板现在列出来的这几条
+    /// （类型、发送者、时间等筛选都算数），按面板的分区顺序写：
+    /// 分支、交接卡、消息、附件，空的分区不写；消息写命中处摘要，
+    /// 不把整段长回复塞进文件。纯函数，方便测试。
+    static func markdown(query: String, roles: [RoleHit], cards: [CardHit],
+                         messages: [Hit], attachments: [AttachmentHit]) -> String {
+        var lines = ["# 全局搜索「\(query.trimmed)」", "",
+                     "共 \(messages.count) 条消息 · \(cards.count) 张卡 · "
+                        + "\(attachments.count) 个附件 · \(roles.count) 个分支。"]
+        if !roles.isEmpty {
+            lines.append("")
+            lines.append("## 分支 · \(roles.count) 个")
+            for hit in roles {
+                lines.append("")
+                lines.append("- **\(hit.roleName)**（\(hit.projectName)）· \(hit.model)")
+                if !hit.note.trimmed.isEmpty {
+                    lines.append("  \(hit.note.trimmed)")
+                }
+            }
+        }
+        if !cards.isEmpty {
+            lines.append("")
+            lines.append("## 交接卡 · \(cards.count) 张")
+            for hit in cards {
+                lines.append("")
+                lines.append("- **\(hit.card.title)**（\(hit.projectName)）· "
+                             + "\(hit.sourceName) → \(hit.targetName) · \(hit.card.status.title)")
+                if !hit.card.brief.trimmed.isEmpty {
+                    lines.append("  \(hit.card.brief.trimmed)")
+                }
+            }
+        }
+        if !messages.isEmpty {
+            lines.append("")
+            lines.append("## 消息 · \(messages.count) 条")
+            for hit in messages {
+                var heading = hit.message.isUser ? "我的消息" : "AI 回复"
+                if let model = ConversationExport.modelLabel(for: hit.message) {
+                    heading += " · 模型：\(model)"
+                }
+                lines.append("")
+                lines.append("- **\(heading)**（\(hit.projectName) · \(hit.roleName)）· "
+                             + RelayTime.agoString(from: hit.message.created))
+                lines.append("  \(snippet(for: hit.message, query: query))")
+            }
+        }
+        if !attachments.isEmpty {
+            lines.append("")
+            lines.append("## 附件 · \(attachments.count) 个")
+            for hit in attachments {
+                var line = "- **\(hit.attachment.name)**（\(hit.projectName) · \(hit.roleName)）"
+                if let size = hit.attachment.size {
+                    line += " · \(AttachmentSize.string(bytes: size))"
+                }
+                lines.append("")
+                lines.append(line)
+                if !hit.snippet.isEmpty {
+                    lines.append("  \(hit.snippet)")
+                }
+            }
+        }
+        return lines.joined(separator: "\n") + "\n"
     }
 }
