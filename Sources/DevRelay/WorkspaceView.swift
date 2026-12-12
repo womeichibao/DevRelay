@@ -152,7 +152,8 @@ struct WorkspaceView: View {
         for id in finishedIDs {
             guard let project = store.data.projects.first(where: { $0.roles.contains { $0.id == id } }),
                   let role = project.role(id) else { continue }
-            TurnNotification.post(roleName: role.name, projectID: project.id, roleID: id,
+            TurnNotification.post(roleName: role.name, projectName: project.name,
+                                  projectID: project.id, roleID: id,
                                   outcome: outcome, error: errors[id])
         }
     }
@@ -2077,6 +2078,10 @@ private struct ConversationView: View {
         // 右键一点就能复制、引用、收藏，不用先把鼠标挪到操作行上。
         .contextMenu {
             Button("复制文本") { _ = copyMessageText(text) }
+            // 保存口令为文件（和 AI 回复“保存回复为文件”同一条线）：
+            // 长口令想留一份到项目文档里时，右键直接存成 Markdown，
+            // 不用先复制再新建文件粘贴；存的是显示口径的正文。
+            Button("保存口令为文件…") { savePrompt(text) }
             Button("引用这条消息") { insertQuote(messageText(message), messageID: message.id) }
             // 编辑后重新发送（Slack / ChatGPT 的改口令思路）：口令里有个错别字
             // 或想换个说法，不用整条重敲，原文填回输入框改几个字就能发；
@@ -2947,6 +2952,16 @@ private struct ConversationView: View {
 
     private func messageText(_ message: RelayMessage) -> String {
         ConversationExport.displayText(for: message, from: role, in: project)
+    }
+
+    /// 保存口令为文件：默认文件名取口令第一行，写盘失败静默忽略，
+    /// 和 AI 回复“保存回复为文件”同一口径。
+    private func savePrompt(_ text: String) {
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = MessageCopy.promptFilename(prompt: text)
+        panel.canCreateDirectories = true
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        try? text.write(to: url, atomically: true, encoding: .utf8)
     }
 
     private func loadHistory() async {

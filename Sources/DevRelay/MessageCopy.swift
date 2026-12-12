@@ -8,11 +8,23 @@ enum MessageCopy {
     /// 把回复带走的思路）：取回复第一行纯文本当名字，太长截断，
     /// 没有正文时叫“AI 回复”；日期和非法字符处理与对话导出同一条线。
     static func replyFilename(reply: String, date: Date = Date()) -> String {
-        let firstLine = plainText(from: reply)
+        filename(for: reply, fallback: "AI 回复", date: date)
+    }
+
+    /// 自己发的口令另存为 Markdown 文件时的默认文件名（和保存回复
+    /// 同一条线）：长口令想留一份到项目文档里时，右键直接存，不用
+    /// 先复制再新建文件粘贴；取口令第一行纯文本当名字，没有正文
+    /// 时叫“我的口令”。
+    static func promptFilename(prompt: String, date: Date = Date()) -> String {
+        filename(for: prompt, fallback: "我的口令", date: date)
+    }
+
+    private static func filename(for text: String, fallback: String, date: Date) -> String {
+        let firstLine = plainText(from: text)
             .components(separatedBy: .newlines)
             .map(\.trimmed)
             .first { !$0.isEmpty } ?? ""
-        let base = firstLine.isEmpty ? "AI 回复" : String(firstLine.prefix(20))
+        let base = firstLine.isEmpty ? fallback : String(firstLine.prefix(20))
         return ConversationExport.filename(base: base, fileExtension: "md", date: date)
     }
 
