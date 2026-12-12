@@ -11,6 +11,9 @@ struct QuickSwitcherSheet: View {
     // 只看未读：好几个分支都有新消息时只列有未读的，一个一个清
     // 过去；临时口径，关掉面板再打开回到全部，和 ⌘⇧U 同一条线。
     @State private var unreadOnly = false
+    // 只看待确认：好几个分支都有卡等着审时只列有待确认的，逐支
+    // 清过去；临时口径，关掉面板再打开回到全部，和只看未读同一条线。
+    @State private var pendingOnly = false
     // 各分支没发出去的草稿：行里标出来，跳过去之前就知道哪句还留着
     // 半截，和侧边栏分支行的草稿标记同一条线。打开面板时读一次。
     @State private var drafts: [UUID: String] = ComposerDrafts.load()
@@ -35,16 +38,18 @@ struct QuickSwitcherSheet: View {
     }
 
     private var filtered: [QuickSwitchItem] {
-        QuickSwitch.filter(items, query: query, unreadOnly: unreadOnly)
+        QuickSwitch.filter(items, query: query, unreadOnly: unreadOnly, pendingOnly: pendingOnly)
     }
 
     /// 最近用过的分支（Raycast / Linear 的最近使用思路）：没敲字时放面板顶部，
-    /// 刚点过的直接点一下就跳过去，不用再敲字找。只看未读开着时
-    /// 最近里也只留有未读的，和下面的列表同一口径。
+    /// 刚点过的直接点一下就跳过去，不用再敲字找。只看未读或只看
+    /// 待确认开着时最近里也按同一口径筛，和下面的列表一致。
     private var recent: [QuickSwitchItem] {
         guard query.trimmed.isEmpty else { return [] }
-        let recents = RecentRoles.recentItems(items, ids: recentIDs)
-        return unreadOnly ? recents.filter { $0.unread > 0 } : recents
+        var recents = RecentRoles.recentItems(items, ids: recentIDs)
+        if unreadOnly { recents = recents.filter { $0.unread > 0 } }
+        if pendingOnly { recents = recents.filter { $0.pending > 0 } }
+        return recents
     }
 
     var body: some View {
@@ -96,7 +101,7 @@ struct QuickSwitcherSheet: View {
                 Divider()
             }
             if filtered.isEmpty {
-                Text(unreadOnly && query.trimmed.isEmpty ? "没有未读的分支" : "没有匹配的分支")
+                Text(query.trimmed.isEmpty && pendingOnly ? "没有待确认的分支" : unreadOnly && query.trimmed.isEmpty ? "没有未读的分支" : "没有匹配的分支")
                     .font(.system(size: 13))
                     .foregroundStyle(RelayPalette.muted)
                     .frame(maxWidth: .infinity, alignment: .center)
@@ -128,6 +133,21 @@ struct QuickSwitcherSheet: View {
                     .font(.system(size: 11))
                     .foregroundStyle(RelayPalette.muted)
                 Spacer()
+                // 只看待确认（Linear 收件箱只看待办的思路）：好几个
+                // 分支都有卡等着审时只列有待确认的，逐支清过去；
+                // 开关状态写在药丸上，和只看未读可以叠加。
+                Button { pendingOnly.toggle() } label: {
+                    Text("只看待确认")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(pendingOnly ? RelayPalette.paper : RelayPalette.muted)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(pendingOnly ? RelayPalette.ink : Color.clear, in: Capsule())
+                        .overlay { Capsule().strokeBorder(RelayPalette.line).allowsHitTesting(false) }
+                }
+                .buttonStyle(.plain)
+                .help("只列有待确认卡的分支")
+                .accessibilityLabel("只看待确认的分支")
                 // 只看未读（Slack 未读汇总的思路）：好几个分支都有
                 // 新消息时只列有未读的，一个一个清过去；开关状态
                 // 写在药丸上，忘了开过也看得出来。
@@ -151,6 +171,7 @@ struct QuickSwitcherSheet: View {
         .onAppear { selection = filtered.first?.id }
         // 筛选一变选中回到第一行，旧选中别指到筛掉的行。
         .onChange(of: unreadOnly) { _, _ in selection = filtered.first?.id }
+        .onChange(of: pendingOnly) { _, _ in selection = filtered.first?.id }
         .onChange(of: query) { _, _ in selection = filtered.first?.id }
         .onKeyPress(phases: .down) { press in
             guard !filtered.isEmpty else { return .ignored }
