@@ -58,6 +58,7 @@ struct WorkflowTests {
         try tests.conversationExportIncludesRoleNote()
         try tests.projectExportIncludesProjectNote()
         try tests.codeBlockFileSuggestedFilename()
+        try tests.replyFilenameUsesFirstLine()
         try tests.exportStarredMessagesOnly()
         try tests.mentionTargetSummaryListsRecipients()
         try tests.quickSwitchFiltersAndSorts()
@@ -94,6 +95,7 @@ struct WorkflowTests {
         try tests.acceptanceChecklistParsesAndToggles()
         try tests.acceptanceChecklistProgressIsRatio()
         try tests.acceptanceChecklistUncheckedTextListsOnlyUnchecked()
+        try tests.acceptanceChecklistAllTextKeepsCheckedState()
         try tests.acceptanceChecklistTogglePersists()
         try tests.acceptanceChecklistToggleAllSelectsAndClears()
         try tests.conversationExportPlainTextAndJSON()
@@ -159,6 +161,7 @@ struct WorkflowTests {
         try tests.roleStatusShowsQueuedWhenNotRunning()
         try await tests.markAllReadClearsUnreadForEveryRole()
         try await tests.markReadClearsUnreadForSingleRole()
+        try await tests.markUnreadMarksLastMessageUnread()
         try tests.cardFilterAppliesSource()
         try tests.globalSearchFindsAcrossRoles()
         try tests.globalSearchSnippetTrimsAroundMatch()
@@ -194,6 +197,7 @@ struct WorkflowTests {
         try tests.modelAvailabilityBlocksSendWhenUnusable()
         try tests.pendingOverviewGroupsPendingAcrossProjects()
         try tests.pendingOverviewGroupsOverdueOnly()
+        try tests.pendingOverviewGroupsFilterByQuery()
         try tests.pendingOverviewOverduePreferencePersists()
         try tests.pendingOverviewSectionsGroupByTargetRole()
         try tests.pendingOverviewSectionsFallbackForMissingTarget()
@@ -258,7 +262,7 @@ struct WorkflowTests {
         try tests.appearancePreferenceMapsAndPersists()
         try tests.sidebarWidthClampsAndPersists()
         try tests.claudeSessionsCarryLastActive()
-        print("工作流、模型、项目设置、附件与 Markdown 252 项检查通过。")
+        print("工作流、模型、项目设置、附件与 Markdown 256 项检查通过。")
     }
 
     func routesApprovedTaskAndResult() async throws {
@@ -1871,6 +1875,20 @@ struct WorkflowTests {
         try check(CodeBlockFile.suggestedFilename(language: "") == "代码.txt")
     }
 
+    func replyFilenameUsesFirstLine() throws {
+        // 保存回复为文件：默认文件名取回复第一行纯文本（标题标记去掉），
+        // 太长截断、非法字符换成 -，没有正文时叫“AI 回复”，带导出日期。
+        let date = try require(Calendar.current.date(
+            from: DateComponents(year: 2026, month: 12, day: 12, hour: 12)))
+        try check(MessageCopy.replyFilename(reply: "# 登录方案\n\n正文", date: date)
+            == "登录方案-20261212.md")
+        try check(MessageCopy.replyFilename(reply: "路径 a/b: 先这样", date: date)
+            == "路径 a-b- 先这样-20261212.md")
+        try check(MessageCopy.replyFilename(reply: "这是一句很长很长很长很长很长的回复开头更多内容", date: date)
+            == "这是一句很长很长很长很长很长的回复开头更-20261212.md")
+        try check(MessageCopy.replyFilename(reply: "  \n", date: date) == "AI 回复-20261212.md")
+    }
+
     func exportStarredMessagesOnly() throws {
         // 只导出收藏的消息：星标的留下来，没星标的不进文件；一条收藏都没有时筛出来是空的。
         let project = RelayProject(name: "示例", directory: "/tmp")
@@ -2403,6 +2421,14 @@ struct WorkflowTests {
         let all = AcceptanceChecklist.items(from: "- 一\n- 二", checked: [0, 1])
         try check(AcceptanceChecklist.uncheckedText(items: all).isEmpty)
         try check(AcceptanceChecklist.uncheckedText(items: []).isEmpty)
+    }
+
+    func acceptanceChecklistAllTextKeepsCheckedState() throws {
+        // 复制全部验收项：勾没勾都带上，每行“- [x]”或“- [ ]”开头；
+        // 空清单时为空。
+        let items = AcceptanceChecklist.items(from: "- 一\n- 二\n- 三", checked: [1])
+        try check(AcceptanceChecklist.allText(items: items) == "- [ ] 一\n- [x] 二\n- [ ] 三")
+        try check(AcceptanceChecklist.allText(items: []).isEmpty)
     }
 
     func acceptanceChecklistTogglePersists() throws {
@@ -3739,6 +3765,33 @@ struct WorkflowTests {
         try check((store.project?.role(tester.id)?.unreadCount ?? 0) > 0)
     }
 
+    func markUnreadMarksLastMessageUnread() async throws {
+        // 单个分支标为未读：看完想留着提醒时把最后一条标回未读；
+        // 已有未读时不越标越多，没有消息的分支和不存在的 id 什么都不做。
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let storage = directory.appending(path: "local.json")
+        let store = RelayStore(dataURL: storage) { _, _, _, _, _ in AgentReply(text: "已核对。") }
+        store.addProject(name: "样本项目", directory: directory.path)
+        let business = try require(store.project?.business)
+        let developer = try require(store.project?.roles.first { $0.kind == .developer })
+        let tester = try require(store.project?.roles.first { $0.kind == .tester })
+        store.selectRole(developer.id)
+        store.saveCard(RelayCard(source: developer.id, target: business.id, title: "核对", brief: "核对一下"))
+        for card in store.project?.cards ?? [] { store.confirmCard(card.id) }
+        try await waitForTurns(store)
+        store.markRead(business.id)
+        try check(store.project?.role(business.id)?.unreadCount == 0)
+        store.markUnread(business.id)
+        try check(store.project?.role(business.id)?.unreadCount == 1)
+        store.markUnread(business.id)
+        try check(store.project?.role(business.id)?.unreadCount == 1)
+        store.markUnread(tester.id)
+        try check(store.project?.role(tester.id)?.unreadCount == 0)
+        store.markUnread(UUID())
+        try check(store.project?.role(business.id)?.unreadCount == 1)
+    }
+
     func cardFilterAppliesSource() throws {
         // 交接筛选加来源分支：只看某个分支发出的卡；来源和接收可以叠加筛。
         let project = RelayProject(name: "示例", directory: "/tmp")
@@ -4127,8 +4180,13 @@ struct WorkflowTests {
         // 到默认，某一段坏了只回退那一段，不把面板筛成一片空。
         let custom = GlobalSearchPreferences(
             sort: .newestFirst, kind: .cards, timeRange: .last7Days,
-            options: GlobalSearch.Options(caseSensitive: true, wholeWord: true))
+            options: GlobalSearch.Options(caseSensitive: true, wholeWord: true),
+            currentProjectOnly: true)
         try check(GlobalSearchPreferences.decode(custom.encoded) == custom)
+        // 旧版本存的五段（还没有只搜当前项目）照读，范围回退到搜全部。
+        let legacy = GlobalSearchPreferences.decode("newestFirst|cards|last7Days|1|1")
+        try check(legacy.sort == .newestFirst)
+        try check(legacy.currentProjectOnly == false)
         try check(GlobalSearchPreferences.decode(nil) == GlobalSearchPreferences())
         try check(GlobalSearchPreferences.decode("乱写的") == GlobalSearchPreferences())
         try check(GlobalSearchPreferences.decode("newestFirst|cards") == GlobalSearchPreferences())
@@ -4420,6 +4478,36 @@ struct WorkflowTests {
         try check(overdue.first?.cards.map(\.title) == ["超期的卡"])
         try check(PendingOverview.groups(projects: [project]).count == 1)
         try check(PendingOverview.groups(projects: [project]).first?.cards.count == 2)
+    }
+
+    func pendingOverviewGroupsFilterByQuery() throws {
+        // 待处理总览关键字筛选：按标题、备注、接收分支名和项目名筛，
+        // 不区分大小写；空关键字不过滤，和以前一样。
+        var project = RelayProject(name: "甲项目", directory: "/tmp/a")
+        let developer = try require(project.roles.first { $0.kind == .developer })
+        let tester = try require(project.roles.first { $0.kind == .tester })
+        var noted = RelayCard(source: UUID(), target: developer.id, title: "登录页", brief: "做登录")
+        noted.note = "等接口定稿"
+        project.cards = [
+            noted,
+            RelayCard(source: UUID(), target: tester.id, title: "回归测试", brief: "跑一遍 Login 流程"),
+        ]
+        var other = RelayProject(name: "乙项目", directory: "/tmp/b")
+        other.cards = [RelayCard(source: UUID(), target: UUID(), title: "别的卡", brief: "无关")]
+        let byTitle = PendingOverview.groups(projects: [project, other], query: "登录")
+        try check(byTitle.count == 1)
+        try check(byTitle.first?.cards.map(\.title) == ["登录页"])
+        try check(PendingOverview.groups(projects: [project, other], query: "接口定稿")
+            .first?.cards.map(\.title) == ["登录页"])
+        try check(PendingOverview.groups(projects: [project, other], query: "login")
+            .first?.cards.map(\.title) == ["回归测试"])
+        try check(PendingOverview.groups(projects: [project, other], query: tester.name)
+            .first?.cards.map(\.title) == ["回归测试"])
+        try check(PendingOverview.groups(projects: [project, other], query: "甲项目")
+            .first?.cards.count == 2)
+        try check(PendingOverview.groups(projects: [project, other], query: "  ")
+            .reduce(0) { $0 + $1.cards.count } == 3)
+        try check(PendingOverview.groups(projects: [project, other], query: "找不到").isEmpty)
     }
 
     func pendingOverviewOverduePreferencePersists() throws {

@@ -997,6 +997,19 @@ final class RelayStore {
         }
     }
 
+    /// 单个分支标为未读（Slack 右键标为未读的思路）：看完一条回复想留着
+    /// 提醒自己回头处理时，把最后一条重新标成未读，侧边栏角标回来；
+    /// 没有消息或本来就有未读时什么都不做，不把未读数越标越多。
+    func markUnread(_ roleID: UUID) {
+        guard let project else { return }
+        _ = update(project.id) { current in
+            guard let index = current.roles.firstIndex(where: { $0.id == roleID }),
+                  !current.roles[index].messages.isEmpty,
+                  current.roles[index].unreadCount == 0 else { return }
+            current.roles[index].readCount = current.roles[index].messages.count - 1
+        }
+    }
+
     /// 导出整份数据备份：和磁盘保存用同一份编码，导出的文件能直接恢复。
     func exportBackup() throws -> Data {
         try DataBackup.export(data)
