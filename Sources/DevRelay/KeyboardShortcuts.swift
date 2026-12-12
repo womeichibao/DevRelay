@@ -17,6 +17,7 @@ enum KeyboardShortcuts {
         KeyboardShortcutItem(id: "pending-overview", keys: "⌘⇧T", action: "查看全部项目的待确认交接"),
         KeyboardShortcutItem(id: "starred-overview", keys: "⌘⇧S", action: "查看全部项目的收藏消息"),
         KeyboardShortcutItem(id: "next-unread", keys: "⌘⇧U", action: "跳到下一个有未读的分支"),
+        KeyboardShortcutItem(id: "confirm-card", keys: "⌘↩", action: "在卡片详情里确认发送"),
         KeyboardShortcutItem(id: "switcher", keys: "⌘K", action: "快速切换分支"),
         KeyboardShortcutItem(id: "project-prev", keys: "⌘⌥←", action: "上一个项目"),
         KeyboardShortcutItem(id: "project-next", keys: "⌘⌥→", action: "下一个项目"),
