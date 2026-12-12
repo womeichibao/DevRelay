@@ -258,6 +258,11 @@ struct WorkflowTests {
         try tests.copyHandoffRecordsShortcut()
         try tests.copyAllHandoffRecordsShortcut()
         try tests.exportAllHandoffRecordsShortcut()
+        try tests.jumpOverdueRoleShortcut()
+        try tests.copyRolePendingShortcut()
+        try tests.exportRolePendingShortcut()
+        try tests.copyRoleHandoffRecordsShortcut()
+        try tests.exportRoleHandoffRecordsShortcut()
         try tests.copyDiagnosticsShortcut()
         try tests.exportDiagnosticsShortcut()
         try tests.copyRolePromptShortcut()
@@ -503,7 +508,7 @@ struct WorkflowTests {
         try tests.sidebarWidthClampsAndPersists()
         try tests.handoffPaneWidthClampsAndPersists()
         try tests.claudeSessionsCarryLastActive()
-        print("工作流、模型、项目设置、附件与 Markdown 2056 项检查通过。")
+        print("工作流、模型、项目设置、附件与 Markdown 2112 项检查通过。")
     }
 
     func routesApprovedTaskAndResult() async throws {
@@ -6626,6 +6631,207 @@ struct WorkflowTests {
         try check(KeyboardShortcuts.all.contains { $0.id == "next-attachment-role" && $0.keys == "⌃⌘E" })
         try check(KeyboardShortcuts.all.contains { $0.id == "prev-attachment-role" && $0.keys == "⌃⌘⇧E" })
         try check(KeyboardShortcuts.filter(query: "有附件的分支").contains { $0.id == "next-attachment-role" })
+    }
+
+    func jumpOverdueRoleShortcut() throws {
+        // ⌃⌘U / ⌃⌘⇧U 上下跳有超期待确认卡的分支：
+        // 没有卡、或只有刚派的卡时没有落点、菜单项
+        // 禁用；两个项目各有一支放了两天的卡时，下
+        // 一个跨项目绕过去、上一个退回来。快捷键已
+        // 登记，敲“超期待确认”能查到。
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let other = directory.appending(path: "other")
+        try FileManager.default.createDirectory(at: other, withIntermediateDirectories: true)
+        let store = RelayStore(dataURL: directory.appending(path: "local.json")) { _, _, _, _, _ in
+            AgentReply(text: "好的。")
+        }
+        try check(store.nextOverdueRoleTarget == nil)
+        try check(!store.jumpToNextOverdueRole())
+        try check(!store.jumpToPreviousOverdueRole())
+        store.addProject(name: "甲", directory: directory.path)
+        let projectA = try require(store.project)
+        let businessA = try require(projectA.business)
+        let developerA = try require(projectA.roles.first { $0.kind == .developer })
+        store.saveCard(RelayCard(source: businessA.id, target: developerA.id,
+                                 title: "甲刚派的", brief: "刚派还没超期"))
+        try check(store.nextOverdueRoleTarget == nil)
+        let twoDaysAgo = Date().addingTimeInterval(-2 * 86400)
+        store.saveCard(RelayCard(source: businessA.id, target: developerA.id,
+                                 title: "甲放了两天的", brief: "被漏了的卡",
+                                 created: twoDaysAgo))
+        store.addProject(name: "乙", directory: other.path)
+        let projectB = try require(store.project)
+        let businessB = try require(projectB.business)
+        let developerB = try require(projectB.roles.first { $0.kind == .developer })
+        store.saveCard(RelayCard(source: businessB.id, target: developerB.id,
+                                 title: "乙放了两天的", brief: "也被漏了的卡",
+                                 created: twoDaysAgo))
+        // 当前在乙的主业务：下一个先到乙的开发，再下
+        // 一个绕回甲的开发，上一个退回乙的开发。
+        try check(store.selectedRoleID == businessB.id)
+        try check(store.jumpToNextOverdueRole())
+        try check(store.selectedProjectID == projectB.id)
+        try check(store.selectedRoleID == developerB.id)
+        try check(store.jumpToNextOverdueRole())
+        try check(store.selectedProjectID == projectA.id)
+        try check(store.selectedRoleID == developerA.id)
+        try check(store.jumpToPreviousOverdueRole())
+        try check(store.selectedProjectID == projectB.id)
+        try check(store.selectedRoleID == developerB.id)
+        try check(KeyboardShortcuts.all.contains { $0.id == "next-overdue-role" && $0.keys == "⌃⌘U" })
+        try check(KeyboardShortcuts.all.contains { $0.id == "prev-overdue-role" && $0.keys == "⌃⌘⇧U" })
+        try check(KeyboardShortcuts.filter(query: "超期待确认").contains { $0.id == "next-overdue-role" })
+    }
+
+    func copyRolePendingShortcut() throws {
+        // ⌃⌘P 复制当前分支待确认清单：没建项目、或发
+        // 给这一支的待确认卡一张都没有时没有可复制
+        // 的、菜单项禁用；发给开发和测试各一张时，站
+        // 在开发只抄发给开发的那张，和总览按接收分支
+        // 筛后复制同一份 Markdown。快捷键已登记，敲
+        // “当前分支待确认”能查到。
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = RelayStore(dataURL: directory.appending(path: "local.json")) { _, _, _, _, _ in
+            AgentReply(text: "好的。")
+        }
+        try check(store.currentRolePendingCount == 0)
+        try check(store.currentRolePendingMarkdown == nil)
+        store.addProject(name: "示例", directory: directory.path)
+        try check(store.currentRolePendingMarkdown == nil)
+        let project = try require(store.project)
+        let business = try require(project.business)
+        let developer = try require(project.roles.first { $0.kind == .developer })
+        let tester = try require(project.roles.first { $0.kind == .tester })
+        store.saveCard(RelayCard(source: business.id, target: developer.id,
+                                 title: "开发的登录", brief: "实现登录表单"))
+        store.saveCard(RelayCard(source: business.id, target: tester.id,
+                                 title: "测试的登录", brief: "测登录表单"))
+        // 当前在主业务：发给主业务的待确认卡一张都没
+        // 有，清单为空；切到开发只剩发给开发的那张。
+        try check(store.currentRolePendingCount == 0)
+        try check(store.currentRolePendingMarkdown == nil)
+        store.selectRole(developer.id)
+        try check(store.currentRolePendingCount == 1)
+        let markdown = try require(store.currentRolePendingMarkdown)
+        try check(markdown.contains("开发的登录"))
+        try check(!markdown.contains("测试的登录"))
+        let current = try require(store.project)
+        try check(markdown == PendingOverview.markdown(
+            groups: PendingOverview.groups(projects: [current], targetID: developer.id)))
+        try check(KeyboardShortcuts.all.contains { $0.id == "copy-role-pending" && $0.keys == "⌃⌘P" })
+        try check(KeyboardShortcuts.filter(query: "当前分支待确认").contains { $0.id == "copy-role-pending" })
+    }
+
+    func exportRolePendingShortcut() throws {
+        // ⌃⌘⇧P 导出当前分支待确认清单为 Markdown 文
+        // 件：发给这一支的待确认卡一张都没有时没有可
+        // 导的、菜单项禁用；发给开发和测试各一张时，
+        // 站在开发导出的就是复制当前分支待确认清单同
+        // 一份 Markdown，只含发给开发的那张，默认文件
+        // 名带日期。快捷键已登记，敲“导出当前分支待
+        // 确认”能查到。
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = RelayStore(dataURL: directory.appending(path: "local.json")) { _, _, _, _, _ in
+            AgentReply(text: "好的。")
+        }
+        store.addProject(name: "示例", directory: directory.path)
+        try check(store.currentRolePendingMarkdown == nil)
+        let project = try require(store.project)
+        let business = try require(project.business)
+        let developer = try require(project.roles.first { $0.kind == .developer })
+        let tester = try require(project.roles.first { $0.kind == .tester })
+        store.saveCard(RelayCard(source: business.id, target: developer.id,
+                                 title: "开发的登录", brief: "实现登录表单"))
+        store.saveCard(RelayCard(source: business.id, target: tester.id,
+                                 title: "测试的登录", brief: "测登录表单"))
+        try check(store.currentRolePendingMarkdown == nil)
+        store.selectRole(developer.id)
+        try check(store.currentRolePendingCount == 1)
+        let markdown = try require(store.currentRolePendingMarkdown)
+        try check(markdown.contains("开发的登录"))
+        try check(!markdown.contains("测试的登录"))
+        try check(ConversationExport.filename(base: "待确认清单", fileExtension: "md")
+            .hasPrefix("待确认清单-"))
+        try check(KeyboardShortcuts.all.contains { $0.id == "export-role-pending" && $0.keys == "⌃⌘⇧P" })
+        try check(KeyboardShortcuts.filter(query: "导出当前分支待确认").contains { $0.id == "export-role-pending" })
+    }
+
+    func copyRoleHandoffRecordsShortcut() throws {
+        // ⌃⌘C 复制当前分支交接记录：没建项目、或和这
+        // 一支有关的卡一张都没有时没有可复制的、菜单
+        // 项禁用；主业务派给开发、开发派给测试各一张
+        // 时，站在开发两张都在（收到的一张、派出去的
+        // 一张），站在测试只有派给测试的那张。快捷键
+        // 已登记，敲“当前分支交接”能查到。
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = RelayStore(dataURL: directory.appending(path: "local.json")) { _, _, _, _, _ in
+            AgentReply(text: "好的。")
+        }
+        try check(store.currentRoleHandoffCount == 0)
+        try check(store.currentRoleHandoffMarkdown == nil)
+        store.addProject(name: "示例", directory: directory.path)
+        try check(store.currentRoleHandoffMarkdown == nil)
+        let project = try require(store.project)
+        let business = try require(project.business)
+        let developer = try require(project.roles.first { $0.kind == .developer })
+        let tester = try require(project.roles.first { $0.kind == .tester })
+        store.saveCard(RelayCard(source: business.id, target: developer.id,
+                                 title: "实现登录", brief: "按 PRD 实现登录表单",
+                                 acceptance: "登录成功跳首页"))
+        store.saveCard(RelayCard(source: developer.id, target: tester.id,
+                                 title: "测登录", brief: "测登录表单的异常分支"))
+        store.selectRole(developer.id)
+        try check(store.currentRoleHandoffCount == 2)
+        let markdown = try require(store.currentRoleHandoffMarkdown)
+        try check(markdown.contains("示例 · 开发 — 交接记录"))
+        try check(markdown.contains("实现登录"))
+        try check(markdown.contains("测登录"))
+        store.selectRole(tester.id)
+        try check(store.currentRoleHandoffCount == 1)
+        let testerMarkdown = try require(store.currentRoleHandoffMarkdown)
+        try check(testerMarkdown.contains("测登录"))
+        try check(!testerMarkdown.contains("实现登录"))
+        try check(KeyboardShortcuts.all.contains { $0.id == "copy-role-handoff-records" && $0.keys == "⌃⌘C" })
+        try check(KeyboardShortcuts.filter(query: "当前分支交接").contains { $0.id == "copy-role-handoff-records" })
+    }
+
+    func exportRoleHandoffRecordsShortcut() throws {
+        // ⌃⌘⇧C 导出当前分支交接记录为 Markdown 文
+        // 件：和这一支有关的卡一张都没有时没有可导
+        // 的、菜单项禁用；主业务派给开发、开发派给测
+        // 试各一张时，站在开发导出的就是复制当前分支
+        // 交接记录同一份 Markdown，两张都在，默认文件
+        // 名带日期。快捷键已登记，敲“导出当前分支交
+        // 接”能查到。
+        let directory = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = RelayStore(dataURL: directory.appending(path: "local.json")) { _, _, _, _, _ in
+            AgentReply(text: "好的。")
+        }
+        store.addProject(name: "示例", directory: directory.path)
+        try check(store.currentRoleHandoffMarkdown == nil)
+        let project = try require(store.project)
+        let business = try require(project.business)
+        let developer = try require(project.roles.first { $0.kind == .developer })
+        let tester = try require(project.roles.first { $0.kind == .tester })
+        store.saveCard(RelayCard(source: business.id, target: developer.id,
+                                 title: "实现登录", brief: "按 PRD 实现登录表单"))
+        store.saveCard(RelayCard(source: developer.id, target: tester.id,
+                                 title: "测登录", brief: "测登录表单的异常分支"))
+        store.selectRole(developer.id)
+        try check(store.currentRoleHandoffCount == 2)
+        let markdown = try require(store.currentRoleHandoffMarkdown)
+        try check(markdown.contains("示例 · 开发 — 交接记录"))
+        try check(markdown.contains("实现登录"))
+        try check(markdown.contains("测登录"))
+        try check(ConversationExport.filename(base: "交接记录", fileExtension: "md")
+            .hasPrefix("交接记录-"))
+        try check(KeyboardShortcuts.all.contains { $0.id == "export-role-handoff-records" && $0.keys == "⌃⌘⇧C" })
+        try check(KeyboardShortcuts.filter(query: "导出当前分支交接").contains { $0.id == "export-role-handoff-records" })
     }
 
     func exportProjectAttachmentsShortcut() async throws {

@@ -360,3 +360,61 @@ enum AttachmentJump {
         return nil
     }
 }
+
+/// 有超期待确认卡的分支之间跳转（Linear / Todoist 逾期
+/// 任务巡视的同款思路，用在跳转上）：卡放超过一天多半
+/// 是被漏了，待处理总览只看超期还要逐张点开，侧边栏
+/// 超期天数要挨个项目翻；按项目顺序、项目内侧边栏顺
+/// 序（置顶在前）从当前分支往后/往前找下一个有超期
+/// 卡等着审的接收分支，找不到绕回开头/末尾。已归档
+/// 分支不算（侧边栏收在已归档里），当前分支本身不算
+/// （正在看的这支有超期卡也不原地打转）。超期口径和
+/// 卡片行警告色同一条线（CardOverdue）。纯函数，方便
+/// 测试。
+enum OverdueJump {
+    /// 有超期待确认卡指向的分支 id 集合：只算待确认且
+    /// 放超过一天的卡，刚派的、已送达的不算。
+    static func overdueRoleIDs(in project: RelayProject, now: Date = Date()) -> Set<UUID> {
+        Set(CardOverdue.overdue(cards: project.cards, now: now).map(\.target))
+    }
+
+    static func nextOverdue(projects: [RelayProject], now: Date = Date(),
+                            currentProjectID: UUID?,
+                            currentRoleID: UUID?) -> (projectID: UUID, roleID: UUID)? {
+        let ordered = UnreadJump.ordered(projects: projects)
+        guard !ordered.isEmpty else { return nil }
+        var overdue: [UUID: Set<UUID>] = [:]
+        for project in projects { overdue[project.id] = overdueRoleIDs(in: project, now: now) }
+        let start = ordered.firstIndex {
+            $0.projectID == currentProjectID && $0.role.id == currentRoleID
+        }.map { $0 + 1 } ?? 0
+        for offset in 0..<ordered.count {
+            let entry = ordered[(start + offset) % ordered.count]
+            if entry.projectID == currentProjectID && entry.role.id == currentRoleID { continue }
+            if overdue[entry.projectID]?.contains(entry.role.id) == true {
+                return (projectID: entry.projectID, roleID: entry.role.id)
+            }
+        }
+        return nil
+    }
+
+    static func previousOverdue(projects: [RelayProject], now: Date = Date(),
+                                currentProjectID: UUID?,
+                                currentRoleID: UUID?) -> (projectID: UUID, roleID: UUID)? {
+        let ordered = UnreadJump.ordered(projects: projects)
+        guard !ordered.isEmpty else { return nil }
+        var overdue: [UUID: Set<UUID>] = [:]
+        for project in projects { overdue[project.id] = overdueRoleIDs(in: project, now: now) }
+        let start = ordered.firstIndex {
+            $0.projectID == currentProjectID && $0.role.id == currentRoleID
+        }.map { $0 - 1 } ?? ordered.count - 1
+        for offset in 0..<ordered.count {
+            let entry = ordered[((start - offset) % ordered.count + ordered.count) % ordered.count]
+            if entry.projectID == currentProjectID && entry.role.id == currentRoleID { continue }
+            if overdue[entry.projectID]?.contains(entry.role.id) == true {
+                return (projectID: entry.projectID, roleID: entry.role.id)
+            }
+        }
+        return nil
+    }
+}

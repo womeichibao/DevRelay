@@ -247,6 +247,34 @@ struct DevRelayApp: App {
                        : "导出本项目待确认清单为 Markdown 文件…") { exportCurrentProjectPending() }
                 .keyboardShortcut("2", modifiers: [.command, .option, .shift])
                 .disabled(store.currentProjectPendingMarkdown == nil)
+                // 复制当前分支待确认清单（GitHub 清单贴汇
+                // 报的键盘思路）：只想把发给这一支、等着
+                // 审的卡贴进周报时 ⌃⌘P 直接进剪贴板，不
+                // 用先开待处理总览按接收分支筛完再复制；
+                // 菜单里写清几张，没有待确认卡时禁用。
+                // ⌘⇧' 是本项目清单，这个键是当前分支；P
+                // 记待确认（Pending）。
+                Button(store.currentRolePendingCount > 0
+                       ? "复制当前分支待确认清单（\(store.currentRolePendingCount) 张）"
+                       : "复制当前分支待确认清单") {
+                    if let text = store.currentRolePendingMarkdown {
+                        _ = copyMessageText(text)
+                    }
+                }
+                .keyboardShortcut("p", modifiers: [.command, .control])
+                .disabled(store.currentRolePendingMarkdown == nil)
+                // 导出当前分支待确认清单为 Markdown 文件
+                // （GitHub 清单导出归档的键盘思路）：发给
+                // 这一支的积压清单要存档或发给别人时
+                // ⌃⌘⇧P 直接弹保存面板导走，不用先开待处
+                // 理总览按接收分支筛再点导出；菜单里写清
+                // 几张，没有待确认卡时禁用。⌃⌘P 是复制
+                // 清单，多按一个 ⇧ 是导出成文件。
+                Button(store.currentRolePendingCount > 0
+                       ? "导出当前分支待确认清单为 Markdown 文件（\(store.currentRolePendingCount) 张）…"
+                       : "导出当前分支待确认清单为 Markdown 文件…") { exportCurrentRolePending() }
+                .keyboardShortcut("p", modifiers: [.command, .control, .shift])
+                .disabled(store.currentRolePendingMarkdown == nil)
                 // 复制全部收藏清单（Slack Saved Items 导出
                 // 的键盘思路）：星标攒的是要点，整份贴进复
                 // 盘时 ⌘⇧; 直接进剪贴板，不用先开收藏一览
@@ -488,6 +516,22 @@ struct DevRelayApp: App {
                 Button("上一个有附件的分支") { store.jumpToPreviousAttachmentRole() }
                     .keyboardShortcut("e", modifiers: [.command, .control, .shift])
                     .disabled(store.previousAttachmentRoleTarget == nil)
+                // 下一个有超期待确认卡的分支（Linear /
+                // Todoist 逾期任务巡视的思路）：卡放超过
+                // 一天多半是被漏了，⌃⌘U 挨个落到有超期
+                // 卡的接收分支上连上下文一起审，不用开
+                // 待处理总览只看超期再逐张点；没有别的
+                // 分支有超期卡时禁用。⌘⇧U 是下一个未读
+                // 分支，多按一个 ⌃ 是下一个有超期卡的。
+                Button("下一个有超期待确认卡的分支") { store.jumpToNextOverdueRole() }
+                    .keyboardShortcut("u", modifiers: [.command, .control])
+                    .disabled(store.nextOverdueRoleTarget == nil)
+                // 上一个有超期待确认卡的分支：⌃⌘U 跳过
+                // 头了 ⌃⌘⇧U 直接退回去，不用绕一整圈；
+                // 没有别的分支有超期卡时同样禁用。
+                Button("上一个有超期待确认卡的分支") { store.jumpToPreviousOverdueRole() }
+                    .keyboardShortcut("u", modifiers: [.command, .control, .shift])
+                    .disabled(store.previousOverdueRoleTarget == nil)
                 Divider()
                 // 后退 / 前进到看过的分支（浏览器 / VS Code 的思路）：
                 // 在几个项目、几个分支之间来回跳着看时 ⌘[ 直接退回
@@ -955,6 +999,34 @@ struct DevRelayApp: App {
                        : "导出全部项目交接记录为 Markdown 文件…") { exportAllHandoffRecords() }
                 .keyboardShortcut("h", modifiers: [.command, .control, .shift])
                 .disabled(store.allProjectsHandoffMarkdown == nil)
+                // 复制当前分支交接记录（Linear / GitHub 导
+                // 出的键盘思路）：只想把这一支派过什么、
+                // 收到什么贴进周报时 ⌃⌘C 直接进剪贴板，
+                // 不用复制整份项目记录再删别的分支的卡；
+                // 菜单里写清几张，一张有关的卡都没有时禁
+                // 用。⌘⌥⇧[ 是当前项目，这个键是当前分
+                // 支；C 记卡片（Card）。
+                Button(store.currentRoleHandoffCount > 0
+                       ? "复制当前分支交接记录（\(store.currentRoleHandoffCount) 张）"
+                       : "复制当前分支交接记录") {
+                    if let text = store.currentRoleHandoffMarkdown {
+                        _ = copyMessageText(text)
+                    }
+                }
+                .keyboardShortcut("c", modifiers: [.command, .control])
+                .disabled(store.currentRoleHandoffMarkdown == nil)
+                // 导出当前分支交接记录为 Markdown 文件
+                // （Linear / GitHub 导出归档的键盘思路）：
+                // 这一支派过什么、收到什么整份存档或发给
+                // 别人时 ⌃⌘⇧C 直接弹保存面板导走，不用
+                // 先复制再粘到文档里；菜单里写清几张，一
+                // 张有关的卡都没有时禁用。⌃⌘C 是复制记
+                // 录，多按一个 ⇧ 是导出成文件。
+                Button(store.currentRoleHandoffCount > 0
+                       ? "导出当前分支交接记录为 Markdown 文件（\(store.currentRoleHandoffCount) 张）…"
+                       : "导出当前分支交接记录为 Markdown 文件…") { exportCurrentRoleHandoffRecords() }
+                .keyboardShortcut("c", modifiers: [.command, .control, .shift])
+                .disabled(store.currentRoleHandoffMarkdown == nil)
                 // 清理已完成交接卡（Linear 清理已完成议题的键盘
                 // 入口）：已回传和已撤销的卡攒多了记录越来越长，
                 // ⌘⌥Z 直接弹确认框一次清掉，菜单里写清几张；
@@ -1718,6 +1790,14 @@ struct DevRelayApp: App {
         exportMarkdown(text, base: "交接记录")
     }
 
+    /// 导出当前分支交接记录为 Markdown 文件：和复制
+    /// 当前分支交接记录同一份内容，只含和这一支有关
+    /// 的卡；默认文件名带日期，和对话导出同一口径。
+    private func exportCurrentRoleHandoffRecords() {
+        guard let text = store.currentRoleHandoffMarkdown else { return }
+        exportMarkdown(text, base: "交接记录")
+    }
+
     /// 导出全部诊断日志为 Markdown 文件：和诊断日志
     /// 页“导出”同一份内容，只是导全部记录，不带日志
     /// 页的来源/关键字筛选；默认文件名带日期，和对话
@@ -1798,6 +1878,14 @@ struct DevRelayApp: App {
     /// 的一段，不带总览里的其它筛选。
     private func exportCurrentProjectPending() {
         guard let text = store.currentProjectPendingMarkdown else { return }
+        exportMarkdown(text, base: "待确认清单")
+    }
+
+    /// 导出当前分支待确认清单为 Markdown 文件：和待
+    /// 处理总览按接收分支筛后导出同一份内容，只含发
+    /// 给当前分支的卡，不带总览里的其它筛选。
+    private func exportCurrentRolePending() {
+        guard let text = store.currentRolePendingMarkdown else { return }
         exportMarkdown(text, base: "待确认清单")
     }
 
