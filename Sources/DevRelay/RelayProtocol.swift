@@ -58,11 +58,6 @@ enum RelayProtocol {
 
     static func delivery(_ card: RelayCard, project: RelayProject, nickname: String) -> String {
         let source = project.role(card.source)?.name ?? "项目成员"
-        let heading = switch card.kind {
-        case .task: "已确认的任务"
-        case .result: "已确认的任务回传"
-        case .requirements: "已确认的子需求交接"
-        }
         let expectation = card.acceptance.isEmpty ? "" : "\n\n验收条件\n\(card.acceptance)"
         let instruction = switch card.kind {
         case .task: "请按任务执行并返回结果小结。"
@@ -70,7 +65,7 @@ enum RelayProtocol {
         case .requirements: "请核对子 PRD 与主 PRD，合并已确认内容并说明合并结果及待决事项。"
         }
         return """
-        \(heading)
+        \(deliveryHeading(card.kind))
         来源：\(source)
         接收：\(nickname)
         主题：\(card.title)
@@ -79,6 +74,18 @@ enum RelayProtocol {
 
         \(instruction)
         """
+    }
+
+    static func isDelivery(_ text: String) -> Bool {
+        CardKind.allCases.contains { text.hasPrefix(deliveryHeading($0) + "\n") }
+    }
+
+    private static func deliveryHeading(_ kind: CardKind) -> String {
+        switch kind {
+        case .task: "已确认的任务"
+        case .result: "已确认的任务回传"
+        case .requirements: "已确认的子需求交接"
+        }
     }
 
     static func decode(_ reply: String, from source: RelayRole, in project: RelayProject,

@@ -21,40 +21,30 @@ struct MarkdownMessageView: View, Equatable {
 
 struct CopyReplyButton: View {
     let source: String
-    // 默认不显示，鼠标移到本条回复上才显示；不带文字，只留图标。
-    var visible = true
     @State private var copyCount = 0
     @State private var copied = false
 
     var body: some View {
-        // 复制两种格式（ChatGPT 桌面端的思路）：Markdown 原文照搬到别处会带标记，
-        // 纯文本去掉了加粗、链接这些格式，粘到别处不用再清。
-        Menu {
-            Button("复制 Markdown") { copy(source) }
-            Button("复制纯文本") { copy(MessageCopy.plainText(from: source)) }
+        Button {
+            copied = copyMessageText(source)
+            if copied { copyCount += 1 }
         } label: {
             Label(copied ? "已复制回复" : "复制回复", systemImage: copied ? "checkmark" : "doc.on.doc")
                 .labelStyle(.iconOnly)
                 .font(.system(size: 11, weight: .medium))
                 .foregroundStyle(copied ? RelayPalette.sent : RelayPalette.muted)
-                .frame(width: 24, height: 24, alignment: .center)
+                .frame(width: 28, height: 28)
                 .contentShape(Rectangle())
         }
-        .menuStyle(.borderlessButton)
-        .opacity(visible ? 1 : 0)
-        .disabled(!visible)
+        .buttonStyle(.borderless)
         .accessibilityLabel(copied ? "已复制回复" : "复制回复")
-        .help("复制整条回复：Markdown 原文或去格式的纯文本")
+        .help("复制整条回复的 Markdown 原文")
         .task(id: copyCount) {
             guard copied, (try? await Task.sleep(for: .seconds(2))) != nil, !Task.isCancelled else { return }
             copied = false
         }
     }
 
-    private func copy(_ text: String) {
-        copied = copyMessageText(text)
-        if copied { copyCount += 1 }
-    }
 }
 
 @MainActor @discardableResult

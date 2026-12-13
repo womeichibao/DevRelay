@@ -249,6 +249,7 @@ struct WorkspaceView: View {
                 .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity)
                 .frame(width: conversationWidth)
                 .clipped()
+                .contentShape(Rectangle())
                 .animation(reduceMotion ? nil : RelayMotion.navigation, value: store.selectedRoleID)
                 // 交接面板可以藏起来：14 英寸屏幕上对话区窄了就把面板收掉，
                 // 要审卡时从对话头或“显示”菜单再打开，偏好存在 UserDefaults。
@@ -261,6 +262,8 @@ struct WorkspaceView: View {
                                     if let source { newDraft(source: source) }
                                 }, canCreate: source.flatMap { draftRecipient(in: project, from: $0) } != nil)
                     .frame(width: handoffWidth)
+                    .clipped()
+                    .contentShape(Rectangle())
                 }
             } else {
                 emptyWorkspace
@@ -1663,6 +1666,7 @@ private struct ConversationView: View {
                     .font(.system(size: 21, weight: .semibold))
                     .tracking(-0.5)
                     .lineLimit(1)
+                    .help(role.name)
                     .accessibilityAddTraits(.isHeader)
                 HStack(spacing: 5) {
                     Text(role.model.isEmpty ? role.provider.title : role.model)
@@ -1707,6 +1711,9 @@ private struct ConversationView: View {
                     Button(copiedConversation ? "已复制" : "复制对话全文") { copyConversation() }
                     Button("附件") { store.showAttachments = true }
                     Button("分支设置", action: settings)
+                    if store.showSidebar {
+                        Button("隐藏侧边栏") { store.toggleSidebar() }
+                    }
                 }
 
                 Section("阅读") {
@@ -1758,13 +1765,13 @@ private struct ConversationView: View {
             // 隐藏/显示左侧边栏（VS Code / Slack 的侧边栏开关）：14 英寸屏幕上
             // 对话区窄了就把侧边栏也藏起来，只留对话和交接面板，⌘B 也能切；
             // 藏起来后切项目、切分支走 ⌘K、⌘⌥←/→ 或待处理总览。
-            Button { store.toggleSidebar() } label: {
-                Label(store.showSidebar ? "隐藏侧边栏" : "显示侧边栏",
-                      systemImage: "sidebar.left").labelStyle(.iconOnly)
+            if !store.showSidebar {
+                Button { store.toggleSidebar() } label: {
+                    Label("显示侧边栏", systemImage: "sidebar.left").labelStyle(.iconOnly)
+                }
+                .relayAction()
+                .help("显示左侧边栏 (⌘B)")
             }
-            .relayAction()
-            .help(store.showSidebar ? "隐藏左侧边栏 (⌘B)" : "显示左侧边栏 (⌘B)")
-            .accessibilityLabel(store.showSidebar ? "隐藏侧边栏" : "显示侧边栏")
             // 隐藏/显示右侧交接面板（VS Code / Slack 的面板开关）：14 英寸屏幕上
             // 对话区窄了就把 302 宽的面板藏起来，要审卡时再打开，⌘⌥I 也能切。
             Button { store.toggleHandoffPane() } label: {
@@ -1810,6 +1817,8 @@ private struct ConversationView: View {
     private func conversationMessages(proxy: ScrollViewProxy, viewport outer: GeometryProxy,
                                       matchIDs: Set<UUID>?, currentMatchID: UUID?) -> some View {
         let lastMessageID = messages.last?.id
+        let latestLocal = role.messages.last
+        let canRegenerate = store.lastTurnError[role.id] == nil && store.canRetry(for: role.id)
         return ScrollView {
             LazyVStack(spacing: 20) {
                 if messages.isEmpty && !store.isRunning(role.id) && !refreshing {
@@ -1849,7 +1858,9 @@ private struct ConversationView: View {
                                 userMessage(message)
                             } else {
                                 AssistantMessage(role: role, message: message, reply: messageText(message),
-                                                 retry: message.id == lastMessageID && !store.isRunning(role.id)
+                                                 retry: canRegenerate && message.id == lastMessageID
+                                                    && (message.id == latestLocal?.id ||
+                                                        (message.nativeID != nil && message.nativeID == latestLocal?.nativeID))
                                                     ? { store.retryLastTurn(for: role.id) } : nil,
                                                  quote: { insertQuote($0, messageID: $1) },
                                                  starred: message.starred,
@@ -2496,7 +2507,8 @@ private struct ConversationView: View {
                     .accessibilityLabel("引用这条消息")
                 // 上一轮失败时最后一条是用户消息，AI 回复旁的“重新生成”够不到，
                 // 在这里也放一个：用同一条口令再跑一次，不重复写用户消息。
-                if message.id == messages.last?.id && store.canRetry(for: role.id) {
+                if message.id == role.messages.last?.id, message.id == messages.last?.id,
+                   store.lastTurnError[role.id] == nil, store.canRetry(for: role.id) {
                     Button("重新生成") { store.retryLastTurn(for: role.id) }
                         .buttonStyle(.borderless)
                         .font(.system(size: 11, weight: .medium))
@@ -3635,7 +3647,6 @@ struct AssistantMessage: View {
     // 引用这条回复进输入框（ChatGPT / Slack 的引用回复）：由 ConversationView 插到光标处，
     // 同时把这条回复的 id 传回去，发送时存到新消息上，之后点“引用原文”跳回来。
     var quote: ((String, UUID) -> Void)? = nil
-    // 收藏这条回复（Slack / ChatGPT 的星标）：已收藏的回复星标一直显示，没收藏的只在悬停或聚焦时显示。
     var starred: Bool = false
     var toggleStar: (() -> Void)? = nil
     // 上一轮用时（Linear / GitHub Actions 的耗时思路）：只有最后一条 AI 回复才传，
@@ -3643,8 +3654,6 @@ struct AssistantMessage: View {
     var turnDuration: TimeInterval? = nil
     // 全部展开长消息时由父视图传 true，和 FoldableMessage 的 forceExpanded 同一条线。
     var forceExpanded = false
-    @State private var hovering = false
-    @FocusState private var focused: Bool
     @State private var keyboardCopied = false
     @State private var activityCopied = false
 
@@ -3655,17 +3664,20 @@ struct AssistantMessage: View {
                 HStack(spacing: 6) {
                     Text(role.name)
                         .font(.system(size: 11, weight: .semibold))
+                        .lineLimit(1)
                         .foregroundStyle(RelayPalette.muted)
                     // 回答模型：分支中途换过模型时，翻旧回复才知道那句是谁答的；
                     // 旧数据和原生历史合并进来的消息没有模型记录时不显示，不编造。
                     if let model = message.model, !model.isEmpty {
                         Text(model)
+                            .lineLimit(1)
                             .font(.system(size: 11))
                             .foregroundStyle(RelayPalette.muted)
-                            .accessibilityLabel("由 \\(model) 回答")
+                            .accessibilityLabel("由 \(model) 回答")
                     }
                     // 回复时刻：几点回的写在名字旁边，翻对话时不用猜时间。
                     Text(RelayTime.clockString(from: message.created))
+                        .fixedSize()
                         .font(.system(size: 11))
                         .foregroundStyle(RelayPalette.muted)
                         .help(RelayTime.fullString(from: message.created))
@@ -3679,6 +3691,13 @@ struct AssistantMessage: View {
                     }
                 }
                 FoldableMessage(source: reply, forceExpanded: forceExpanded)
+                    .focusable()
+                    .onKeyPress(phases: .down) { press in
+                        guard press.key == KeyEquivalent("c"), press.modifiers.contains(.command) else { return .ignored }
+                        keyboardCopied = copyMessageText(reply)
+                        return .handled
+                    }
+                    .contextMenu { replyOptions }
                 if let activity = message.activity, !activity.isEmpty {
                     // 思路与工具调用复制（GitHub Actions 的日志复制思路）：复盘或写
                     // 文档时，AI 这轮查了什么、跑了什么命令，直接整段带走，不用逐行选。
@@ -3715,42 +3734,35 @@ struct AssistantMessage: View {
                             .help("这条回复是中止后留下的半截内容")
                             .accessibilityLabel("这条回复已中止")
                     }
-                    CopyReplyButton(source: reply, visible: hovering || focused)
-                    if hovering || focused || starred, let toggleStar {
-                        Button(action: toggleStar) {
-                            Label(starred ? "取消收藏" : "收藏消息",
-                                  systemImage: starred ? "star.fill" : "star")
-                                .labelStyle(.iconOnly)
-                                .font(.system(size: 11, weight: .medium))
-                                .foregroundStyle(starred ? RelayPalette.accent : RelayPalette.muted)
-                                .frame(width: 24, height: 24, alignment: .center)
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.borderless)
-                        .help(starred ? "取消收藏这条回复" : "收藏这条回复")
-                        .accessibilityLabel(starred ? "取消收藏这条回复" : "收藏这条回复")
-                    }
-                    if hovering || focused, let quote {
-                        Button { quote(reply, message.id) } label: {
-                            Label("引用回复", systemImage: "text.quote")
-                                .labelStyle(.iconOnly)
-                                .font(.system(size: 11, weight: .medium))
-                                .foregroundStyle(RelayPalette.muted)
-                                .frame(width: 24, height: 24, alignment: .center)
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.borderless)
-                        .help("把这条回复引用到输入框")
-                        .accessibilityLabel("引用这条回复")
-                    }
+                    CopyReplyButton(source: reply)
                     if let retry {
-                        Button("重新生成", action: retry)
-                            .buttonStyle(.borderless)
-                            .font(.system(size: 11, weight: .medium))
-                            .foregroundStyle(RelayPalette.muted)
-                            .help("用同一条口令再生成一次回复")
-                            .accessibilityLabel("重新生成回复")
+                        Button(action: retry) {
+                            Label("重新生成", systemImage: "arrow.clockwise")
+                                .font(.system(size: 11, weight: .medium))
+                                .padding(.horizontal, 8)
+                                .frame(minHeight: 28)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                        .fixedSize()
+                        .help("用同一条口令再生成一次回复")
+                        .accessibilityLabel("重新生成回复")
                     }
+                    Menu {
+                        replyOptions
+                    } label: {
+                        Label("更多回复操作", systemImage: starred ? "star.fill" : "ellipsis")
+                            .labelStyle(.iconOnly)
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(starred ? RelayPalette.accent : RelayPalette.muted)
+                            .frame(width: 28, height: 28)
+                            .contentShape(Rectangle())
+                    }
+                    .menuStyle(.borderlessButton)
+                    .menuIndicator(.hidden)
+                    .fixedSize()
+                    .help(starred ? "已收藏 · 更多回复操作" : "更多回复操作")
                     if keyboardCopied {
                         Text("已复制")
                             .font(.system(size: 11, weight: .medium))
@@ -3761,37 +3773,6 @@ struct AssistantMessage: View {
             .padding(.top, 2)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .onHover { hovering = $0 }
-        .focusable()
-        .focused($focused)
-        // 右键菜单（Slack / Telegram 的思路）：复制、引用、收藏都在右键里，
-        // 触控板用户不用先把鼠标挪到悬停才出现的按钮上；复制分 Markdown 原文和纯文本。
-        .contextMenu {
-            Button("复制 Markdown 原文") { _ = copyMessageText(reply) }
-            Button("复制纯文本") { _ = copyMessageText(MessageCopy.plainText(from: reply)) }
-            // 保存回复为文件：整段方案想留一份到项目文档里时，不用先
-            // 复制再新建文件粘贴；存的是 Markdown 原文，和复制原文同一份。
-            Button("保存回复为文件…") { saveReply() }
-            if let quote {
-                Button("引用回复") { quote(reply, message.id) }
-            }
-            if let toggleStar {
-                Button(starred ? "取消收藏" : "收藏消息", action: toggleStar)
-            }
-            // 复制发送时刻：同用户消息，完整日期时间和时刻悬停同一口径。
-            Button("复制发送时刻") { _ = copyMessageText(RelayTime.fullString(from: message.created)) }
-            // 复制模型名（VS Code 复制模型标识的思路，和侧边栏右键
-            // 复制模型名同一条线）：汇报里写这句是谁答的时右键直接抄，
-            // 没记模型的老回复不给这一项。
-            if let model = ConversationExport.modelLabel(for: message) {
-                Button("复制模型名") { _ = copyMessageText(model) }
-            }
-        }
-        .onKeyPress(phases: .down) { press in
-            guard press.key == KeyEquivalent("c"), press.modifiers.contains(.command) else { return .ignored }
-            keyboardCopied = copyMessageText(reply)
-            return .handled
-        }
         .task(id: keyboardCopied) {
             guard keyboardCopied, (try? await Task.sleep(for: .seconds(2))) != nil, !Task.isCancelled else { return }
             keyboardCopied = false
@@ -3800,7 +3781,23 @@ struct AssistantMessage: View {
             guard activityCopied, (try? await Task.sleep(for: .seconds(2))) != nil, !Task.isCancelled else { return }
             activityCopied = false
         }
-        .help("聚焦本条回复后按 ⌘C 复制整条回复")
+    }
+
+    @ViewBuilder
+    private var replyOptions: some View {
+        Button("复制 Markdown 原文") { _ = copyMessageText(reply) }
+        Button("复制纯文本") { _ = copyMessageText(MessageCopy.plainText(from: reply)) }
+        Button("保存回复为文件…") { saveReply() }
+        if let quote {
+            Button("引用回复") { quote(reply, message.id) }
+        }
+        if let toggleStar {
+            Button(starred ? "取消收藏" : "收藏消息", action: toggleStar)
+        }
+        Button("复制发送时刻") { _ = copyMessageText(RelayTime.fullString(from: message.created)) }
+        if let model = ConversationExport.modelLabel(for: message) {
+            Button("复制模型名") { _ = copyMessageText(model) }
+        }
     }
 
     /// 保存回复为文件：默认文件名取回复第一行，写盘失败静默忽略，
@@ -3952,37 +3949,46 @@ private struct HandoffPane: View {
                     .tracking(-0.5)
                     .accessibilityAddTraits(.isHeader)
                 Spacer()
-                // 导出交接记录（Linear / GitHub 的导出思路）：待处理和记录都能
-                // 导成 Markdown，汇报或归档时直接贴过去。
-                Menu {
-                    Button("导出待处理交接") { exportCards(awaiting, filename: "\(project.name)-待处理交接.md") }
-                    Button("导出全部交接记录") {
-                        exportCards(awaiting + history, filename: "\(project.name)-交接记录.md")
-                    }
-                    // 导出当前筛选（和待处理总览、收藏一览导出筛出来的同一条
-                    // 线）：筛了状态、类型或关键字时，只导屏幕上这几张，
-                    // 不用整份导出来再删；没筛选时不显示。
-                    if filtering {
-                        Button("导出当前筛选（\(visibleCards.count) 张）") {
-                            exportCards(visibleCards, filename: "\(project.name)-筛选交接.md")
+                if !project.cards.isEmpty {
+                    Menu {
+                        Button("导出待处理交接") { exportCards(awaiting, filename: "\(project.name)-待处理交接.md") }
+                        Button("导出全部交接记录") {
+                            exportCards(awaiting + history, filename: "\(project.name)-交接记录.md")
+                        }
+                        // 导出当前筛选（和待处理总览、收藏一览导出筛出来的同一条
+                        // 线）：筛了状态、类型或关键字时，只导屏幕上这几张，
+                        // 不用整份导出来再删；没筛选时不显示。
+                        if filtering {
+                            Button("导出当前筛选（\(visibleCards.count) 张）") {
+                                exportCards(visibleCards, filename: "\(project.name)-筛选交接.md")
+                            }
+                            .disabled(visibleCards.isEmpty)
+                        }
+                        Divider()
+                        // 复制当前列出的（和待处理总览、收藏一览复制当前
+                        // 筛选同一条线）：审卡清单贴进周报只要剪贴板，
+                        // 不用先走保存面板存文件再打开抄；复制的就是
+                        // 屏幕上这几张，筛选和排序都算数，没卡时禁用。
+                        Button("复制当前列出的（\(visibleCards.count) 张）为 Markdown") {
+                            copyCards(visibleCards)
                         }
                         .disabled(visibleCards.isEmpty)
+                        if showingHistory && finishedCount > 0 {
+                            Divider()
+                            Button("清理 \(finishedCount) 张已完成交接…", role: .destructive) {
+                                confirmingClearFinished = true
+                            }
+                        }
+                    } label: {
+                        Label("更多交接操作", systemImage: "ellipsis")
+                            .labelStyle(.iconOnly)
+                            .frame(width: 30, height: 30)
                     }
-                    Divider()
-                    // 复制当前列出的（和待处理总览、收藏一览复制当前
-                    // 筛选同一条线）：审卡清单贴进周报只要剪贴板，
-                    // 不用先走保存面板存文件再打开抄；复制的就是
-                    // 屏幕上这几张，筛选和排序都算数，没卡时禁用。
-                    Button("复制当前列出的（\(visibleCards.count) 张）为 Markdown") {
-                        copyCards(visibleCards)
-                    }
-                    .disabled(visibleCards.isEmpty)
-                } label: {
-                    Label("导出交接记录", systemImage: "square.and.arrow.up").labelStyle(.iconOnly)
+                    .menuStyle(.borderlessButton)
+                    .menuIndicator(.hidden)
+                    .help("更多交接操作")
+                    .fixedSize()
                 }
-                .relayAction()
-                .help("把交接卡导出或复制成 Markdown")
-                .accessibilityLabel("导出交接记录")
                 if canCreate {
                     Button(action: newCard) {
                         Label("建卡", systemImage: "plus")
@@ -4002,31 +4008,13 @@ private struct HandoffPane: View {
             )
             .padding(.horizontal, 16)
 
-            // 清理已完成（Linear 清理已完成议题的思路）：已回传和已撤销
-            // 的卡攒多了记录越来越长，在记录页一次清掉；等待回传的不动。
-            if showingHistory && finishedCount > 0 {
-                HStack(spacing: 6) {
-                    Text("已完成 \(finishedCount) 张（已回传 / 已撤销）")
-                        .font(.system(size: 11))
-                        .foregroundStyle(RelayPalette.muted)
-                    Spacer()
-                    Button("清理已完成…") { confirmingClearFinished = true }
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(RelayPalette.accent)
-                        .buttonStyle(.plain)
-                        .help("删掉已回传和已撤销的交接卡")
-                }
-                .padding(.horizontal, 20)
-                .padding(.top, 10)
-            }
-
             overdueBanner
-                .padding(.horizontal, 16)
-                .padding(.top, 10)
 
-            filterBar
-                .padding(.horizontal, 16)
-                .padding(.top, 10)
+            if filtering || !(showingHistory ? history : awaiting).isEmpty {
+                filterBar
+                    .padding(.horizontal, 16)
+                    .padding(.top, 10)
+            }
 
             let visible = visibleCards
             ScrollView {
@@ -4141,17 +4129,18 @@ private struct HandoffPane: View {
     /// 很可能是被漏掉了，在列表顶部提醒一次，点一下只看待确认；记录页不显示。
     @ViewBuilder
     private var overdueBanner: some View {
-        if !showingHistory, let summary = CardOverdue.summary(for: awaiting) {
-            Button { filterStatus = .pending } label: {
+        let expired = showingHistory ? [] : CardOverdue.overdue(cards: awaiting)
+        if let summary = CardOverdue.summary(for: expired) {
+            Button { filterStatus = .overdue } label: {
                 HStack(spacing: 7) {
                     Image(systemName: "exclamationmark.triangle.fill")
                         .font(.system(size: 11, weight: .semibold))
                         .accessibilityHidden(true)
-                    Text(summary)
+                    Text("\(expired.count) 张待确认卡已超期")
                         .lineLimit(2)
                         .multilineTextAlignment(.leading)
                     Spacer(minLength: 4)
-                    Text("查看")
+                    Text("查看").fixedSize()
                 }
                 .font(.system(size: 12, weight: .medium))
                 .foregroundStyle(RelayPalette.warning)
@@ -4161,8 +4150,10 @@ private struct HandoffPane: View {
                 .background(RelayPalette.warning.opacity(0.12), in: RoundedRectangle(cornerRadius: 12))
             }
             .buttonStyle(.plain)
-            .help("待确认卡放超过一天了，点一下只看待确认")
-            .accessibilityLabel("\(summary)，点一下只看待确认")
+            .help(summary)
+            .accessibilityLabel("\(summary)，查看超期交接")
+            .padding(.horizontal, 16)
+            .padding(.top, 10)
         }
     }
 
@@ -4205,6 +4196,7 @@ private struct HandoffPane: View {
                 } label: {
                     Text("\(filterStatus.title) · \(counts[filterStatus] ?? 0)")
                         .monospacedDigit()
+                        .lineLimit(1)
                 }
                 .menuStyle(.borderlessButton)
                 .foregroundStyle(filterStatus == .all ? RelayPalette.muted : RelayPalette.accent)
@@ -4268,7 +4260,8 @@ private struct HandoffPane: View {
                 }
             }
         } label: {
-            Label(hasOptions ? "已筛选" : "筛选与排序", systemImage: "line.3.horizontal.decrease")
+            Label(hasOptions ? "已筛选" : "筛选", systemImage: "line.3.horizontal.decrease")
+                .lineLimit(1)
                 .foregroundStyle(hasOptions ? RelayPalette.accent : RelayPalette.muted)
         }
         .menuStyle(.borderlessButton)

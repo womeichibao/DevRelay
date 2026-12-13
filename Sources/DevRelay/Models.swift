@@ -219,13 +219,16 @@ struct RelayMessage: Codable, Identifiable, Sendable {
     /// 引的是哪句；记下原文 id 才能点一下跳回去；旧数据没有该字段时
     /// 为 nil，不显示。只记同一对话里的消息 id。
     var quoteID: UUID?
+    /// 普通对话口令可重新生成。派单、交接和导入的历史保留原有发送语义。
+    var allowsRegeneration: Bool?
 
     /// 同 RelayProject：手写解码，starred 等后加字段缺键时按默认值补。
     /// 加了 init(from:) 后合成的 memberwise 初始化就没了，这里把它补回来。
     init(id: UUID = UUID(), isUser: Bool, text: String, handoffCardIDs: [UUID]? = nil,
          attachments: [RelayAttachment]? = nil, activity: [String]? = nil,
          nativeID: String? = nil, starred: Bool = false, created: Date = Date(),
-         model: String? = nil, cancelled: Bool = false, quoteID: UUID? = nil) {
+         model: String? = nil, cancelled: Bool = false, quoteID: UUID? = nil,
+         allowsRegeneration: Bool? = nil) {
         self.id = id
         self.isUser = isUser
         self.text = text
@@ -238,6 +241,7 @@ struct RelayMessage: Codable, Identifiable, Sendable {
         self.model = model
         self.cancelled = cancelled
         self.quoteID = quoteID
+        self.allowsRegeneration = allowsRegeneration
     }
 
     init(from decoder: Decoder) throws {
@@ -254,6 +258,7 @@ struct RelayMessage: Codable, Identifiable, Sendable {
         model = try c.decodeIfPresent(String.self, forKey: .model)
         cancelled = try c.decodeIfPresent(Bool.self, forKey: .cancelled) ?? false
         quoteID = try c.decodeIfPresent(UUID.self, forKey: .quoteID)
+        allowsRegeneration = try c.decodeIfPresent(Bool.self, forKey: .allowsRegeneration)
     }
 }
 

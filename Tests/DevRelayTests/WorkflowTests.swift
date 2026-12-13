@@ -610,6 +610,16 @@ struct WorkflowTests {
         let task = try require(store.project?.cards.first)
         try check(task.status == .pending)
         try check(await calls.kinds == [.business])
+        try check(!store.retryLastTurn(for: task.source))
+        try check(!RelayStore(dataURL: storage).canRetry(for: task.source))
+
+        let legacyStorage = directory.appending(path: "legacy.json")
+        var legacy = store.data
+        let businessIndex = try require(legacy.projects[0].roles.firstIndex { $0.id == task.source })
+        legacy.projects[0].roles[businessIndex].messages[0].allowsRegeneration = nil
+        try JSONEncoder().encode(legacy).write(to: legacyStorage)
+        try check(!RelayStore(dataURL: legacyStorage).canRetry(for: task.source))
+        try check(store.project?.cards.count == 1)
 
         store.confirmCard(task.id)
         store.confirmCard(task.id)
@@ -1004,10 +1014,17 @@ struct WorkflowTests {
         try check(store.attachmentDrafts[role.id]?.isEmpty == true)
         try check(store.role?.messages.count == 3)
 
-        let reopened = RelayStore(dataURL: file)
+        let reopened = RelayStore(dataURL: file) { _, _, prompt, files, _ in
+            try await calls.record(prompt, files: files)
+            return AgentReply(text: "再次读取退款规则。")
+        }
         let attachment = try require(reopened.role?.messages.first?.attachments?.first)
         let saved = try require(reopened.attachmentURL(attachment))
         try check(try String(contentsOf: saved, encoding: .utf8) == request.contents.first)
+        try check(reopened.retryLastTurn(for: role.id))
+        try await waitForTurns(reopened)
+        let repeated = try require(await calls.requests.last)
+        try check(repeated.contents == request.contents)
     }
 
     func clearAttachmentsRemovesAllDrafts() throws {
@@ -1334,11 +1351,20 @@ struct WorkflowTests {
         try check(pending.count == 5)
         try check(pending.last?.nativeID == "u3")
         // 没有 nativeID 的旧数据：仍走文本+下一条回复的回退匹配。
+        let localReply = RelayMessage(isUser: false, text: "已核对")
         let legacy = ConversationMerge.merge(
-            local: [RelayMessage(isUser: true, text: "你好"), RelayMessage(isUser: false, text: "已核对")],
-            remote: [RelayMessage(isUser: true, text: "你好"), RelayMessage(isUser: false, text: "已核对")],
+            local: [RelayMessage(isUser: true, text: "你好"), localReply],
+            remote: [RelayMessage(isUser: true, text: "你好"), RelayMessage(isUser: false, text: "已核对", nativeID: "legacy-r")],
             displayText: \.text)
         try check(legacy.count == 2)
+        try check(legacy.last?.id == localReply.id)
+        try check(legacy.last?.nativeID == "legacy-r")
+
+        let nextReply = RelayMessage(isUser: false, text: "另一轮答复", nativeID: "next-r")
+        let mergedWithLaterReply = ConversationMerge.merge(
+            local: [RelayMessage(isUser: true, text: "你好", attachments: []), localReply],
+            remote: [RelayMessage(isUser: true, text: "你好"), nextReply], displayText: \.text)
+        try check(mergedWithLaterReply.last?.id == nextReply.id)
     }
 
     func nativeIDsAreStampedOnFinishedTurn() async throws {
@@ -1550,11 +1576,13 @@ struct WorkflowTests {
     func retryRegeneratesLastReply() async throws {
         let directory = try fixture()
         defer { try? FileManager.default.removeItem(at: directory) }
+        let workspace = directory.appending(path: "local.json")
         let attempts = Attempts()
-        let store = RelayStore(dataURL: directory.appending(path: "local.json")) { _, _, _, _, _ in
+        let run: @Sendable (RelayRole, String, String, [RelayInputFile], TurnContext) async throws -> AgentReply = { _, _, _, _, _ in
             let attempt = await attempts.next()
-            return AgentReply(text: attempt == 1 ? "第一次。" : "第二次。")
+            return AgentReply(text: attempt == 1 ? "第一次。" : "第二次。", nativeUserID: "请求-\(attempt)")
         }
+        let store = RelayStore(dataURL: workspace, run: run)
         store.addProject(name: "示例", directory: directory.path)
         let role = try require(store.role)
         // 没有发过消息时重新生成返回 false。
@@ -1562,14 +1590,23 @@ struct WorkflowTests {
         try check(store.send("核对退款规则"))
         try await waitForTurns(store)
         try check(store.role?.messages.map(\.text) == ["核对退款规则", "第一次。"])
-        // 重新生成：用户消息不重复写，新回复追加在原来那条之后。
-        try check(store.retryLastTurn(for: role.id))
-        try await waitForTurns(store)
-        try check(store.role?.messages.map(\.text) == ["核对退款规则", "第一次。", "第二次。"])
+        let reopened = RelayStore(dataURL: workspace, run: run)
+        try check(reopened.retryLastTurn(for: role.id))
+        try await waitForTurns(reopened)
+        try check(reopened.role?.messages.map(\.text) == ["核对退款规则", "第一次。", "第二次。"])
+        try check(reopened.role?.messages.first?.nativeID == "请求-1")
+        var legacy = reopened.data
+        legacy.projects[0].roles[0].messages[0].allowsRegeneration = nil
+        try JSONEncoder().encode(legacy).write(to: workspace)
+        let oldConversation = RelayStore(dataURL: workspace, run: run)
+        try check(oldConversation.canRetry(for: role.id))
+        legacy.projects[0].roles[0].messages[0].text = "@开发 请核对退款规则"
+        try JSONEncoder().encode(legacy).write(to: workspace)
+        try check(!RelayStore(dataURL: workspace, run: run).canRetry(for: role.id))
         // 执行中不能重新生成。
-        try check(store.send("再想想"))
-        try check(!store.retryLastTurn(for: role.id))
-        try await waitForTurns(store)
+        try check(reopened.send("再想想"))
+        try check(!reopened.retryLastTurn(for: role.id))
+        try await waitForTurns(reopened)
     }
 
     func dataBackupKeepsPreviousSave() throws {
