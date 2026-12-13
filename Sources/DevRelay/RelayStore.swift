@@ -152,9 +152,6 @@ final class RelayStore {
     /// 消息先排在这里，本轮结束自动接着发。附件在入队时已存到磁盘，
     /// 草稿随之清掉，用户能接着加新附件。
     private(set) var queuedMessages: [UUID: [QueuedMessage]] = [:]
-    /// 各分支最近一次普通对话的口令（不含任务卡派单和 @提及交接）：用于“重新生成”，
-    /// 只记内存，不进磁盘。派单/交接轮次不记，避免重新生成时重复派单或重复建卡。
-    private var lastPrompt: [UUID: String] = [:]
     /// 分支访问历史（浏览器 / VS Code 后退前进的思路）：⌘[ 退回
     /// 刚才看的分支、⌘] 再前进回来，只记内存。后退/前进本身不
     /// 记新的一步，靠 suppressVisitRecording 挡住 selectRole /
@@ -4106,7 +4103,6 @@ final class RelayStore {
         role.messages = keepStarred ? role.messages.filter(\.starred) : []
         role.readCount = keepStarred ? role.messages.count : 0
         guard update(project.id, { $0.roles.replaceByID(role) }) else { return false }
-        lastPrompt[roleID] = nil
         lastTurnError[roleID] = nil
         lastTurnDuration[roleID] = nil
         return true
@@ -4766,7 +4762,6 @@ final class RelayStore {
         let first = next.projects.first { $0.id == next.lastProject } ?? next.projects.first
         next.lastProject = first?.id
         guard apply(next) else { throw RelayError("恢复备份失败，数据没有改动。") }
-        lastPrompt.removeAll()
         lastTurnError.removeAll()
         lastTurnDuration.removeAll()
         unreadDividerID = nil
@@ -4776,24 +4771,31 @@ final class RelayStore {
         selectedRoleID = first?.lastRole.flatMap { first?.role($0) }?.id ?? first?.business?.id
     }
 
-    /// 失败的轮次能不能重新生成：最近一次普通对话的口令还在内存里、且当前没在执行。
-    /// 轮次失败后最后一条是用户消息，之前只有最后一条 AI 回复旁才有“重新生成”，
-    /// 失败时就没地方点了；现在失败后用户消息旁也能重新生成。
     func canRetry(for roleID: UUID) -> Bool {
-        guard let role = project?.role(roleID), !role.archived, !isRunning(roleID),
-              let prompt = lastPrompt[roleID], !prompt.isEmpty else { return false }
-        return true
+        guard let role = project?.role(roleID) else { return false }
+        return retryableMessage(in: role) != nil
     }
 
-    /// 用最近一次普通对话的口令重新生成最后一条 AI 回复：不重复写用户消息，
-    /// 新回复追加在原来那条之后。派单、交接轮次没有记口令时返回 false。
+    private func retryableMessage(in role: RelayRole) -> RelayMessage? {
+        guard !role.archived, !isRunning(role.id),
+              let message = role.messages.last(where: \.isUser), message.handoffCardIDs == nil else { return nil }
+        if let allowed = message.allowsRegeneration { return allowed ? message : nil }
+        // 旧记录没有轮次类型。带提及的口令可能曾用于已改名的分支，只恢复明确的普通消息。
+        let text = message.text.trimmed
+        guard !text.isEmpty, !text.contains("@"), !text.hasPrefix("[DevRelay 角色]"),
+              !RelayProtocol.isDelivery(text) else { return nil }
+        return message
+    }
+
+    /// 使用原口令与附件追加一条回复，保留原来的消息。
     @discardableResult
     func retryLastTurn(for roleID: UUID) -> Bool {
-        guard let project, let role = project.role(roleID), !role.archived, !isRunning(roleID),
-              let prompt = lastPrompt[roleID], !prompt.isEmpty else { return false }
+        guard let project, let role = project.role(roleID),
+              let request = retryableMessage(in: role) else { return false }
         do {
             let resolved = try resolvedRole(role)
-            return startTurn(project: project, role: resolved, message: prompt, files: [], cardID: nil,
+            let files = try inputFiles(for: request.attachments ?? [])
+            return startTurn(project: project, role: resolved, message: request.text, files: files, cardID: nil,
                              appendUserMessage: false)
         } catch {
             lastTurnError[roleID] = error.localizedDescription
@@ -5070,7 +5072,8 @@ final class RelayStore {
             guard update(project.id, { current in
                 guard var bound = current.role(role.id) else { return }
                 bound.messages.append(RelayMessage(isUser: true, text: request, attachments: attachments,
-                                                   quoteID: quoteID))
+                                                   quoteID: quoteID,
+                                                   allowsRegeneration: cardID == nil && handoffTargets.isEmpty))
                 current.roles.replaceByID(bound)
                 markReadIfSelected(role.id, in: &current)
                 if let cardID, let index = current.cards.firstIndex(where: { $0.id == cardID }) {
@@ -5080,10 +5083,6 @@ final class RelayStore {
                 }
             }) else { return false }
         }
-        // 只记普通对话的口令：派单（有 cardID）和 @提及交接（有 handoffTargets）不记，
-        // 重新生成时不会重复派单或重复建卡。
-        if cardID == nil && handoffTargets.isEmpty { lastPrompt[role.id] = request }
-        if cardID == nil && !handoffTargets.isEmpty { lastPrompt[role.id] = nil }
         var prompt = RelayProtocol.prompt(for: role, project: project, message: request,
                                          attachmentNotes: role.provider == .compatible ? "" : RelayInputFile.instructions(for: files),
                                          handoffTargets: handoffTargets)
@@ -5124,8 +5123,8 @@ final class RelayStore {
             }
             do {
                 let reply = try await run(role, directory, prompt, files, context)
-                let saved = finish(projectID: project.id, roleID: role.id, message: request,
-                                   attachments: attachments, reply: reply, cardID: cardID,
+                let saved = finish(projectID: project.id, roleID: role.id,
+                                   reply: reply, cardID: cardID, recordNativeUserID: appendUserMessage,
                                    handoffTargets: handoffTargets, handoffAttachments: handoffAttachments)
                 // 上一轮用时记下来：turnStartedAt 在 defer 里才清，这里还能读到。
                 // 顺手攒进分支的耗时统计：几轮、平均多久、最长多久，失败和中止不记；
@@ -5244,8 +5243,8 @@ final class RelayStore {
         }.value
     }
 
-    private func finish(projectID: UUID, roleID: UUID, message: String, attachments: [RelayAttachment]?,
-                        reply: AgentReply, cardID: UUID?,
+    private func finish(projectID: UUID, roleID: UUID, reply: AgentReply, cardID: UUID?,
+                        recordNativeUserID: Bool,
                         handoffTargets: [RelayRole] = [], handoffAttachments: [RelayAttachment]? = nil) -> Bool {
         update(projectID) { project in
             guard var role = project.role(roleID) else { return }
@@ -5261,7 +5260,7 @@ final class RelayStore {
                                               activity: reply.activity.isEmpty ? nil : reply.activity,
                                               nativeID: reply.nativeReplyID,
                                               model: role.model.isEmpty ? role.provider.title : role.model))
-            if let userNativeID = reply.nativeUserID,
+            if recordNativeUserID, let userNativeID = reply.nativeUserID,
                let lastUser = role.messages.lastIndex(where: { $0.isUser }) {
                 role.messages[lastUser].nativeID = userNativeID
             }
