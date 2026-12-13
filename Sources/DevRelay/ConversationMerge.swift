@@ -20,6 +20,7 @@ enum ConversationMerge {
         }
         var insertions: [Int: [RelayMessage]] = [:]
         var attached: [Int: [RelayAttachment]] = [:]
+        var matchedReplyIDs: [Int: UUID] = [:]
         var consumed: Set<Int> = []
         var remoteEnd = remote.count
         for index in local.indices.reversed() {
@@ -44,12 +45,21 @@ enum ConversationMerge {
                 consumed.insert(index)
                 consumed.insert(index + 1)
                 attached[match] = local[index].attachments
+                let localReply = local[index + 1]
+                let remoteReply = match + 1
+                // 两段正文都匹配时保留本地回复标识，界面可定位重新生成对应的轮次。
+                if localReply.nativeID == nil, localReply.handoffCardIDs == nil,
+                   remoteReply < remoteEnd, !remote[remoteReply].isUser,
+                   displayedRemote[remoteReply] == localReply.text.trimmed {
+                    matchedReplyIDs[remoteReply] = localReply.id
+                }
                 remoteEnd = match
             }
         }
         var transcript = remote.indices.flatMap { index in
             var message = remote[index]
             if let attachments = attached[index] { message.attachments = attachments }
+            if let replyID = matchedReplyIDs[index] { message.id = replyID }
             return Array((insertions[index] ?? []).reversed()) + [message]
         }
         transcript.append(contentsOf: (insertions[remote.count] ?? []).reversed())

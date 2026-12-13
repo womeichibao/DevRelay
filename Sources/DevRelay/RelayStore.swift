@@ -4772,11 +4772,11 @@ final class RelayStore {
     }
 
     func canRetry(for roleID: UUID) -> Bool {
-        guard let role = project?.role(roleID) else { return false }
-        return retryableMessage(in: role) != nil
+        guard let project, let role = project.role(roleID) else { return false }
+        return retryableMessage(in: role, project: project) != nil
     }
 
-    private func retryableMessage(in role: RelayRole) -> RelayMessage? {
+    private func retryableMessage(in role: RelayRole, project: RelayProject) -> RelayMessage? {
         guard !role.archived, !isRunning(role.id),
               let message = role.messages.last(where: \.isUser), message.handoffCardIDs == nil else { return nil }
         if let allowed = message.allowsRegeneration { return allowed ? message : nil }
@@ -4784,6 +4784,19 @@ final class RelayStore {
         let text = message.text.trimmed
         guard !text.isEmpty, !text.contains("@"), !text.hasPrefix("[DevRelay 角色]"),
               !RelayProtocol.isDelivery(text) else { return nil }
+        let kind: CardKind? = switch role.kind {
+        case .business: .task
+        case .requirement: .requirements
+        default: nil
+        }
+        // 旧版在写入回复时一起建卡，用本地轮次的时间范围识别这类记录。
+        if let kind, let reply = role.messages.last(where: { !$0.isUser && $0.handoffCardIDs == nil }),
+           project.cards.contains(where: {
+               $0.source == role.id && $0.kind == kind && $0.original == nil
+                   && $0.created >= message.created && $0.created <= reply.created
+           }) {
+            return nil
+        }
         return message
     }
 
@@ -4791,7 +4804,7 @@ final class RelayStore {
     @discardableResult
     func retryLastTurn(for roleID: UUID) -> Bool {
         guard let project, let role = project.role(roleID),
-              let request = retryableMessage(in: role) else { return false }
+              let request = retryableMessage(in: role, project: project) else { return false }
         do {
             let resolved = try resolvedRole(role)
             let files = try inputFiles(for: request.attachments ?? [])
@@ -5260,9 +5273,13 @@ final class RelayStore {
                                               activity: reply.activity.isEmpty ? nil : reply.activity,
                                               nativeID: reply.nativeReplyID,
                                               model: role.model.isEmpty ? role.provider.title : role.model))
-            if recordNativeUserID, let userNativeID = reply.nativeUserID,
-               let lastUser = role.messages.lastIndex(where: { $0.isUser }) {
-                role.messages[lastUser].nativeID = userNativeID
+            if let lastUser = role.messages.lastIndex(where: \.isUser) {
+                if recordNativeUserID, let userNativeID = reply.nativeUserID {
+                    role.messages[lastUser].nativeID = userNativeID
+                }
+                if !proposals.isEmpty {
+                    role.messages[lastUser].allowsRegeneration = false
+                }
             }
             project.roles.replaceByID(role)
             markReadIfSelected(roleID, in: &project)

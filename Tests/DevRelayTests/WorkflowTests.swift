@@ -610,6 +610,16 @@ struct WorkflowTests {
         let task = try require(store.project?.cards.first)
         try check(task.status == .pending)
         try check(await calls.kinds == [.business])
+        try check(!store.retryLastTurn(for: task.source))
+        try check(!RelayStore(dataURL: storage).canRetry(for: task.source))
+
+        let legacyStorage = directory.appending(path: "legacy.json")
+        var legacy = store.data
+        let businessIndex = try require(legacy.projects[0].roles.firstIndex { $0.id == task.source })
+        legacy.projects[0].roles[businessIndex].messages[0].allowsRegeneration = nil
+        try JSONEncoder().encode(legacy).write(to: legacyStorage)
+        try check(!RelayStore(dataURL: legacyStorage).canRetry(for: task.source))
+        try check(store.project?.cards.count == 1)
 
         store.confirmCard(task.id)
         store.confirmCard(task.id)
@@ -1341,11 +1351,20 @@ struct WorkflowTests {
         try check(pending.count == 5)
         try check(pending.last?.nativeID == "u3")
         // 没有 nativeID 的旧数据：仍走文本+下一条回复的回退匹配。
+        let localReply = RelayMessage(isUser: false, text: "已核对")
         let legacy = ConversationMerge.merge(
-            local: [RelayMessage(isUser: true, text: "你好"), RelayMessage(isUser: false, text: "已核对")],
-            remote: [RelayMessage(isUser: true, text: "你好"), RelayMessage(isUser: false, text: "已核对")],
+            local: [RelayMessage(isUser: true, text: "你好"), localReply],
+            remote: [RelayMessage(isUser: true, text: "你好"), RelayMessage(isUser: false, text: "已核对", nativeID: "legacy-r")],
             displayText: \.text)
         try check(legacy.count == 2)
+        try check(legacy.last?.id == localReply.id)
+        try check(legacy.last?.nativeID == "legacy-r")
+
+        let nextReply = RelayMessage(isUser: false, text: "另一轮答复", nativeID: "next-r")
+        let mergedWithLaterReply = ConversationMerge.merge(
+            local: [RelayMessage(isUser: true, text: "你好", attachments: []), localReply],
+            remote: [RelayMessage(isUser: true, text: "你好"), nextReply], displayText: \.text)
+        try check(mergedWithLaterReply.last?.id == nextReply.id)
     }
 
     func nativeIDsAreStampedOnFinishedTurn() async throws {
